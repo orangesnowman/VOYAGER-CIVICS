@@ -2,34 +2,86 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
 
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isAdmin() {
-      return isSignedIn() && request.auth.token.email == 'theorangesnowman@gmail.com';
+      return isSignedIn()
+        && request.auth.token.email == 'theorangesnowman@gmail.com'
+        && request.auth.token.email_verified == true;
     }
 
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+    function isTeacherUser() {
+      return isSignedIn() && (
+        isAdmin() ||
+        request.auth.token.email == 'alejandra@usavoyager.com' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
+      );
     }
 
-    // Users collection rules
+    function isValidTeacherProfile(data) {
+      return data.keys().hasAll(['id', 'name', 'hourlyRateUsd', 'currency', 'timeZone', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.hourlyRateUsd is number && data.hourlyRateUsd > 0 && data.hourlyRateUsd <= 5000
+        && data.currency == 'USD'
+        && data.timeZone is string && data.timeZone.size() >= 1 && data.timeZone.size() <= 80
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && (!('weeklyAvailability' in data) || (data.weeklyAvailability is list && data.weeklyAvailability.size() <= 7))
+        && (!('cachedBusyIntervals' in data) || (data.cachedBusyIntervals is list && data.cachedBusyIntervals.size() <= 500));
+    }
+
+    function isValidPrivateRequestStatus(st) {
+      return st in [
+        'REQUEST_RECEIVED',
+        'IN_TEACHER_REVIEW',
+        'PROPOSAL_AVAILABLE',
+        'IN_NEGOTIATION',
+        'PENDING_PAYMENT',
+        'CONFIRMED',
+        'COMPLETED',
+        'DECLINED',
+        'CANCELLED'
+      ];
+    }
+
+    function isValidPrivateLessonRequest(data) {
+      return data.keys().hasAll(['id', 'studentId', 'teacherId', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128
+        && data.teacherId is string && data.teacherId.size() >= 1 && data.teacherId.size() <= 128
+        && isValidPrivateRequestStatus(data.status)
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && (!('studentName' in data) || (data.studentName is string && data.studentName.size() <= 120))
+        && (!('teacherName' in data) || (data.teacherName is string && data.teacherName.size() <= 120))
+        && (!('history' in data) || (data.history is list && data.history.size() <= 200));
+    }
+
+    // Users collection rules (preserved)
     match /users/{userId} {
-      // Allow reading user if self, admin, or assigned teacher
       allow read: if isSignedIn() && (
         request.auth.uid == userId ||
         isAdmin() ||
         resource.data.assignedTeacherId == request.auth.uid
       );
 
-      // Allow write if self or admin
       allow write: if isSignedIn() && (
         request.auth.uid == userId ||
         isAdmin()
       );
 
-      // Allow a signed-in teacher to link themselves to an unassigned student
       allow update: if isSignedIn() && (
         request.auth.uid == userId ||
         isAdmin() ||
@@ -45,11 +97,7 @@ service cloud.firestore {
       }
     }
 
-    match /users {
-      allow read: if isSignedIn();
-    }
-
-    // Homework collection rules
+    // Homework collection rules (preserved)
     match /homework/{homeworkId} {
       allow read: if isSignedIn() && (
         isAdmin() ||
@@ -74,7 +122,7 @@ service cloud.firestore {
       );
     }
 
-    // Teacher Feedback / Comments collection rules
+    // Teacher Feedback / Comments collection rules (preserved)
     match /teacherFeedback/{feedbackId} {
       allow read: if isSignedIn() && (
         isAdmin() ||
@@ -91,6 +139,52 @@ service cloud.firestore {
         isAdmin() ||
         resource.data.teacherId == request.auth.uid
       );
+    }
+
+    // Configurable Teacher Profiles (rate, specialties, Tiempo availability, anonymous busy windows)
+    match /teacherProfiles/{teacherId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && isValidId(teacherId)
+        && isValidTeacherProfile(request.resource.data)
+        && request.resource.data.id == teacherId
+        && (isAdmin() || isTeacherUser());
+      allow delete: if isAdmin() && isValidId(teacherId);
+    }
+
+    // Synchronized Private Lesson Requests & Proposals (student + assigned teacher + admin only)
+    match /privateLessonRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        isAdmin() ||
+        isTeacherUser() ||
+        resource.data.studentId == request.auth.uid
+      );
+
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        isTeacherUser() ||
+        resource.data.studentId == request.auth.uid
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isValidPrivateLessonRequest(request.resource.data)
+        && request.resource.data.id == requestId
+        && (isAdmin() || request.resource.data.studentId == request.auth.uid);
+
+      allow update: if isSignedIn()
+        && isValidId(requestId)
+        && isValidPrivateLessonRequest(request.resource.data)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.studentId == resource.data.studentId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (
+          isAdmin() ||
+          isTeacherUser() ||
+          (resource.data.studentId == request.auth.uid && resource.data.status != 'COMPLETED')
+        );
+
+      allow delete: if isAdmin() && isValidId(requestId);
     }
   }
 }

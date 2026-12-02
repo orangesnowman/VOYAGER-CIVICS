@@ -6,6 +6,11 @@ import { getLocalProfileCache, flushAllPendingUserData } from '../services/userP
 import { ALL_CIVICS_128_QUESTIONS } from '../data/civics128Data';
 import { playStateSwitchBing } from '../services/audioUtils';
 import { auth } from '../services/firebaseAuth';
+import {
+  recordActiveEducationalSeconds,
+  recordNonBillableInformationalSeconds,
+} from '../services/voyagerAccessTracker';
+import { buildVoyagerLiveSystemSnapshot } from '../services/voyagerSystemContext';
 
 interface UseConversationSessionConfig {
   selectedLang: 'EN' | 'ES';
@@ -36,6 +41,7 @@ interface UseConversationSessionConfig {
   activeGuidedLesson?: any;
   isSpeakingOrTtsActive?: boolean;
   isUserTyping?: boolean;
+  isNonBillableSession?: boolean;
 }
 
 export function useConversationSession(config: UseConversationSessionConfig) {
@@ -68,6 +74,7 @@ export function useConversationSession(config: UseConversationSessionConfig) {
     activeGuidedLesson,
     isSpeakingOrTtsActive,
     isUserTyping,
+    isNonBillableSession = false,
   } = config;
 
   const [isConnected, setIsConnected] = useState(false);
@@ -91,6 +98,7 @@ export function useConversationSession(config: UseConversationSessionConfig) {
   const isPausedRef = useRef(false);
   const isSessionActiveRef = useRef(false);
   const isListenOnlyRef = useRef(isListenOnly);
+  const isNonBillableSessionRef = useRef(isNonBillableSession);
   const onUserTranscriptionRef = useRef(onUserTranscription);
   const onTextResponseRef = useRef(onTextResponse);
   const onOpenRef = useRef(onOpen);
@@ -109,6 +117,17 @@ export function useConversationSession(config: UseConversationSessionConfig) {
   useEffect(() => {
     isListenOnlyRef.current = isListenOnly;
   }, [isListenOnly]);
+
+  useEffect(() => {
+    if (isNonBillableSession && lastActiveStartTimestampRef.current) {
+      // Freeze active educational accumulator before entering a non-billable informational session
+      activeAccumulatedMsRef.current += Math.max(0, Date.now() - lastActiveStartTimestampRef.current);
+      lastActiveStartTimestampRef.current = null;
+    } else if (!isNonBillableSession && isConnected && !isPausedRef.current && !isTimerPausedRef.current && !lastActiveStartTimestampRef.current) {
+      lastActiveStartTimestampRef.current = Date.now();
+    }
+    isNonBillableSessionRef.current = isNonBillableSession;
+  }, [isNonBillableSession, isConnected]);
 
   useEffect(() => {
     onUserTranscriptionRef.current = onUserTranscription;
@@ -231,19 +250,29 @@ export function useConversationSession(config: UseConversationSessionConfig) {
       return;
     }
 
-    if (!lastActiveStartTimestampRef.current) {
+    if (!lastActiveStartTimestampRef.current && !isNonBillableSessionRef.current) {
       lastActiveStartTimestampRef.current = Date.now();
     }
 
     const interval = setInterval(() => {
-      if (lastActiveStartTimestampRef.current && !isPausedRef.current && !isTimerPausedRef.current) {
-        const currentActiveMs = activeAccumulatedMsRef.current + (Date.now() - lastActiveStartTimestampRef.current);
-        setSecondsElapsed(Math.floor(currentActiveMs / 1000));
+      if (isPausedRef.current || isTimerPausedRef.current) {
+        return;
       }
+      if (isNonBillableSessionRef.current) {
+        // Informational, introductory, or initial diagnostic interaction: never deduct monthly access minutes
+        recordNonBillableInformationalSeconds(1);
+        return;
+      }
+      if (!lastActiveStartTimestampRef.current) {
+        lastActiveStartTimestampRef.current = Date.now();
+      }
+      const currentActiveMs = activeAccumulatedMsRef.current + (Date.now() - lastActiveStartTimestampRef.current);
+      setSecondsElapsed(Math.floor(currentActiveMs / 1000));
+      recordActiveEducationalSeconds(1);
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isConnected, isPaused, isTimerPaused, activeGuidedLesson]);
+  }, [isConnected, isPaused, isTimerPaused, activeGuidedLesson, isNonBillableSession]);
 
   // Clean WebSocket and media resources using domain abstractions
   const disconnect = useCallback(() => {
@@ -313,38 +342,55 @@ export function useConversationSession(config: UseConversationSessionConfig) {
       }
       playbackRef.current.init();
 
-      // Start capture immediately in the gesture call stack
-      try {
-        let sentFrames = 0;
-        await captureRef.current.start((base64Data) => {
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && !isPausedRef.current && isSessionActiveRef.current) {
-            sentFrames++;
-            setFramesSent(prev => prev + 1);
-            vadRef.current.recordActivity();
-            wsRef.current.send(JSON.stringify({ audio: base64Data }));
-            if (sentFrames === 1 || sentFrames % 50 === 0) {
-              console.log(`[Client Session] Sent audio frame #${sentFrames} to WS server`);
-            }
+      // Only request microphone capture when explicitly initiating a voice connection,
+      // or if microphone permission has already been granted by the user.
+      let shouldStartMic = Boolean(isVoiceConnection);
+      if (!shouldStartMic && typeof navigator !== 'undefined' && navigator.permissions?.query) {
+        try {
+          const permStatus = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+          if (permStatus.state === 'granted') {
+            shouldStartMic = true;
           }
-        });
-      } catch (captureErr: any) {
-        console.warn('Audio capture failed to start immediately:', captureErr);
-        const errStr = String(captureErr?.message || captureErr || '').toLowerCase();
-        const errName = String(captureErr?.name || '');
-        const isPermissionDenied = errName === 'NotAllowedError' || 
-          errName === 'PermissionDeniedError' || 
-          errStr.includes('permission') || 
-          errStr.includes('denied');
+        } catch {
+          // Permissions API not supported for microphone in Safari/WebKit; keep false for background connect
+        }
+      }
 
-        const userErrMsg = isPermissionDenied 
-          ? (selectedLang === 'EN' 
-              ? 'Microphone permission denied. Voice mode is disabled, but you can continue using text chat.' 
-              : 'Permiso de micrófono denegado. El modo de voz está desactivado, pero puedes continuar usando el chat de texto.')
-          : (selectedLang === 'EN'
-              ? 'Microphone initialization failed. You can continue using text chat.'
-              : 'No se pudo iniciar el micrófono. Puedes continuar usando el chat de texto.');
+      if (shouldStartMic) {
+        try {
+          let sentFrames = 0;
+          await captureRef.current.start((base64Data) => {
+            if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && !isPausedRef.current && isSessionActiveRef.current) {
+              sentFrames++;
+              setFramesSent(prev => prev + 1);
+              vadRef.current.recordActivity();
+              wsRef.current.send(JSON.stringify({ audio: base64Data }));
+              if (sentFrames === 1 || sentFrames % 50 === 0) {
+                console.log(`[Client Session] Sent audio frame #${sentFrames} to WS server`);
+              }
+            }
+          });
+        } catch (captureErr: any) {
+          console.warn('Audio capture failed to start immediately:', captureErr);
+          if (isVoiceConnection) {
+            const errStr = String(captureErr?.message || captureErr || '').toLowerCase();
+            const errName = String(captureErr?.name || '');
+            const isPermissionDenied = errName === 'NotAllowedError' || 
+              errName === 'PermissionDeniedError' || 
+              errStr.includes('permission') || 
+              errStr.includes('denied');
 
-        onErrorRef.current(userErrMsg);
+            const userErrMsg = isPermissionDenied 
+              ? (selectedLang === 'EN' 
+                  ? 'Microphone permission denied. Voice mode is disabled, but you can continue using text chat.' 
+                  : 'Permiso de micrófono denegado. El modo de voz está desactivado, pero puedes continuar usando el chat de texto.')
+              : (selectedLang === 'EN'
+                  ? 'Microphone initialization failed. You can continue using text chat.'
+                  : 'No se pudo iniciar el micrófono. Puedes continuar usando el chat de texto.');
+
+            onErrorRef.current(userErrMsg);
+          }
+        }
       }
 
       const activeLang = langOverride || selectedLang;
@@ -401,8 +447,8 @@ export function useConversationSession(config: UseConversationSessionConfig) {
         console.log('WebSocket connection to server established');
         
         onOpenRef.current();
-        if (captureRef.current) {
-          await captureRef.current.resume();
+        if (captureRef.current && captureRef.current.hasActiveStream()) {
+          await captureRef.current.resume(false);
         }
       };
 
@@ -485,6 +531,9 @@ export function useConversationSession(config: UseConversationSessionConfig) {
                 if (memory) {
                   greetingPrompt += memory.getMemoryPayloadForPrompt();
                 }
+                if (!greetingPrompt.includes('[LIVE_VOYAGER_ECOSYSTEM_STATE')) {
+                  greetingPrompt += '\n\n' + buildVoyagerLiveSystemSnapshot({ selectedLang, activeTab });
+                }
               }
               
               if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -553,6 +602,9 @@ export function useConversationSession(config: UseConversationSessionConfig) {
 
                 if (memory) {
                   greetingPrompt += memory.getMemoryPayloadForPrompt();
+                }
+                if (!greetingPrompt.includes('[LIVE_VOYAGER_ECOSYSTEM_STATE')) {
+                  greetingPrompt += '\n\n' + buildVoyagerLiveSystemSnapshot({ selectedLang, activeTab });
                 }
 
                 if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -693,6 +745,17 @@ Pronuncia en voz alta con tu voz natural de Voyager la siguiente bienvenida: "${
     disconnect
   ]);
 
+  const stopPlayback = useCallback(() => {
+    if (playbackRef.current) {
+      playbackRef.current.stop();
+    }
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {}
+    }
+  }, []);
+
   const sendText = useCallback((text: string) => {
     vadRef.current.recordActivity();
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -750,7 +813,19 @@ Pronuncia en voz alta con tu voz natural de Voyager la siguiente bienvenida: "${
       announcementTimerRef.current = null;
     }
     if (captureRef.current) {
-      captureRef.current.resume();
+      if (captureRef.current.hasActiveStream()) {
+        captureRef.current.resume(false).catch(() => {});
+      } else {
+        let sentFrames = 0;
+        captureRef.current.start((base64Data) => {
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && !isPausedRef.current && isSessionActiveRef.current) {
+            sentFrames++;
+            setFramesSent(prev => prev + 1);
+            vadRef.current.recordActivity();
+            wsRef.current.send(JSON.stringify({ audio: base64Data }));
+          }
+        }).catch(() => {});
+      }
     }
     if (playbackRef.current) {
       playbackRef.current.init();
@@ -820,6 +895,7 @@ Pronuncia en voz alta con tu voz natural de Voyager la siguiente bienvenida: "${
     connect,
     disconnect,
     sendText,
+    stopPlayback,
     pause,
     resume,
     pauseTimer,

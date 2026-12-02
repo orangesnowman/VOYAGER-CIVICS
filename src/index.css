@@ -161,6 +161,11 @@ h1, h2, h3, h4, h5, h6, p, span, div, button, input {
   font-family: 'Raleway', sans-serif;
 }
 
+.voyager-cert-cinzel,
+.voyager-cert-cinzel * {
+  font-family: 'Cinzel', Georgia, serif !important;
+}
+
 
 /* Hide all native/floating Ecwid minicart widgets and orphan cart links outside app */
 [id*="ecwid-minicart"],

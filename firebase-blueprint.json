@@ -143,6 +143,67 @@
         "examinerNotes": { "type": "string" }
       },
       "required": ["id", "studentId", "examLevel", "overallScore"]
+    },
+    "TeacherProfile": {
+      "title": "TeacherProfile",
+      "description": "Configurable profile, hourly rate, specialties, and weekly Tiempo availability for a human teacher.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "hourlyRateUsd": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD"] },
+        "timeZone": { "type": "string", "maxLength": 80 },
+        "qualificationsEn": { "type": "string", "maxLength": 600 },
+        "qualificationsEs": { "type": "string", "maxLength": 600 },
+        "specialtiesEn": { "type": "array" },
+        "specialtiesEs": { "type": "array" },
+        "weeklyAvailability": { "type": "array" },
+        "googleCalendarConnected": { "type": "boolean" },
+        "googleCalendarLastSyncAt": { "type": "string", "maxLength": 64 },
+        "cachedBusyIntervals": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "hourlyRateUsd", "currency", "timeZone", "updatedAt"]
+    },
+    "PrivateLessonRequest": {
+      "title": "PrivateLessonRequest",
+      "description": "Synchronized private teacher request, preliminary program, teacher proposal, negotiation history, and confirmed reservation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "studentEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "REQUEST_RECEIVED",
+            "IN_TEACHER_REVIEW",
+            "PROPOSAL_AVAILABLE",
+            "IN_NEGOTIATION",
+            "PENDING_PAYMENT",
+            "CONFIRMED",
+            "COMPLETED",
+            "DECLINED",
+            "CANCELLED"
+          ]
+        },
+        "studentSnapshot": { "type": "object" },
+        "questionnaire": { "type": "object" },
+        "preliminaryProgram": { "type": "object" },
+        "activeProposal": { "type": "object" },
+        "history": { "type": "array" },
+        "paymentTransactionId": { "type": "string", "maxLength": 128 },
+        "paidAmountUsd": { "type": "number" },
+        "calendarSyncStatus": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "studentId", "teacherId", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -173,6 +234,14 @@
     "/teacherFeedback/{feedbackId}": {
       "schema": "TeacherFeedback",
       "description": "Collection of feedback notes provided by teachers"
+    },
+    "/teacherProfiles/{teacherId}": {
+      "schema": "TeacherProfile",
+      "description": "Configurable teacher profiles, hourly rates, specialties, and weekly Tiempo availability"
+    },
+    "/privateLessonRequests/{requestId}": {
+      "schema": "PrivateLessonRequest",
+      "description": "Synchronized private teacher requests, proposals, negotiation history, and reservation status"
     }
   }
 }

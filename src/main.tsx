@@ -23,25 +23,33 @@ if (typeof window !== 'undefined') {
     };
   }
 
-  const isIgnoredError = (msg: unknown) => {
-    if (!msg) return false;
-    let strMsg = '';
-    if (typeof msg === 'string') {
-      strMsg = msg;
-    } else if (typeof msg === 'object') {
+  const extractErrorString = (msg: unknown): string => {
+    if (!msg) return '';
+    if (typeof msg === 'string') return msg;
+    if (typeof msg === 'object') {
+      const parts: string[] = [];
       try {
-        strMsg =
-          (msg as any)?.message ||
-          (msg as any)?.reason ||
-          (msg as any)?.stack ||
-          (msg as any)?.error?.message ||
-          (msg as any)?.error?.stack ||
-          JSON.stringify(msg) ||
-          '';
+        const obj = msg as any;
+        if (obj.name) parts.push(String(obj.name));
+        if (obj.message) parts.push(String(obj.message));
+        if (obj.stack) parts.push(String(obj.stack));
+        if (obj.filename) parts.push(String(obj.filename));
+        if (obj.sourceURL) parts.push(String(obj.sourceURL));
+        if (obj.reason) parts.push(extractErrorString(obj.reason));
+        if (obj.error) parts.push(extractErrorString(obj.error));
+        if (parts.length === 0) {
+          parts.push(JSON.stringify(msg) || String(msg));
+        }
       } catch (e) {
-        strMsg = String(msg);
+        parts.push(String(msg));
       }
+      return parts.join(' ');
     }
+    return String(msg);
+  };
+
+  const isIgnoredError = (msg: unknown) => {
+    const strMsg = extractErrorString(msg);
     if (strMsg) {
       const lower = strMsg.toLowerCase();
       return (
@@ -53,6 +61,8 @@ if (typeof window !== 'undefined') {
         lower.includes('storefront') ||
         lower.includes('ecommerce') ||
         lower.includes('queryfn') ||
+        lower.includes('audiocapture') ||
+        lower.includes('getusermedia') ||
         lower.includes('audio capture failed to start') ||
         lower.includes('permission denied') ||
         lower.includes('notallowederror') ||
@@ -69,8 +79,8 @@ if (typeof window !== 'undefined') {
         lower.includes('resource_exhausted') ||
         lower.includes('server connection error') ||
         lower.includes('apps-product-browser') ||
-        lower.includes('vendor-kamcwx8s') ||
-        lower.includes('shared-mgo1zf68') ||
+        lower.includes('apps-js-api') ||
+        lower.includes('defaultproductsortorder') ||
         lower.includes('cannot read properties of undefined') ||
         lower.includes("reading 'type'") ||
         lower.includes('reading "type"') ||

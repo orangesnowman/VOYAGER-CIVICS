@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import LinkExtension from '@tiptap/extension-link';
@@ -6,9 +7,10 @@ import TipTapUnderline from '@tiptap/extension-underline';
 import { 
   BookOpen, Users, Megaphone, Paperclip, X, Star, ChevronsRight, Trash2, ArrowLeft, ArrowRight,
   Mail, Clock, Download, Reply, Send, MessageSquare, CheckCircle2, 
-  User, Square, CheckSquare, Heart, ClipboardList, Smile, 
+  User, Square, CheckSquare, ClipboardList, Smile, 
   Link as LinkIcon, Image as ImageIcon, ExternalLink, Bold, Italic, Underline, 
-  List, ListOrdered, Volume2, Check, Plus, Play, ChevronLeft, ChevronRight, ChevronDown 
+  List, ListOrdered, Volume2, Check, Plus, Play, ChevronLeft, ChevronRight, ChevronDown, FileText,
+  Maximize, Minimize
 } from 'lucide-react';
 import { UnifiedAssignment, fetchUnifiedStudentAssignments, updateUnifiedAssignmentStatus } from '../services/teacherStudentService';
 
@@ -49,7 +51,45 @@ export interface ChannelMessage {
   isStarred?: boolean;
   isImportant?: boolean;
   replies?: MessageReply[];
+  invoiceBillId?: string;
 }
+
+// Warning Sign Icon — yellow warning triangle with black exclamation mark for important messages in Mensajería
+const WarningExclamationIcon: React.FC<{ className?: string; active?: boolean }> = ({
+  className = "w-4 h-4",
+  active = false,
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    className={className}
+    aria-hidden="true"
+  >
+    <path
+      d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"
+      fill={active ? "#FACC15" : "none"}
+      stroke={active ? "#111111" : "currentColor"}
+      strokeWidth={active ? "1.8" : "2"}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <line
+      x1="12"
+      y1="9"
+      x2="12"
+      y2="13.5"
+      stroke={active ? "#111111" : "currentColor"}
+      strokeWidth="2.2"
+      strokeLinecap="round"
+    />
+    <circle
+      cx="12"
+      cy="17"
+      r="1.15"
+      fill={active ? "#111111" : "currentColor"}
+    />
+  </svg>
+);
 
 // Teacher Icon — represents an educator at a chalkboard with pointer, replacing student graduation cap
 export const TeacherIcon: React.FC<{ className?: string }> = ({ className = "w-4 h-4" }) => (
@@ -85,10 +125,13 @@ interface VoyagerMessagingModalProps {
     firstName?: string;
     lastName?: string;
     studentId?: string;
+    teacherName?: string;
+    teacherGender?: 'male' | 'female' | string;
   };
   onUnreadCountChange?: (count: number) => void;
   className?: string;
   onAskVoyager?: (prompt: string) => void;
+  onOpenInvoice?: (billId?: string) => void;
 }
 
 // Utility to simplify dates into compact DD/MM/YY format (e.g. 13/10/26, 02:15 PM)
@@ -522,6 +565,74 @@ Elena`,
 
   // --- Voyager Official Communications Channel ---
   {
+    id: 'inv-voy-2026-11',
+    sender: 'Facturación USA Voyager',
+    senderEmail: 'billing@usavoyager.com',
+    date: '01/11/26',
+    fullDate: '01 de Noviembre de 2026, 08:00 AM EST',
+    subject: 'Factura Mensual Disponible — Noviembre 2026 (#VOY-2026-1101)',
+    preview: 'Tu factura de Noviembre 2026 ($49.00 USD · Pagada) ya está disponible.',
+    subtitle: 'Comprobante mensual oficial de tu membresía USA Voyager.',
+    category: 'account',
+    invoiceBillId: 'bill-2026-11',
+    body: `Hola Federico,
+
+Tu factura mensual correspondiente a Noviembre 2026 ya ha sido generada y liquidada automáticamente para tu cuenta en USA Voyager.
+
+Resumen de tu factura oficial:
+1. Folio de factura: #VOY-2026-1101
+2. Concepto: Plan Pro USA Voyager (Suscripción Mensual)
+3. Monto cobrado: $49.00 USD — Estado: Pagada
+4. Método de pago: Visa •••• 4242 (procesado por Stripe para USA Voyager)
+
+Puedes consultar o imprimir el documento detallado en cualquier momento desde la pestaña Facturas en tu perfil de estudiante o haciendo clic en el botón inferior.
+
+Atentamente,
+Facturación y Cuentas
+USA Voyager`,
+    isUnread: true,
+    channel: 'voyager',
+    attachment: {
+      name: 'Factura_USA_Voyager_Nov_2026_VOY-2026-1101.pdf',
+      size: '148 KB',
+      type: 'pdf',
+    },
+  },
+  {
+    id: 'inv-voy-2026-10',
+    sender: 'Facturación USA Voyager',
+    senderEmail: 'billing@usavoyager.com',
+    date: '01/10/26',
+    fullDate: '01 de Octubre de 2026, 08:00 AM EST',
+    subject: 'Factura Mensual Disponible — Octubre 2026 (#VOY-2026-1001)',
+    preview: 'Tu factura de Octubre 2026 ($49.00 USD · Pagada) ya está disponible.',
+    subtitle: 'Comprobante mensual oficial de tu membresía USA Voyager.',
+    category: 'account',
+    invoiceBillId: 'bill-2026-10',
+    body: `Hola Federico,
+
+Te confirmamos que tu factura mensual de Octubre 2026 ha sido emitida y pagada con éxito.
+
+Resumen de tu factura oficial:
+1. Folio de factura: #VOY-2026-1001
+2. Concepto: Plan Pro USA Voyager (Suscripción Mensual)
+3. Monto cobrado: $49.00 USD — Estado: Pagada
+4. Método de pago: Visa •••• 4242 (procesado por Stripe para USA Voyager)
+
+Puedes revisar e imprimir esta factura oficial en tu pestaña Facturas cuando lo necesites.
+
+Atentamente,
+Facturación y Cuentas
+USA Voyager`,
+    isUnread: false,
+    channel: 'voyager',
+    attachment: {
+      name: 'Factura_USA_Voyager_Oct_2026_VOY-2026-1001.pdf',
+      size: '146 KB',
+      type: 'pdf',
+    },
+  },
+  {
     id: 'voy-1',
     sender: 'Sistema Voyager',
     senderEmail: 'system@usavoyager.edu',
@@ -954,6 +1065,7 @@ export const VoyagerMessagingModal: React.FC<VoyagerMessagingModalProps> = ({
   onUnreadCountChange,
   className,
   onAskVoyager,
+  onOpenInvoice,
 }) => {
   const [activeTab, setActiveTab] = useState<ChannelId>('profe');
   const [selectedEmail, setSelectedEmail] = useState<ChannelMessage | null>(null);
@@ -1030,13 +1142,13 @@ export const VoyagerMessagingModal: React.FC<VoyagerMessagingModalProps> = ({
       const prompt = selectedLang === 'EN'
         ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
 As USA Voyager, speak directly to the student in your warm, encouraging voice.
-Explain this Voyager Messaging and Communication center in 2-3 engaging, clear sentences:
-Tell the student that here they can review official notices from their teachers, coordinate with their study group, and keep up with their English and Civics assignments.
+Briefly introduce the Messaging index card and warmly offer to explain every aspect related to it if they ask: the three channels (Teacher, My Group, and Voyager), reading and replying to messages, marking messages as important with the exclamation mark, filtering important notices, deleting messages, reviewing teacher tasks/feedback, and opening monthly invoice notifications.
+Keep your opening offer concise (2-3 sentences) and end by asking which aspect of Messaging they would like you to explain.
 MANDATORY: Speak aloud in your official Voyager voice only.`
         : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
 Como USA Voyager, habla directamente al estudiante con tu voz oficial cálida y motivadora en español.
-Explica esta sección de Mensajería Voyager en 2 o 3 oraciones claras y atractivas:
-Dile al estudiante que aquí puede revisar los comunicados oficiales de sus profesores, interactuar y coordinar con su grupo de estudio, y consultar sus tareas de inglés y civismo.
+Presenta brevemente la ficha de Mensajería y ofrécete amablemente a explicar cada aspecto relacionado con ella si te lo pide: los tres canales (Profesor, Mi Grupo y Voyager), cómo leer y responder mensajes, marcar avisos importantes con el signo de exclamación, filtrar mensajes importantes, eliminar mensajes, revisar tareas o comentarios y abrir avisos de facturas mensuales.
+Mantén tu ofrecimiento claro y conciso (2-3 oraciones) y termina preguntando qué aspecto de Mensajería le gustaría que le expliques.
 MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       onAskVoyager(prompt);
     }
@@ -1178,7 +1290,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((m: ChannelMessage) => {
+          const hydrated = parsed.map((m: ChannelMessage) => {
             const initMatch = INITIAL_MESSAGES.find((im) => im.id === m.id);
             if (initMatch) {
               return {
@@ -1189,12 +1301,30 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                 subject: initMatch.subject || m.subject,
                 fullDate: initMatch.fullDate || m.fullDate,
                 senderEmail: initMatch.senderEmail || m.senderEmail,
+                invoiceBillId: initMatch.invoiceBillId || m.invoiceBillId,
               };
             }
             return m;
           });
+
+          // One-time injection of seeded monthly invoice notifications into existing cached inboxes
+          const seedFlag = localStorage.getItem('voyager_invoice_notifications_seeded_v1');
+          if (!seedFlag) {
+            const existingIds = new Set(hydrated.map((m: ChannelMessage) => m.id));
+            const missingInvoices = INITIAL_MESSAGES.filter(
+              (im) => Boolean(im.invoiceBillId) && !existingIds.has(im.id)
+            );
+            localStorage.setItem('voyager_invoice_notifications_seeded_v1', '1');
+            if (missingInvoices.length > 0) {
+              const merged = [...missingInvoices, ...hydrated];
+              localStorage.setItem('voyager_messaging_clean_v6', JSON.stringify(merged));
+              return merged;
+            }
+          }
+          return hydrated;
         }
       }
+      localStorage.setItem('voyager_invoice_notifications_seeded_v1', '1');
     } catch (e) {}
     return INITIAL_MESSAGES;
   });
@@ -1205,7 +1335,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
   const [selectedMessageIds, setSelectedMessageIds] = useState<string[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
   const messageListContainerRef = useRef<HTMLDivElement>(null);
-  const MESSAGES_PER_PAGE = 10;
+  const MESSAGES_PER_PAGE = 6;
 
   const handleToggleSelect = (id: string) => {
     setSelectedMessageIds((prev) =>
@@ -1235,7 +1365,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
   const [newTaskDetails, setNewTaskDetails] = useState('');
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [tasksPage, setTasksPage] = useState(1);
-  const TASKS_PER_PAGE = 4;
+  const TASKS_PER_PAGE = 6;
 
   // Spanish Task Translation & Display Normalizer
   const getTaskDisplayInfo = useCallback((assign: UnifiedAssignment) => {
@@ -1392,11 +1522,50 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     }
   }, [currentPage, activeTab, starredFilter]);
 
+  // Derive active teacher name and gender for accurate Spanish teacher description (profesor / profesora)
+  const primaryTeacherName =
+    user?.teacherName ||
+    messages.find((m) => m.channel === 'profe' && m.sender)?.sender ||
+    'Profesor García';
+
+  const isFemaleTeacher = (() => {
+    const explicitGender = String(user?.teacherGender || '').toLowerCase().trim();
+    if (explicitGender === 'female' || explicitGender === 'f' || explicitGender === 'femenino' || explicitGender === 'mujer') {
+      return true;
+    }
+    if (explicitGender === 'male' || explicitGender === 'm' || explicitGender === 'masculino' || explicitGender === 'hombre') {
+      return false;
+    }
+    const lower = primaryTeacherName.toLowerCase();
+    if (/\b(profesora|maestra|dra\.?|ms\.?|mrs\.?|miss)\b/.test(lower)) return true;
+    if (/\b(profesor|maestro|dr\.?|mr\.?)\b/.test(lower)) return false;
+    if (/\b(sarah|elena|mar[ií]a|ana|sof[ií]a|laura|carmen|patricia|luc[ií]a|paula|claudia|valeria|gabriela|andrea|m[oó]nica|silvia|isabel)\b/.test(lower)) {
+      return true;
+    }
+    return false;
+  })();
+
+  const activeChannelNote = (() => {
+    if (activeTab === 'profe') {
+      return selectedLang === 'EN'
+        ? 'Direct and exclusive communication with your teacher.'
+        : `Comunicación directa y exclusiva con tu ${isFemaleTeacher ? 'profesora' : 'profesor'}.`;
+    }
+    if (activeTab === 'grupo') {
+      return selectedLang === 'EN'
+        ? 'Shared space for announcements, group sessions, and conversation with your classmates.'
+        : 'Espacio compartido para avisos, sesiones grupales y conversación con tus compañeros de clase.';
+    }
+    return selectedLang === 'EN'
+      ? 'Official notices, learning recommendations, and direct updates from USA Voyager.'
+      : 'Avisos oficiales, recomendaciones de aprendizaje y actualizaciones directas de USA Voyager.';
+  })();
+
   // Tabs matching the design guide: Profesor García, Mi Grupo, Voyager
   const tabs: { id: ChannelId; label: string }[] = [
     { 
       id: 'profe', 
-      label: 'Profesor García', 
+      label: primaryTeacherName, 
     },
     { 
       id: 'grupo', 
@@ -1655,7 +1824,134 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     return () => window.removeEventListener('voyager-send-message', handleExternalMessage);
   }, [activeTab, selectedLang, user]);
 
-  return (
+  // Listen for newly generated monthly invoices so they automatically appear in Voyager Mensajería
+  useEffect(() => {
+    const handleInvoiceGenerated = (e: any) => {
+      const bill = e?.detail?.bill;
+      if (!bill || !bill.id) return;
+
+      const now = new Date();
+      const dd = String(now.getDate()).padStart(2, '0');
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const yy = String(now.getFullYear()).slice(-2);
+      const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const studentFirst = user?.firstName || 'Federico';
+      const isEn = selectedLang === 'EN';
+      const periodLabel = isEn ? bill.periodEn : bill.periodEs;
+      const planLabel = isEn ? bill.planNameEn : bill.planNameEs;
+
+      const invoiceMessage: ChannelMessage = {
+        id: `inv-msg-${bill.id}`,
+        sender: isEn ? 'USA Voyager Billing' : 'Facturación USA Voyager',
+        senderEmail: 'billing@usavoyager.com',
+        date: `${dd}/${mm}/${yy}`,
+        fullDate: `${dd}/${mm}/${yy}, ${timeStr}`,
+        subject: isEn
+          ? `Monthly Invoice Available — ${periodLabel} (#${bill.invoiceNumber})`
+          : `Factura Mensual Disponible — ${periodLabel} (#${bill.invoiceNumber})`,
+        preview: isEn
+          ? `Your ${periodLabel} invoice ($${bill.amount}.00 USD · Paid) is now ready.`
+          : `Tu factura de ${periodLabel} ($${bill.amount}.00 USD · Pagada) ya está disponible.`,
+        subtitle: isEn
+          ? 'Official USA Voyager monthly membership statement.'
+          : 'Comprobante mensual oficial de tu membresía USA Voyager.',
+        category: 'account',
+        channel: 'voyager',
+        invoiceBillId: bill.id,
+        isUnread: true,
+        body: isEn
+          ? `Hello ${studentFirst},
+
+Your monthly invoice for ${periodLabel} has been issued and paid for your USA Voyager account.
+
+Official invoice summary:
+1. Invoice number: #${bill.invoiceNumber}
+2. Plan: ${planLabel}
+3. Amount paid: $${bill.amount}.00 USD — Status: Paid
+4. Payment method: ${bill.cardLabel} (processed by Stripe for USA Voyager)
+
+You can inspect or print your official invoice anytime in the Bills tab of your student profile or using the button below.
+
+Best regards,
+Billing & Accounts
+USA Voyager`
+          : `Hola ${studentFirst},
+
+Tu factura mensual correspondiente a ${periodLabel} ha sido emitida y pagada para tu cuenta en USA Voyager.
+
+Resumen de tu factura oficial:
+1. Folio de factura: #${bill.invoiceNumber}
+2. Concepto: ${planLabel}
+3. Monto cobrado: $${bill.amount}.00 USD — Estado: Pagada
+4. Método de pago: ${bill.cardLabel} (procesado por Stripe para USA Voyager)
+
+Puedes consultar o imprimir tu factura oficial en cualquier momento desde la pestaña Facturas en tu perfil de estudiante o usando el botón inferior.
+
+Atentamente,
+Facturación y Cuentas
+USA Voyager`,
+        attachment: {
+          name: `Factura_USA_Voyager_${bill.invoiceNumber}.pdf`,
+          size: '148 KB',
+          type: 'pdf',
+        },
+      };
+
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === invoiceMessage.id)) return prev;
+        const next = [invoiceMessage, ...prev];
+        try {
+          localStorage.setItem('voyager_messaging_clean_v6', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    };
+
+    window.addEventListener('voyager_invoice_generated', handleInvoiceGenerated);
+    return () => window.removeEventListener('voyager_invoice_generated', handleInvoiceGenerated);
+  }, [selectedLang, user]);
+
+  const [isFullPage, setIsFullPage] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isFullPage) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsFullPage(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isFullPage]);
+
+  const renderFullPageToggleButton = (
+    sizeClass = 'w-7 h-7 sm:w-8 sm:h-8',
+    iconClass = 'w-3.5 h-3.5 sm:w-4 sm:h-4'
+  ) => (
+    <button
+      type="button"
+      onClick={() => setIsFullPage((prev) => !prev)}
+      title={
+        isFullPage
+          ? (selectedLang === 'EN' ? 'Exit full page' : 'Salir de pantalla completa')
+          : (selectedLang === 'EN' ? 'Open messaging full page' : 'Abrir mensajería en página completa')
+      }
+      aria-label={
+        isFullPage
+          ? (selectedLang === 'EN' ? 'Exit full page' : 'Salir de pantalla completa')
+          : (selectedLang === 'EN' ? 'Open messaging full page' : 'Abrir mensajería en página completa')
+      }
+      className={`${sizeClass} rounded-full bg-white hover:bg-[#FBBF24] text-black flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0`}
+    >
+      {isFullPage ? (
+        <Minimize className={`${iconClass} stroke-[2.2] text-black`} />
+      ) : (
+        <Maximize className={`${iconClass} stroke-[2.2] text-black`} />
+      )}
+    </button>
+  );
+
+  const messagingContent = (
     <div className={`w-full flex flex-col font-sans select-none ${className || ''}`}>
 
       {/* Download toast notification */}
@@ -1683,7 +1979,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       )}
 
       {/* Main Container */}
-      <div className="w-full flex flex-col space-y-1">
+      <div className="w-full flex flex-col">
 
         {/* Header Bar — Clean Title & Brief Description */}
         <div className="w-full flex flex-col items-start text-left">
@@ -1692,21 +1988,26 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
             onClick={speakVoyagerExplanation}
             title={
               selectedLang === 'EN'
-                ? 'Click to hear Voyager explain this section'
-                : 'Haz clic para escuchar la explicación de Voyager'
+                ? 'Click to hear Voyager explain Messaging'
+                : 'Haz clic para escuchar a Voyager explicar Mensajería'
             }
             aria-label={
               selectedLang === 'EN'
-                ? 'Click to hear Voyager explain this section'
-                : 'Haz clic para escuchar la explicación de Voyager'
+                ? 'Click to hear Voyager explain Messaging'
+                : 'Haz clic para escuchar a Voyager explicar Mensajería'
             }
-            className={`text-sm sm:text-[15.5px] font-bold tracking-wider uppercase font-sans shrink-0 text-left cursor-pointer transition-colors hover:text-[#0D224A] hover:underline underline-offset-4 decoration-[#1F1A14]/40 focus:outline-hidden ${
-              isExplaining ? 'text-[#0D224A] underline' : 'text-neutral-900'
+            className={`group inline-flex items-center gap-2 text-sm sm:text-[15.5px] font-bold tracking-wider uppercase font-sans shrink-0 text-left cursor-pointer transition-colors hover:text-amber-600 focus:outline-hidden ${
+              isExplaining ? 'text-amber-600' : 'text-neutral-900'
             }`}
           >
-            {selectedLang === 'EN' ? 'Messaging' : 'Mensajería'}
+            <Volume2
+              className={`w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 ${
+                isExplaining ? 'text-amber-600 animate-pulse' : 'text-current'
+              }`}
+            />
+            <span>{selectedLang === 'EN' ? 'Messaging' : 'Mensajería'}</span>
           </button>
-          <p className="mt-1 text-[10pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed text-left">
+          <p className="mt-1 text-[11pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left">
             {selectedLang === 'EN'
               ? 'Read messages, feedback, and study materials from your teacher, your group, and Voyager, or send a direct reply.'
               : 'Revisa mensajes, comentarios y materiales de tu profesor, tu grupo y Voyager, o envía una respuesta directa.'}
@@ -1734,7 +2035,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     setStarredFilter(false);
                     setCurrentPage(1);
                   }}
-                  className={`group relative h-[52px] sm:h-[58px] px-4 sm:px-6 md:px-7 min-w-[100px] sm:min-w-[130px] flex items-center justify-center p-0 cursor-pointer transition-colors ${
+                  className={`group relative h-[52px] sm:h-[58px] px-3.5 sm:px-5 md:px-6 min-w-[88px] sm:min-w-[112px] flex items-center justify-center p-0 cursor-pointer transition-colors ${
                     isActive
                       ? 'bg-[#F8ECC0] text-[#F8ECC0] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[\'\'] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[#F8ECC0] after:z-30'
                       : 'bg-[#EADBB3] hover:bg-[#E0CF9E] text-[#EADBB3] hover:text-[#E0CF9E] rounded-t-[14px] sm:rounded-t-[18px] z-10'
@@ -1760,16 +2061,16 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     <path d="M 0 0 L 0 16.5 L 16 16.5 Q 0 16.5 0 0 Z" />
                   </svg>
 
-                  {/* Unread badge positioned in top-right corner without displacing text */}
+                  {/* Unread count positioned cleanly without background badge */}
                   {unreadCount > 0 && (
-                    <span className="absolute top-1.5 right-2 sm:top-2 sm:right-2.5 min-w-3.5 h-3.5 sm:min-w-4 sm:h-4 px-1 rounded-full bg-[#D32F2F] text-white text-[9px] sm:text-[10px] font-bold flex items-center justify-center leading-none shadow-xs border border-white/60 pointer-events-none">
+                    <span className="absolute top-1.5 right-2 sm:top-2 sm:right-2.5 text-[#1F1A14] text-[10px] sm:text-[11px] font-semibold leading-none tabular-nums pointer-events-none">
                       {unreadCount}
                     </span>
                   )}
 
-                  {/* Tab Label: Centered horizontally and vertically, matching Calendar tab typography */}
+                  {/* Tab Label: Centered horizontally and vertically, matching other index-card tab typography */}
                   <div className="inline-flex items-center justify-center max-w-full px-0.5 leading-tight">
-                    <span className={`text-[15px] sm:text-[16.5px] font-bold leading-none text-center truncate ${
+                    <span className={`text-[14.5px] sm:text-[16px] md:text-[17px] font-semibold leading-none text-center truncate ${
                       isActive ? 'text-[#1F1A14]' : 'text-[#221D17] group-hover:text-black'
                     }`}>
                       {tab.label}
@@ -1781,75 +2082,91 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
           </div>
         </div>
 
-        {/* Folder Content Card Body - Pure, solid, warm yellow-beige (#F8ECC0) with smooth corner radius matching Calendar */}
-        <div className="bg-[#F8ECC0] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 flex flex-col w-full relative z-0 min-h-[420px] shadow-xs">
+        {/* Folder Content Card Body - Pure, solid, warm yellow-beige (#F8ECC0) with smooth corner radius matching Calendar & Lessons */}
+        <div className="bg-[#F8ECC0] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 flex flex-col w-full relative z-0 min-h-[260px] shadow-xs">
           
           {/* Card Top Action & Navigation Bar (Inside index-card container per requirement #2) */}
-          <div className="w-full flex items-center justify-between pb-1">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              {selectedEmail ? (
-                <>
-                  {/* Back to messages button */}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedEmail(null)}
-                    title={selectedLang === 'EN' ? 'Back to messages' : 'Volver a mensajes'}
-                    aria-label={selectedLang === 'EN' ? 'Back to messages' : 'Volver a mensajes'}
-                    className="p-1.5 rounded-lg text-[#554C3E] hover:text-[#0D224A] hover:bg-black/5 transition-colors cursor-pointer active:scale-95"
-                  >
-                    <ArrowLeft className="w-4.5 h-4.5 stroke-[2.2]" />
-                  </button>
+          <div
+            className={
+              selectedEmail
+                ? 'w-full flex items-center justify-between gap-3 pb-3'
+                : 'w-full flex items-center justify-between gap-3 pb-1 mb-3'
+            }
+          >
+            {selectedEmail ? (
+              <>
+              <div className="flex items-center gap-1.5">
+                {/* Back to messages button */}
+                <button
+                  type="button"
+                  onClick={() => setSelectedEmail(null)}
+                  title={selectedLang === 'EN' ? 'Back to messages' : 'Volver a mensajes'}
+                  aria-label={selectedLang === 'EN' ? 'Back to messages' : 'Volver a mensajes'}
+                  className="p-1 inline-flex items-center justify-center rounded-lg text-[#554C3E] hover:text-[#0D224A] hover:bg-black/5 transition-colors cursor-pointer active:scale-95"
+                >
+                  <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
+                </button>
 
-                  {/* Reply button */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsReplying(true);
-                      setTimeout(() => editor?.commands.focus(), 100);
-                    }}
-                    title={selectedLang === 'EN' ? 'Reply' : 'Responder'}
-                    aria-label={selectedLang === 'EN' ? 'Reply' : 'Responder'}
-                    className="p-1.5 rounded-lg text-[#554C3E] hover:text-[#0D224A] hover:bg-black/5 transition-colors cursor-pointer active:scale-95"
-                  >
-                    <Reply className="w-4.5 h-4.5 stroke-[2.2]" />
-                  </button>
+                {/* Reply button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsReplying(true);
+                    setTimeout(() => editor?.commands.focus(), 100);
+                  }}
+                  title={selectedLang === 'EN' ? 'Reply' : 'Responder'}
+                  aria-label={selectedLang === 'EN' ? 'Reply' : 'Responder'}
+                  className="p-1 inline-flex items-center justify-center rounded-lg text-[#554C3E] hover:text-[#0D224A] hover:bg-black/5 transition-colors cursor-pointer active:scale-95"
+                >
+                  <Reply className="w-4 h-4 stroke-[2.2]" />
+                </button>
 
-                  {/* Heart / Favorite */}
-                  <button
-                    type="button"
-                    onClick={() => handleToggleStar(selectedEmail.id)}
-                    title={selectedEmail.isStarred ? (selectedLang === 'EN' ? 'Favorited' : 'Favorito') : (selectedLang === 'EN' ? 'Favorite message' : 'Marcar favorito')}
-                    className="p-1.5 rounded-lg text-[#554C3E] hover:text-rose-500 hover:bg-black/5 transition-colors cursor-pointer"
-                  >
-                    <Heart className={`w-4.5 h-4.5 ${selectedEmail.isStarred ? 'fill-rose-500 text-rose-500 stroke-[1.8]' : 'stroke-[1.8]'}`} />
-                  </button>
+                {/* Warning Sign / Importance */}
+                <button
+                  type="button"
+                  onClick={() => handleToggleStar(selectedEmail.id)}
+                  title={selectedEmail.isStarred ? (selectedLang === 'EN' ? 'Important' : 'Importante') : (selectedLang === 'EN' ? 'Mark as important' : 'Marcar importante')}
+                  aria-label={selectedEmail.isStarred ? (selectedLang === 'EN' ? 'Important' : 'Importante') : (selectedLang === 'EN' ? 'Mark as important' : 'Marcar importante')}
+                  className="p-1 inline-flex items-center justify-center rounded-lg text-[#1F1A14] hover:bg-black/5 transition-colors cursor-pointer"
+                >
+                  <WarningExclamationIcon className="w-[17px] h-[17px]" active={!!selectedEmail.isStarred} />
+                </button>
 
-                  {/* Priority / Important */}
-                  <button
-                    type="button"
-                    onClick={() => handleToggleImportant(selectedEmail.id)}
-                    title={selectedEmail.isImportant ? (selectedLang === 'EN' ? 'Important' : 'Importante') : (selectedLang === 'EN' ? 'Mark important' : 'Marcar importante')}
-                    className="p-1.5 rounded-lg text-[#554C3E] hover:text-amber-600 hover:bg-black/5 transition-colors cursor-pointer"
-                  >
-                    <ChevronsRight className={`w-4.5 h-4.5 ${selectedEmail.isImportant ? 'text-amber-600 stroke-[2.4]' : 'stroke-[2]'}`} />
-                  </button>
+                {/* Priority / Important */}
+                <button
+                  type="button"
+                  onClick={() => handleToggleImportant(selectedEmail.id)}
+                  title={selectedEmail.isImportant ? (selectedLang === 'EN' ? 'Important' : 'Importante') : (selectedLang === 'EN' ? 'Mark important' : 'Marcar importante')}
+                  className="p-1 inline-flex items-center justify-center rounded-lg text-[#554C3E] hover:text-amber-600 hover:bg-black/5 transition-colors cursor-pointer"
+                >
+                  <ChevronsRight className={`w-4 h-4 ${selectedEmail.isImportant ? 'text-amber-600 stroke-[2.4]' : 'stroke-[2]'}`} />
+                </button>
 
-                  {/* Delete Email */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleDeleteMessage(selectedEmail.id);
-                      setSelectedEmail(null);
-                    }}
-                    title={selectedLang === 'EN' ? 'Delete email' : 'Eliminar correo'}
-                    className="p-1.5 rounded-lg text-[#554C3E] hover:text-[#D32F2F] hover:bg-black/5 transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-4.5 h-4.5 stroke-[1.8]" />
-                  </button>
-                </>
-              ) : (
-                <>
-                  {/* Heart Filter with Liked Messages Count Badge */}
+                {/* Delete Email */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDeleteMessage(selectedEmail.id);
+                    setSelectedEmail(null);
+                  }}
+                  title={selectedLang === 'EN' ? 'Delete email' : 'Eliminar correo'}
+                  className="p-1 inline-flex items-center justify-center rounded-lg text-[#554C3E] hover:text-[#D32F2F] hover:bg-black/5 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4 stroke-[1.8]" />
+                </button>
+              </div>
+              {renderFullPageToggleButton()}
+              </>
+            ) : (
+              <>
+                {/* Brief Channel Description (Profesor/Profesora, Mi Grupo, Voyager) */}
+                <p className="text-[12pt] font-bold not-italic text-neutral-700 font-sans leading-relaxed text-left min-w-0">
+                  {activeChannelNote}
+                </p>
+
+                {/* Navigation Classifier (Flush Right) */}
+                <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                  {/* Importance Filter (Warning Sign) with Plain Count */}
                   <button
                     type="button"
                     onClick={() => {
@@ -1860,14 +2177,25 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       starredFilter
                         ? (selectedLang === 'EN' ? 'Show all' : 'Ver todos')
                         : (selectedLang === 'EN' 
-                            ? (likedMessagesCount > 0 ? `Favorites (${likedMessagesCount})` : 'Favorites') 
-                            : (likedMessagesCount > 0 ? `Favoritos (${likedMessagesCount})` : 'Favoritos'))
+                            ? (likedMessagesCount > 0 ? `Important (${likedMessagesCount})` : 'Important') 
+                            : (likedMessagesCount > 0 ? `Importantes (${likedMessagesCount})` : 'Importantes'))
                     }
-                    className="p-1.5 rounded-lg text-[#1F1A14] hover:text-rose-500 hover:bg-black/5 transition-colors cursor-pointer relative"
+                    aria-label={
+                      starredFilter
+                        ? (selectedLang === 'EN' ? 'Show all' : 'Ver todos')
+                        : (selectedLang === 'EN' ? 'Filter important messages' : 'Filtrar mensajes importantes')
+                    }
+                    aria-pressed={starredFilter}
+                    className={`p-1 rounded-lg text-[#1F1A14] hover:bg-black/5 transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
+                      starredFilter ? 'underline underline-offset-4 decoration-[#1F1A14]' : ''
+                    }`}
                   >
-                    <Heart className={`w-4.5 h-4.5 ${starredFilter ? 'fill-rose-500 text-rose-500 stroke-[2.4]' : 'stroke-[2.4]'}`} />
+                    <WarningExclamationIcon
+                      className="w-[17px] h-[17px] shrink-0"
+                      active={starredFilter || likedMessagesCount > 0}
+                    />
                     {likedMessagesCount > 0 && (
-                      <span className="absolute -top-1.5 -right-1.5 min-w-3.5 h-3.5 px-0.5 rounded-full bg-[#D32F2F] text-white text-[9px] font-bold flex items-center justify-center leading-none shadow-xs border border-white/40 pointer-events-none">
+                      <span className="text-[11px] font-bold text-[#1F1A14] leading-none tabular-nums">
                         {likedMessagesCount}
                       </span>
                     )}
@@ -1882,9 +2210,9 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       }
                     }}
                     title={selectedLang === 'EN' ? 'Open latest email' : 'Abrir correo'}
-                    className="p-1.5 rounded-lg text-[#1F1A14] hover:text-amber-600 hover:bg-black/5 transition-colors cursor-pointer"
+                    className="p-1 inline-flex items-center justify-center rounded-lg text-[#1F1A14] hover:text-amber-600 hover:bg-black/5 transition-colors cursor-pointer"
                   >
-                    <ChevronsRight className="w-4.5 h-4.5 text-[#1F1A14] hover:text-amber-600 stroke-[2.8]" />
+                    <ChevronsRight className="w-4 h-4 text-[#1F1A14] hover:text-amber-600 stroke-[2.4]" />
                   </button>
 
                   {/* Delete Email / Selected Messages */}
@@ -1905,38 +2233,39 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                         ? (selectedLang === 'EN' ? `Delete ${selectedMessageIds.length} selected` : `Eliminar ${selectedMessageIds.length} seleccionados`)
                         : (selectedLang === 'EN' ? 'Clear channel messages' : 'Eliminar mensajes del canal')
                     }
-                    className="p-1.5 rounded-lg text-[#1F1A14] hover:text-[#D32F2F] hover:bg-black/5 transition-colors cursor-pointer relative"
+                    className="p-1 rounded-lg text-[#1F1A14] hover:text-[#D32F2F] hover:bg-black/5 transition-colors cursor-pointer inline-flex items-center justify-center gap-1"
                   >
-                    <Trash2 className="w-4.5 h-4.5 stroke-[2.4]" />
+                    <Trash2 className="w-4 h-4 stroke-[2.2] shrink-0" />
                     {selectedMessageIds.length > 0 && (
-                      <span className="absolute -top-1.5 -right-1.5 min-w-3.5 h-3.5 px-0.5 rounded-full bg-[#D32F2F] text-white text-[9px] font-bold flex items-center justify-center leading-none shadow-xs border border-white/40 pointer-events-none">
+                      <span className="text-[11px] font-bold text-[#1F1A14] leading-none tabular-nums">
                         {selectedMessageIds.length}
                       </span>
                     )}
                   </button>
-                </>
-              )}
-            </div>
+
+                  {/* Full-Page Expand / Collapse Button */}
+                  {renderFullPageToggleButton()}
+                </div>
+              </>
+            )}
           </div>
 
-          {/* Subtle horizontal divider separating action navigation from message content */}
-          <div className="w-full border-b border-black/15 mb-3.5" />
-          
           {selectedEmail ? (
             /* ===============================================================
                FULL EMAIL READER VIEW (Opened by clicking >> or message)
                =============================================================== */
             <div className="w-full flex flex-col animate-fade-in text-left">
-              {/* Subject Headline - Reduced 75%, demibold */}
-              <div className="mb-3">
-                <h4 className="text-[17.5px] sm:text-[19px] font-semibold text-[#1F1A14] leading-snug">
+              <div className="w-full bg-white rounded-2xl p-4 sm:p-6 mb-3">
+              {/* Subject Headline matching other index-card section headers */}
+              <div className="mb-2.5">
+                <h4 className="text-[11.5pt] sm:text-[12.6pt] font-semibold text-[#1F1A14] leading-snug">
                   {selectedEmail.subject || selectedEmail.preview}
                 </h4>
               </div>
 
               {/* Sender & Recipient Details - No pill, no background, no stroke */}
-              <div className="flex items-start justify-between gap-3 bg-transparent border-0 p-0 mb-4 shadow-none">
-                <div className="flex items-start gap-2.5 min-w-0">
+              <div className="flex items-start justify-between gap-3 bg-transparent border-0 p-0 mb-3.5 shadow-none">
+                <div className="flex items-start gap-2 min-w-0">
                   <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
                     selectedEmail.channel === 'profe'
                       ? 'bg-amber-400 text-[#1F1A14]'
@@ -1953,66 +2282,80 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     )}
                   </div>
                   <div className="flex flex-col min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-[15px] sm:text-[16.5px] text-[#1F1A14]">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-semibold text-[10pt] sm:text-[11.5pt] text-[#1F1A14]">
                         {selectedEmail.sender}
                       </span>
-                      <span className="text-[13.75px] text-[#7A7062] font-mono">
+                      <span className="text-[9.25pt] sm:text-[10pt] text-[#7A7062] font-mono">
                         &lt;{selectedEmail.senderEmail || `${selectedEmail.sender.toLowerCase().replace(/[^a-z0-9]/g, '')}@usavoyager.edu`}&gt;
                       </span>
                     </div>
-                    <span className="text-[13.75px] sm:text-[15px] text-[#554C3E] mt-0.5">
+                    <span className="text-[9.25pt] sm:text-[10pt] text-[#554C3E] mt-0.5">
                       {selectedLang === 'EN' ? 'To: ' : 'Para: '}
-                      <strong className="text-[#1F1A14]">{user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : 'Federico Sandoval'}</strong> &lt;theorangesnowman@gmail.com&gt;
+                      <strong className="font-semibold text-[#1F1A14]">{user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : 'Federico Sandoval'}</strong> &lt;theorangesnowman@gmail.com&gt;
                     </span>
                   </div>
                 </div>
 
                 <div className="text-right shrink-0">
-                  <span className="text-[10pt] font-light font-[system-ui,sans-serif] text-[#7A7062] block">
+                  <span className="text-[9.25pt] sm:text-[10pt] font-normal font-sans text-black tabular-nums block">
                     {formatSimpleDate(selectedEmail.fullDate, selectedEmail.date)}
                   </span>
                 </div>
               </div>
 
-              {/* Full Email Formatted Body - Pill, background, and border eliminated */}
-              <div className="py-2 text-[15px] sm:text-[17px] text-[#2A241C] leading-relaxed whitespace-pre-line mb-5 font-normal">
+              {/* Full Email Formatted Body (+1pt over 10pt profile copy) */}
+              <div className="py-1.5 text-[11pt] text-[#2A241C] leading-relaxed whitespace-pre-line mb-4 font-normal">
                 {renderContentWithGreetingAndEmojis(selectedEmail.body)}
               </div>
 
               {/* Attached Files Section if present - No pill, no background, no border */}
               {selectedEmail.attachment && (
-                <div className="mb-4">
+                <div className="mb-3.5">
                   <div 
                     onClick={(e) => handleDownloadAttachment(e, selectedEmail.attachment!)}
-                    className="inline-flex items-center gap-2.5 p-0 bg-transparent border-0 shadow-none cursor-pointer hover:opacity-80 transition-opacity"
+                    className="group/att inline-flex items-center gap-2 p-0 bg-transparent border-0 shadow-none cursor-pointer transition-opacity"
                   >
-                    <div className="bg-neutral-700 text-white text-[9.5px] font-bold px-1.5 py-0.5 rounded-[3px] tracking-wider flex items-center justify-center font-mono shrink-0 leading-none h-[16px]">
+                    <div className="bg-neutral-700 text-white text-[8.1pt] font-bold px-1.5 py-0.5 rounded-[3px] tracking-wider flex items-center justify-center font-mono shrink-0 leading-none h-[18px]">
                       {selectedEmail.attachment.type.toUpperCase()}
                     </div>
-                    <span className="font-semibold text-[15.5px] sm:text-[16.5px] text-[#1F1A14]">
+                    <span className="font-semibold text-[10pt] sm:text-[11.5pt] text-[#1F1A14] group-hover/att:text-amber-600 transition-colors">
                       {selectedEmail.attachment.name}
                     </span>
-                    <span className="text-[13.75px] text-[#7A7062]">
+                    <span className="text-[9.25pt] sm:text-[10pt] text-[#7A7062]">
                       {selectedEmail.attachment.size}
                     </span>
-                    <Download className="w-4 h-4 text-neutral-700 hover:text-black transition-colors ml-0.5" />
+                    <Download className="w-3.5 h-3.5 text-neutral-700 group-hover/att:text-amber-600 transition-colors ml-0.5" />
                   </div>
+                </div>
+              )}
+
+              {/* Direct link to open Official Invoice in the Facturas / Bills tab */}
+              {selectedEmail.invoiceBillId && onOpenInvoice && (
+                <div className="mb-3.5 flex items-center justify-start">
+                  <button
+                    type="button"
+                    onClick={() => onOpenInvoice(selectedEmail.invoiceBillId)}
+                    className="h-8 px-4 rounded-full text-xs font-bold uppercase tracking-wide bg-amber-400 hover:bg-amber-300 text-black transition-all cursor-pointer active:scale-95 inline-flex items-center gap-1.5"
+                  >
+                    <span>{selectedLang === 'EN' ? 'Open Official Invoice' : 'Ver Factura Oficial'}</span>
+                    <ChevronRight className="w-3.5 h-3.5 stroke-[2.2]" />
+                  </button>
                 </div>
               )}
 
               {/* Thread Replies Section with dotted divider lines after each response */}
               {selectedEmail.replies && selectedEmail.replies.length > 0 && (
-                <div className="mb-4">
+                <div className="mb-3.5">
                   {/* Dotted divider line before responses */}
-                  <div className="w-full border-t border-dotted border-black my-3.5" />
+                  <div className="w-full border-t border-dotted border-black my-2.5" />
 
                   {selectedEmail.replies.map((reply) => {
                     const isUserStudent = reply.isStudent;
                     return (
                       <React.Fragment key={reply.id}>
                         <div
-                          className={`py-2 text-left transition-all animate-fade-in ${
+                          className={`py-1.5 text-left transition-all animate-fade-in ${
                             isUserStudent
                               ? 'ml-3 sm:ml-6'
                               : 'mr-3 sm:mr-6'
@@ -2029,26 +2372,27 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                                   <TeacherIcon className="w-3 h-3 text-[#1F1A14] stroke-[2.2]" />
                                 </div>
                               )}
-                              <span className="text-[15px] sm:text-[16.5px] font-bold text-[#1F1A14]">
+                              <span className="text-[10pt] sm:text-[11.5pt] font-semibold text-[#1F1A14]">
                                 {reply.sender}
                               </span>
                             </div>
-                            <span className="text-[10pt] text-[#7A7062] font-light font-[system-ui,sans-serif] shrink-0">
+                            <span className="text-[9.25pt] sm:text-[10pt] text-black font-normal font-sans tabular-nums shrink-0">
                               {formatSimpleDate(reply.fullDate, reply.date)}
                             </span>
                           </div>
-                          <div className="text-[15px] sm:text-[16.5px] text-[#2A241C] leading-relaxed whitespace-pre-line font-normal">
+                          <div className="text-[11pt] text-[#2A241C] leading-relaxed whitespace-pre-line font-normal">
                             {renderContentWithGreetingAndEmojis(reply.body)}
                           </div>
                         </div>
 
                         {/* Dotted divider line after each response */}
-                        <div className="w-full border-t border-dotted border-black my-3.5" />
+                        <div className="w-full border-t border-dotted border-black my-2.5" />
                       </React.Fragment>
                     );
                   })}
                 </div>
               )}
+              </div>
 
               {/* Gmail-Style Reply Interface - Outer border eliminated */}
               {isReplying ? (
@@ -2062,7 +2406,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       .tiptap-composer {
                         outline: none !important;
                         font-family: inherit;
-                        font-size: 13.5px;
+                        font-size: 11.1pt;
                         font-weight: 400;
                         line-height: 1.625;
                         color: #1F1F1F;
@@ -2070,7 +2414,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       }
                       @media (min-width: 640px) {
                         .tiptap-composer {
-                          font-size: 14px;
+                          font-size: 11.5pt;
                         }
                       }
                       .tiptap-composer p {
@@ -2140,7 +2484,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     <button 
                       type="button" 
                       onClick={() => editor?.chain().focus().toggleBold().run()} 
-                      className={`p-1.5 rounded transition-colors cursor-pointer ${
+                      className={`p-1.5 inline-flex items-center justify-center rounded transition-colors cursor-pointer ${
                         editor?.isActive('bold')
                           ? 'bg-[#D3E3FD] text-[#041E49]'
                           : 'hover:bg-[#E2E5E9] text-[#444746]'
@@ -2152,7 +2496,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     <button 
                       type="button" 
                       onClick={() => editor?.chain().focus().toggleItalic().run()} 
-                      className={`p-1.5 rounded transition-colors cursor-pointer ${
+                      className={`p-1.5 inline-flex items-center justify-center rounded transition-colors cursor-pointer ${
                         editor?.isActive('italic')
                           ? 'bg-[#D3E3FD] text-[#041E49]'
                           : 'hover:bg-[#E2E5E9] text-[#444746]'
@@ -2164,7 +2508,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     <button 
                       type="button" 
                       onClick={() => editor?.chain().focus().toggleUnderline().run()} 
-                      className={`p-1.5 rounded transition-colors cursor-pointer ${
+                      className={`p-1.5 inline-flex items-center justify-center rounded transition-colors cursor-pointer ${
                         editor?.isActive('underline')
                           ? 'bg-[#D3E3FD] text-[#041E49]'
                           : 'hover:bg-[#E2E5E9] text-[#444746]'
@@ -2177,7 +2521,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     <button 
                       type="button" 
                       onClick={() => editor?.chain().focus().toggleOrderedList().run()} 
-                      className={`p-1.5 rounded transition-colors cursor-pointer ${
+                      className={`p-1.5 inline-flex items-center justify-center rounded transition-colors cursor-pointer ${
                         editor?.isActive('orderedList')
                           ? 'bg-[#D3E3FD] text-[#041E49]'
                           : 'hover:bg-[#E2E5E9] text-[#444746]'
@@ -2189,7 +2533,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     <button 
                       type="button" 
                       onClick={() => editor?.chain().focus().toggleBulletList().run()} 
-                      className={`p-1.5 rounded transition-colors cursor-pointer ${
+                      className={`p-1.5 inline-flex items-center justify-center rounded transition-colors cursor-pointer ${
                         editor?.isActive('bulletList')
                           ? 'bg-[#D3E3FD] text-[#041E49]'
                           : 'hover:bg-[#E2E5E9] text-[#444746]'
@@ -2206,7 +2550,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
                       title={selectedLang === 'EN' ? 'Attach files' : 'Adjuntar archivos'}
-                      className="p-1.5 hover:bg-[#E2E5E9] rounded transition-colors cursor-pointer text-[#444746] hover:text-[#1F1F1F]"
+                      className="p-1.5 inline-flex items-center justify-center hover:bg-[#E2E5E9] rounded transition-colors cursor-pointer text-[#444746] hover:text-[#1F1F1F]"
                     >
                       <Paperclip className="w-[18.6px] h-[18.6px] stroke-[2]" />
                     </button>
@@ -2222,7 +2566,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       type="button"
                       onClick={handleOpenLinkPopover}
                       title={selectedLang === 'EN' ? 'Insert link' : 'Insertar enlace'}
-                      className={`p-1.5 rounded transition-colors cursor-pointer ${
+                      className={`p-1.5 inline-flex items-center justify-center rounded transition-colors cursor-pointer ${
                         showLinkPopover || editor?.isActive('link')
                           ? 'bg-[#D3E3FD] text-[#041E49]'
                           : 'text-[#444746] hover:text-[#1F1F1F] hover:bg-[#E2E5E9]'
@@ -2239,7 +2583,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                         setShowLinkPopover(false);
                       }}
                       title={selectedLang === 'EN' ? 'Insert emoji' : 'Insertar emoji'}
-                      className={`p-1.5 rounded transition-colors cursor-pointer ${
+                      className={`p-1.5 inline-flex items-center justify-center rounded transition-colors cursor-pointer ${
                         showEmojiPicker
                           ? 'bg-[#D3E3FD] text-[#041E49]'
                           : 'text-[#444746] hover:text-[#1F1F1F] hover:bg-[#E2E5E9]'
@@ -2253,7 +2597,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
                       title={selectedLang === 'EN' ? 'Insert photo' : 'Insertar foto'}
-                      className="p-1.5 hover:bg-[#E2E5E9] rounded transition-colors cursor-pointer text-[#444746] hover:text-[#1F1F1F]"
+                      className="p-1.5 inline-flex items-center justify-center hover:bg-[#E2E5E9] rounded transition-colors cursor-pointer text-[#444746] hover:text-[#1F1F1F]"
                     >
                       <ImageIcon className="w-[18.6px] h-[18.6px] stroke-[2]" />
                     </button>
@@ -2275,7 +2619,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                         setIsReplying(false);
                       }}
                       title={selectedLang === 'EN' ? 'Discard draft' : 'Descartar borrador'}
-                      className="p-1.5 hover:bg-[#E2E5E9] rounded transition-colors cursor-pointer text-[#444746] hover:text-red-600"
+                      className="p-1.5 inline-flex items-center justify-center hover:bg-[#E2E5E9] rounded transition-colors cursor-pointer text-[#444746] hover:text-red-600"
                     >
                       <Trash2 className="w-[18.6px] h-[18.6px] stroke-[1.8]" />
                     </button>
@@ -2325,7 +2669,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                         <button
                           type="button"
                           onClick={() => setShowLinkPopover(false)}
-                          className="text-neutral-400 hover:text-neutral-600 p-0.5 rounded cursor-pointer"
+                          className="inline-flex items-center justify-center text-neutral-400 hover:text-neutral-600 p-0.5 rounded cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -2447,42 +2791,81 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                   }
                 };
 
+                const handleSelectMsg = (targetMsg: (typeof currentMessages)[number]) => {
+                  handleMessageClick(targetMsg);
+                  setSelectedEmail(targetMsg);
+                  setReplyText('');
+                  setAttachedReplyFile(null);
+                  setShowEmojiPicker(false);
+                  setShowLinkPopover(false);
+                };
+
                 return (
-                  <div className="flex items-center gap-1 pt-2">
-                    <button
-                      type="button"
-                      onClick={handleNavigatePrev}
-                      title={hasPrevMsg ? (selectedLang === 'EN' ? 'Previous notification' : 'Notificación anterior') : (selectedLang === 'EN' ? 'Back to messages' : 'Volver a mensajes')}
-                      aria-label={hasPrevMsg ? (selectedLang === 'EN' ? 'Previous notification' : 'Notificación anterior') : (selectedLang === 'EN' ? 'Back to messages' : 'Volver a mensajes')}
-                      className="group p-1.5 rounded-lg text-[#1F1A14] hover:text-black hover:bg-gray-300/70 transition-all duration-200 cursor-pointer active:scale-95 inline-flex items-center justify-center"
-                    >
-                      <ArrowLeft className="w-5 h-5 stroke-[3] transition-transform duration-200 ease-out group-hover:-translate-x-1 group-hover:scale-110" />
-                    </button>
-
-                    {/* Flute divider (filete separador) - 1pt black */}
-                    <div className="w-[1px] h-[18px] bg-black my-auto mx-0.5" />
-
-                    {hasNextMsg ? (
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 pt-3.5 mt-2 w-full select-none">
+                    <div className="flex items-center gap-2 shrink-0 justify-self-start">
                       <button
                         type="button"
-                        onClick={handleNavigateNext}
-                        title={selectedLang === 'EN' ? 'Next notification' : 'Siguiente notificación'}
-                        aria-label={selectedLang === 'EN' ? 'Next notification' : 'Siguiente notificación'}
-                        className="group p-1.5 rounded-lg text-[#1F1A14] hover:text-black hover:bg-gray-300/70 transition-all duration-200 cursor-pointer active:scale-95 inline-flex items-center justify-center"
+                        onClick={handleNavigatePrev}
+                        title={
+                          hasPrevMsg
+                            ? (selectedLang === 'EN' ? 'Previous message' : 'Mensaje anterior')
+                            : (selectedLang === 'EN' ? 'Back to messages' : 'Volver a mensajes')
+                        }
+                        aria-label={
+                          hasPrevMsg
+                            ? (selectedLang === 'EN' ? 'Previous message' : 'Mensaje anterior')
+                            : (selectedLang === 'EN' ? 'Back to messages' : 'Volver a mensajes')
+                        }
+                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
                       >
-                        <ArrowRight className="w-5 h-5 stroke-[3] transition-transform duration-200 ease-out group-hover:translate-x-1 group-hover:scale-110" />
+                        <ChevronLeft className="w-4 h-4 stroke-[2]" />
                       </button>
+                      {hasNextMsg && (
+                        <button
+                          type="button"
+                          onClick={handleNavigateNext}
+                          title={selectedLang === 'EN' ? 'Next message' : 'Siguiente mensaje'}
+                          aria-label={selectedLang === 'EN' ? 'Next message' : 'Siguiente mensaje'}
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                        >
+                          <ChevronRight className="w-4 h-4 stroke-[2]" />
+                        </button>
+                      )}
+                    </div>
+
+                    {currentMessages.length > 1 ? (
+                      <div
+                        className="flex flex-wrap items-center justify-center gap-2 justify-self-center"
+                        role="tablist"
+                        aria-label={selectedLang === 'EN' ? 'Messages navigation' : 'Navegación de mensajes'}
+                      >
+                        {currentMessages.map((msgItem, idx) => {
+                          const isActiveMsg = msgItem.id === selectedEmail.id;
+                          return (
+                            <button
+                              key={msgItem.id}
+                              type="button"
+                              onClick={() => handleSelectMsg(msgItem)}
+                              aria-label={
+                                selectedLang === 'EN'
+                                  ? `View message ${idx + 1}`
+                                  : `Ver mensaje ${idx + 1}`
+                              }
+                              aria-current={isActiveMsg ? 'page' : undefined}
+                              className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                                isActiveMsg
+                                  ? 'bg-amber-400'
+                                  : 'bg-white hover:bg-amber-400/50'
+                              }`}
+                            />
+                          );
+                        })}
+                      </div>
                     ) : (
-                      <button
-                        type="button"
-                        disabled
-                        title={selectedLang === 'EN' ? 'No next notification' : 'No hay siguiente notificación'}
-                        aria-label={selectedLang === 'EN' ? 'No next notification' : 'No hay siguiente notificación'}
-                        className="p-1.5 rounded-lg text-[#1F1A14] opacity-25 cursor-not-allowed inline-flex items-center justify-center"
-                      >
-                        <ArrowRight className="w-5 h-5 stroke-[3]" />
-                      </button>
+                      <div aria-hidden="true" />
                     )}
+
+                    <div aria-hidden="true" />
                   </div>
                 );
               })()}
@@ -2582,8 +2965,8 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                 )}
               </div>
 
-              {/* 2. Compact Vertical Google Tasks-Style List */}
-              <div className="flex flex-col w-full flex-1 divide-y divide-black/10">
+              {/* 2. Compact Vertical Tasks List */}
+              <div className="flex flex-col w-full flex-1">
                 {isAssignmentsLoading ? (
                   <div className="py-12 text-center text-xs text-[#7A7062]">
                     Cargando tareas...
@@ -2593,19 +2976,25 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     No hay tareas pendientes en este momento.
                   </div>
                 ) : (
-                  teacherAssignments
+                  <div className="w-full rounded-none overflow-hidden">
+                  {teacherAssignments
                     .slice((tasksPage - 1) * TASKS_PER_PAGE, tasksPage * TASKS_PER_PAGE)
-                    .map((assign) => {
+                    .map((assign, idx) => {
                       const isDone = assign.status === 'COMPLETED';
                       const info = getTaskDisplayInfo(assign);
                       const isExpanded = expandedTaskId === assign.id;
 
                       return (
-                        <div key={assign.id} className="w-full transition-colors">
+                        <div
+                          key={assign.id}
+                          className={`w-full border-[1pt] border-transparent hover:border-black transition-colors ${
+                            idx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
+                          }`}
+                        >
                           {/* Compact Task Row */}
                           <div
                             onClick={() => setExpandedTaskId(isExpanded ? null : assign.id)}
-                            className="flex items-center justify-between py-2 sm:py-2.5 px-1.5 sm:px-2 rounded-lg hover:bg-black/[0.04] cursor-pointer group transition-colors gap-2.5 sm:gap-3"
+                            className="flex items-center justify-between px-3.5 sm:px-4 py-3 sm:py-3.5 hover:bg-black/[0.03] cursor-pointer group transition-colors gap-2.5 sm:gap-3"
                           >
                             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                               {/* Status Circle: Solid Green if completed, Solid Yellow if pending */}
@@ -2617,7 +3006,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                                 }}
                                 title={isDone ? 'Marcar como pendiente' : 'Marcar como completada'}
                                 aria-label={isDone ? 'Marcar como pendiente' : 'Marcar como completada'}
-                                className="p-0.5 rounded-full hover:scale-110 active:scale-95 transition-transform cursor-pointer shrink-0"
+                                className="p-0.5 inline-flex items-center justify-center rounded-full hover:scale-110 active:scale-95 transition-transform cursor-pointer shrink-0"
                               >
                                 <span
                                   className={`w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full inline-block shadow-2xs ${
@@ -2629,7 +3018,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                               {/* Task Title & Short Description in Spanish */}
                               <div className="flex flex-col min-w-0 text-left">
                                 <span
-                                  className={`text-[13px] sm:text-[13.5px] font-semibold text-[#1F1A14] leading-snug truncate ${
+                                  className={`text-[13px] sm:text-[13.5px] font-semibold text-[#1F1A14] group-hover:text-amber-600 transition-colors leading-snug truncate ${
                                     isDone ? 'line-through opacity-75' : ''
                                   }`}
                                 >
@@ -2717,33 +3106,73 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                           )}
                         </div>
                       );
-                    })
+                    })}
+                  </div>
                 )}
               </div>
 
-              {/* 3. Bottom-Left Circular Navigation Arrows (Replaces '1 of 2' text indicator) */}
-              <div className="flex items-center gap-2 sm:gap-2.5 pt-4 mt-auto justify-start select-none">
-                <button
-                  type="button"
-                  onClick={() => setTasksPage((prev) => Math.max(1, prev - 1))}
-                  disabled={tasksPage === 1}
-                  aria-label="Página anterior"
-                  title="Página anterior"
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white flex items-center justify-center text-black shadow-xs hover:bg-[#FBBF24] disabled:opacity-40 disabled:hover:bg-white active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60"
-                >
-                  <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.4] text-black" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTasksPage((prev) => Math.min(Math.max(1, Math.ceil(teacherAssignments.length / TASKS_PER_PAGE)), prev + 1))}
-                  disabled={tasksPage >= Math.max(1, Math.ceil(teacherAssignments.length / TASKS_PER_PAGE))}
-                  aria-label="Página siguiente"
-                  title="Página siguiente"
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white flex items-center justify-center text-black shadow-xs hover:bg-[#FBBF24] disabled:opacity-40 disabled:hover:bg-white active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60"
-                >
-                  <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.4] text-black" />
-                </button>
-              </div>
+              {/* 3. Bottom Navigation matching LECCIONES: Only shown when more than 6 items */}
+              {teacherAssignments.length > TASKS_PER_PAGE && (() => {
+                const totalTasksPages = Math.max(1, Math.ceil(teacherAssignments.length / TASKS_PER_PAGE));
+                const hasPrevTasks = tasksPage > 1;
+                const hasNextTasks = tasksPage < totalTasksPages;
+
+                return (
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 pt-4 mt-auto w-full select-none">
+                    <div className="flex items-center gap-2 shrink-0 justify-self-start">
+                      {hasPrevTasks && (
+                        <button
+                          type="button"
+                          onClick={() => setTasksPage((prev) => Math.max(1, prev - 1))}
+                          aria-label={selectedLang === 'EN' ? 'Previous page' : 'Página anterior'}
+                          title={selectedLang === 'EN' ? 'Previous page' : 'Página anterior'}
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                        >
+                          <ChevronLeft className="w-4 h-4 stroke-[2]" />
+                        </button>
+                      )}
+                      {hasNextTasks && (
+                        <button
+                          type="button"
+                          onClick={() => setTasksPage((prev) => Math.min(totalTasksPages, prev + 1))}
+                          aria-label={selectedLang === 'EN' ? 'Next page' : 'Página siguiente'}
+                          title={selectedLang === 'EN' ? 'Next page' : 'Página siguiente'}
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                        >
+                          <ChevronRight className="w-4 h-4 stroke-[2]" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      className="flex items-center justify-center gap-2 justify-self-center"
+                      role="tablist"
+                      aria-label={selectedLang === 'EN' ? 'Assignment pages' : 'Páginas de tareas'}
+                    >
+                      {Array.from({ length: totalTasksPages }, (_, idx) => {
+                        const pageNum = idx + 1;
+                        const isActivePage = pageNum === tasksPage;
+                        return (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => setTasksPage(pageNum)}
+                            aria-label={selectedLang === 'EN' ? `Go to page ${pageNum}` : `Ir a la página ${pageNum}`}
+                            aria-current={isActivePage ? 'page' : undefined}
+                            className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                              isActivePage
+                                ? 'bg-amber-400'
+                                : 'bg-white hover:bg-amber-400/50'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    <div aria-hidden="true" />
+                  </div>
+                );
+              })()}
             </div>
           ) : (
             /* ===============================================================
@@ -2753,31 +3182,69 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
               {/* Message List - Internal Scrollable Container */}
               <div 
                 ref={messageListContainerRef}
-                className="flex flex-col w-full overflow-y-auto max-h-[460px] sm:max-h-[500px] space-y-3 sm:space-y-4 [scrollbar-width:thin] [scrollbar-color:#c7c7c7_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-neutral-300 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-neutral-400 [&::-webkit-scrollbar-track]:bg-transparent"
+                className="flex flex-col w-full overflow-y-auto max-h-[460px] sm:max-h-[500px] [scrollbar-width:thin] [scrollbar-color:#c7c7c7_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-neutral-300 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-neutral-400 [&::-webkit-scrollbar-track]:bg-transparent"
               >
                 {paginatedMessages.length === 0 ? (
-                  <div className="py-16 text-center text-sm text-[#7A7062]">
+                  <div className="py-12 text-center text-xs sm:text-sm text-[#7A7062]">
                     {selectedLang === 'EN' ? 'No messages in this channel.' : 'No hay mensajes en este canal.'}
                   </div>
                 ) : (
-                  paginatedMessages.map((msg, index) => {
+                  <div className="w-full rounded-none overflow-hidden">
+                  {paginatedMessages.map((msg, index) => {
                     return (
-                      <React.Fragment key={msg.id}>
                         <div
+                          key={msg.id}
                           onClick={() => {
                             handleMessageClick(msg);
                             setSelectedEmail(msg);
                           }}
-                          className="py-1 transition-colors cursor-pointer text-left w-full rounded-lg px-1 group/msg"
+                          className={`px-3.5 sm:px-4 py-3 sm:py-3.5 border-[1pt] border-transparent hover:border-black transition-colors cursor-pointer text-left w-full group/msg ${
+                            index % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
+                          }`}
                         >
-                          {/* Top Row: Options (Select, Star, Reply, >>) on left + Date on right */}
-                          <div className="flex items-center justify-between gap-2.5 sm:gap-3 w-full group/row">
-                            {/* Beginning of message options: Select Icon (First spot), Heart, Reply, Double Arrow */}
+                          {/* Top Row: Subject (with unread dot & invoice/category) on left + Date on right */}
+                          <div className="flex items-start justify-between gap-2 w-full">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
+                              {msg.isUnread ? (
+                                <span className="w-2 h-2 rounded-full bg-[#D32F2F] shrink-0 inline-block shadow-xs" title={selectedLang === 'EN' ? 'Unread' : 'No leído'} />
+                              ) : null}
+                              {msg.category === 'account' ? (
+                                <span
+                                  className="inline-flex items-center justify-center text-[#1F1A14] shrink-0"
+                                  title={selectedLang === 'EN' ? 'Invoice' : 'Factura'}
+                                  aria-label={selectedLang === 'EN' ? 'Invoice' : 'Factura'}
+                                >
+                                  <FileText className="w-3.5 h-3.5 stroke-[2]" />
+                                </span>
+                              ) : msg.category ? (
+                                <span className={`text-[8.5pt] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                                  msg.category === 'system' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                                  msg.category === 'promo' ? 'bg-amber-50 text-amber-900 border-amber-200' :
+                                  'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                }`}>
+                                  {msg.category === 'system' ? (selectedLang === 'EN' ? 'System' : 'Sistema') :
+                                   msg.category === 'promo' ? (selectedLang === 'EN' ? 'Promotion' : 'Promoción') :
+                                   (selectedLang === 'EN' ? 'Announcement' : 'Anuncio')}
+                                </span>
+                              ) : null}
+                              <span className={`text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight flex-1 min-w-0 font-semibold transition-colors duration-150 group-hover/msg:font-bold group-hover/msg:text-amber-600 ${msg.isUnread ? 'text-[#1F1A14]' : 'text-[#2A241C]'}`}>
+                                {msg.subject || msg.preview}
+                              </span>
+                            </div>
+
+                            {/* Right Date in DD/MM/YY format matching secondary metadata across other index cards */}
+                            <span className="text-[9.25pt] sm:text-[10pt] font-normal font-sans text-black tabular-nums shrink-0 ml-2">
+                              {msg.date}
+                            </span>
+                          </div>
+
+                          {/* Second Row: Message Action Icons (Select, Heart, Reply, >>) */}
+                          <div className="mt-1.5 flex items-center justify-start w-full group/row">
                             <div 
-                              className="flex items-center gap-1.5 sm:gap-2 shrink-0 pt-0.5" 
+                              className="flex items-center gap-1.5 shrink-0" 
                               onClick={(e) => e.stopPropagation()}
                             >
-                              {/* 1. Select Icon (Square / CheckSquare) - moved to first spot */}
+                              {/* 1. Select Icon (Square / CheckSquare) */}
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -2794,23 +3261,27 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                                     ? (selectedLang === 'EN' ? 'Deselect message' : 'Deseleccionar mensaje')
                                     : (selectedLang === 'EN' ? 'Select message' : 'Seleccionar mensaje')
                                 }
-                                className="transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-black"
+                                className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-black"
                               >
                                 {selectedMessageIds.includes(msg.id) ? (
-                                  <CheckSquare className="w-4 h-4 text-[#1F1A14] stroke-[2.8]" />
+                                  <CheckSquare className="w-3.5 h-3.5 text-[#1F1A14] stroke-[2.4]" />
                                 ) : (
-                                  <Square className="w-4 h-4 text-[#1F1A14] hover:text-black stroke-[2.6]" />
+                                  <Square className="w-3.5 h-3.5 text-[#1F1A14] hover:text-black stroke-[2.2]" />
                                 )}
                               </button>
 
-                              {/* 2. Heart */}
+                              {/* 2. Warning Sign (Importance) */}
                               <button
                                 type="button"
                                 onClick={() => handleToggleStar(msg.id)}
-                                title={msg.isStarred ? (selectedLang === 'EN' ? 'Favorited' : 'Favorito') : (selectedLang === 'EN' ? 'Favorite message' : 'Marcar favorito')}
-                                className="transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14]"
+                                title={msg.isStarred ? (selectedLang === 'EN' ? 'Important' : 'Importante') : (selectedLang === 'EN' ? 'Mark as important' : 'Marcar importante')}
+                                aria-label={msg.isStarred ? (selectedLang === 'EN' ? 'Important' : 'Importante') : (selectedLang === 'EN' ? 'Mark as important' : 'Marcar importante')}
+                                className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14]"
                               >
-                                <Heart className={`w-4 h-4 transition-transform hover:scale-110 active:scale-90 ${msg.isStarred ? 'fill-rose-500 text-rose-500 stroke-[2.6]' : 'text-[#1F1A14] hover:text-rose-500 stroke-[2.6]'}`} />
+                                <WarningExclamationIcon
+                                  className="w-4 h-4 transition-transform hover:scale-110 active:scale-90"
+                                  active={!!msg.isStarred}
+                                />
                               </button>
 
                               {/* 3. Reply Icon (↩) - Quick reply to this message */}
@@ -2825,9 +3296,9 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                                 }}
                                 title={selectedLang === 'EN' ? 'Reply to message' : 'Responder al mensaje'}
                                 aria-label={selectedLang === 'EN' ? 'Reply to message' : 'Responder al mensaje'}
-                                className="transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-[#0D224A]"
+                                className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-[#0D224A]"
                               >
-                                <Reply className="w-4 h-4 transition-transform hover:scale-125 active:scale-90 text-[#1F1A14] hover:text-[#0D224A] stroke-[2.8]" />
+                                <Reply className="w-3.5 h-3.5 transition-transform hover:scale-125 active:scale-90 text-[#1F1A14] hover:text-[#0D224A] stroke-[2.4]" />
                               </button>
 
                               {/* 4. Double Arrow (ChevronsRight >>) - View full email */}
@@ -2840,137 +3311,77 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                                   }}
                                 title={selectedLang === 'EN' ? 'Click to see full email' : 'Clic para ver correo completo'}
                                 aria-label={selectedLang === 'EN' ? 'Click to see full email' : 'Clic para ver correo completo'}
-                                className="transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-[#0D224A]"
+                                className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-[#0D224A]"
                               >
-                                <ChevronsRight className="w-4 h-4 transition-transform hover:scale-125 active:scale-90 text-[#1F1A14] hover:text-[#0D224A] stroke-[2.8]" />
+                                <ChevronsRight className="w-3.5 h-3.5 transition-transform hover:scale-125 active:scale-90 text-[#1F1A14] hover:text-[#0D224A] stroke-[2.4]" />
                               </button>
                             </div>
-
-                            {/* Right Date in DD/MM/YY format - Sans serif with light weight reduced to 10 pt */}
-                            <span className="text-[10pt] font-light font-[system-ui,sans-serif] text-[#2A241C] shrink-0 ml-2">
-                              {msg.date}
-                            </span>
-                          </div>
-
-                          {/* Message Content Block brought under the icons */}
-                          <div className="mt-1 flex flex-col min-w-0">
-                            {/* Main headline text with unread indicator dot and category badge */}
-                            <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                              {msg.isUnread ? (
-                                <span className="w-2.5 h-2.5 rounded-full bg-[#D32F2F] shrink-0 inline-block shadow-xs" title={selectedLang === 'EN' ? 'Unread' : 'No leído'} />
-                              ) : null}
-                              {msg.category && (
-                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
-                                  msg.category === 'system' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                                  msg.category === 'account' ? 'bg-purple-50 text-purple-700 border-purple-200' :
-                                  msg.category === 'promo' ? 'bg-amber-50 text-amber-900 border-amber-200' :
-                                  'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                }`}>
-                                  {msg.category === 'system' ? (selectedLang === 'EN' ? 'System' : 'Sistema') :
-                                   msg.category === 'account' ? (selectedLang === 'EN' ? 'Account' : 'Cuenta') :
-                                   msg.category === 'promo' ? (selectedLang === 'EN' ? 'Promotion' : 'Promoción') :
-                                   (selectedLang === 'EN' ? 'Announcement' : 'Anuncio')}
-                                </span>
-                              )}
-                              <span className={`text-[15.5px] sm:text-[16.5px] leading-snug flex-1 min-w-0 font-semibold transition-colors duration-150 group-hover/msg:font-bold group-hover/msg:text-blue-600 ${msg.isUnread ? 'text-[#1F1A14]' : 'text-[#2A241C]'}`}>
-                                {msg.preview}
-                              </span>
-                            </div>
-
-                            {/* Subtitle text if present */}
-                            {msg.subtitle ? (
-                              <span className="text-[15.5px] sm:text-[16.5px] text-[#4A4237] leading-snug mt-0.5">
-                                {msg.subtitle}
-                              </span>
-                            ) : null}
-
-                            {/* Small inline attachment preview */}
-                            {msg.attachment && !msg.attachment.size && (
-                              <div 
-                                onClick={(e) => handleDownloadAttachment(e, msg.attachment!)}
-                                className="flex items-center gap-1.5 text-[15.5px] sm:text-[16.5px] text-[#2A241C] hover:text-[#0D224A] hover:underline mt-1 font-semibold transition-colors"
-                              >
-                                <Paperclip className="w-4 h-4 text-neutral-700 stroke-[2] shrink-0" />
-                                <span>{msg.attachment.name}</span>
-                              </div>
-                            )}
-
-                            {/* PDF Attachment - No pill, no white background, no stroke */}
-                            {msg.attachment && msg.attachment.size && (
-                              <div 
-                                onClick={(e) => handleDownloadAttachment(e, msg.attachment!)}
-                                className="inline-flex items-center gap-2 mt-1.5 p-0 bg-transparent border-0 shadow-none cursor-pointer hover:opacity-80 transition-opacity"
-                              >
-                                {/* Dark Grey Attachment Badge with White Type */}
-                                <div className="bg-neutral-700 text-white text-[9.5px] font-bold px-1.5 py-0.5 rounded-[3px] tracking-wider flex items-center justify-center font-mono shrink-0 leading-none h-[16px]">
-                                  {(msg.attachment.type || 'pdf').toUpperCase()}
-                                </div>
-                                <span className="font-semibold text-[15.5px] sm:text-[16.5px] text-[#1F1A14]">
-                                  {msg.attachment.name}
-                                </span>
-                                <span className="text-[13.75px] text-[#7A7062]">
-                                  {msg.attachment.size}
-                                </span>
-                              </div>
-                            )}
                           </div>
                         </div>
-
-                        {/* Dashed divider between messages */}
-                        {index < paginatedMessages.length - 1 && (
-                          <div className="w-full border-t border-dashed border-black" />
-                        )}
-                      </React.Fragment>
                     );
-                  })
+                  })}
+                  </div>
                 )}
               </div>
 
-              {/* Pagination Controls - Sans serif bold range, solid arrows, only available options shown */}
-              {currentMessages.length > 0 && (() => {
+              {/* Pagination Controls matching LECCIONES: Only shown when more than 6 items */}
+              {currentMessages.length > MESSAGES_PER_PAGE && (() => {
                 const hasPrev = currentPage > 1;
                 const hasNext = currentPage < totalPages;
 
                 return (
-                  <div className="flex items-center justify-between pt-3 mt-2 border-t border-black/15 select-none">
-                    <span className="text-[14.5px] sm:text-[15px] font-bold font-[system-ui,sans-serif] text-[#1F1A14]">
-                      {`${startIndex + 1}–${Math.min(startIndex + MESSAGES_PER_PAGE, currentMessages.length)}`}
-                    </span>
-
-                    <div className="flex items-center gap-1">
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 pt-3.5 mt-2 w-full select-none">
+                    <div className="flex items-center gap-2 shrink-0 justify-self-start">
                       {hasPrev && (
                         <button
                           type="button"
                           onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
                           title={selectedLang === 'EN' ? 'Previous page' : 'Página anterior'}
                           aria-label={selectedLang === 'EN' ? 'Previous page' : 'Página anterior'}
-                          className="group p-1.5 rounded-lg text-[#1F1A14] hover:text-black hover:bg-black/10 transition-all duration-200 cursor-pointer active:scale-95 inline-flex items-center justify-center"
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
                         >
-                          <svg className="w-3.5 h-3.5 fill-current transition-transform duration-200 group-hover:-translate-x-0.5" viewBox="0 0 16 16">
-                            <polygon points="11,2.5 4,8 11,13.5" />
-                          </svg>
+                          <ChevronLeft className="w-4 h-4 stroke-[2]" />
                         </button>
                       )}
-
-                      {hasPrev && hasNext && (
-                        /* Flute divider (filete separador) */
-                        <div className="w-[1px] h-3.5 bg-black/40 my-auto mx-0.5" />
-                      )}
-
                       {hasNext && (
                         <button
                           type="button"
                           onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
                           title={selectedLang === 'EN' ? 'Next page' : 'Página siguiente'}
                           aria-label={selectedLang === 'EN' ? 'Next page' : 'Página siguiente'}
-                          className="group p-1.5 rounded-lg text-[#1F1A14] hover:text-black hover:bg-black/10 transition-all duration-200 cursor-pointer active:scale-95 inline-flex items-center justify-center"
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
                         >
-                          <svg className="w-3.5 h-3.5 fill-current transition-transform duration-200 group-hover:translate-x-0.5" viewBox="0 0 16 16">
-                            <polygon points="5,2.5 12,8 5,13.5" />
-                          </svg>
+                          <ChevronRight className="w-4 h-4 stroke-[2]" />
                         </button>
                       )}
                     </div>
+
+                    <div
+                      className="flex items-center justify-center gap-2 justify-self-center"
+                      role="tablist"
+                      aria-label={selectedLang === 'EN' ? 'Message pages' : 'Páginas de mensajes'}
+                    >
+                      {Array.from({ length: totalPages }, (_, idx) => {
+                        const pageNum = idx + 1;
+                        const isActivePage = pageNum === currentPage;
+                        return (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => setCurrentPage(pageNum)}
+                            aria-label={selectedLang === 'EN' ? `Go to page ${pageNum}` : `Ir a la página ${pageNum}`}
+                            aria-current={isActivePage ? 'page' : undefined}
+                            className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                              isActivePage
+                                ? 'bg-amber-400'
+                                : 'bg-white hover:bg-amber-400/50'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    <div aria-hidden="true" />
                   </div>
                 );
               })()}
@@ -2980,4 +3391,22 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       </div>
     </div>
   );
+
+  if (isFullPage && typeof document !== 'undefined') {
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[9999] bg-white overflow-y-auto px-4 py-6 sm:px-8 sm:py-8 md:px-12 md:py-10 font-sans"
+        role="dialog"
+        aria-modal="true"
+        aria-label={selectedLang === 'EN' ? 'Messaging Full Page' : 'Mensajería en Página Completa'}
+      >
+        <div className="max-w-6xl mx-auto w-full">
+          {messagingContent}
+        </div>
+      </div>,
+      document.body
+    );
+  }
+
+  return messagingContent;
 };

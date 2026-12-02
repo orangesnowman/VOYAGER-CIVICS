@@ -1,3 +1,17 @@
+import classCareerInterviewImg from '../assets/images/class_career_interview_1795628549361.jpg';
+import classSalaryOfficeImg from '../assets/images/class_salary_office_1795628553249.jpg';
+import classCivicsCourthouseImg from '../assets/images/class_civics_courthouse_1795628549568.jpg';
+import classConstitutionScrollImg from '../assets/images/class_constitution_scroll_1795628555562.jpg';
+import classHealthcarePharmacyImg from '../assets/images/class_healthcare_pharmacy_1795628550692.jpg';
+import classAirportAviationImg from '../assets/images/class_airport_aviation_1795628553860.jpg';
+import classFlightDeskImg from '../assets/images/class_flight_desk_1795628566971.jpg';
+import classClassicDinerImg from '../assets/images/class_classic_diner_1795628589035.jpg';
+import classAmericanHomeImg from '../assets/images/class_american_home_1795628557717.jpg';
+import classCadenceReelImg from '../assets/images/class_cadence_reel_1795628650778.jpg';
+import classAccentHeadphonesImg from '../assets/images/class_accent_headphones_1795628565356.jpg';
+import classBroadcastRadioImg from '../assets/images/class_broadcast_radio_1795628564303.jpg';
+import classTechLabImg from '../assets/images/class_tech_lab_1795628651692.jpg';
+
 export interface MasterLesson {
   id: string;
   title: string;
@@ -33,7 +47,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'B2',
       estimatedMinutes: 20,
       tags: ['career', 'business', 'interview', 'work'],
-      imageUrl: '/assets/lessons/photo-job-interview.jpg'
+      imageUrl: classCareerInterviewImg
     },
     {
       id: 'cat-salary-negotiation',
@@ -50,7 +64,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'B2-C1',
       estimatedMinutes: 20,
       tags: ['career', 'business', 'negotiation'],
-      imageUrl: '/assets/lessons/photo-job-interview.jpg'
+      imageUrl: classSalaryOfficeImg
     },
     {
       id: 'cat-civics-128',
@@ -67,7 +81,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'B1-B2',
       estimatedMinutes: 20,
       tags: ['civics', 'citizenship', 'rights', 'government'],
-      imageUrl: '/assets/lessons/photo-civics-flag.jpg'
+      imageUrl: classCivicsCourthouseImg
     },
     {
       id: 'cat-us-constitution',
@@ -84,7 +98,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'B1-B2',
       estimatedMinutes: 20,
       tags: ['civics', 'citizenship', 'constitution'],
-      imageUrl: '/assets/lessons/photo-civics-flag.jpg'
+      imageUrl: classConstitutionScrollImg
     },
     {
       id: 'cat-doctor-pharmacy',
@@ -101,7 +115,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'B1',
       estimatedMinutes: 15,
       tags: ['health', 'medical', 'daily', 'pharmacy'],
-      imageUrl: '/assets/lessons/photo-doctor-clinic.jpg'
+      imageUrl: classHealthcarePharmacyImg
     },
     {
       id: 'cat-airport-tsa',
@@ -118,7 +132,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'A2-B1',
       estimatedMinutes: 15,
       tags: ['travel', 'transit', 'airport', 'mobility'],
-      imageUrl: '/assets/lessons/photo-airport-transit.jpg'
+      imageUrl: classAirportAviationImg
     },
     {
       id: 'cat-flight-rebooking',
@@ -135,7 +149,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'B1',
       estimatedMinutes: 15,
       tags: ['travel', 'transit', 'airline'],
-      imageUrl: '/assets/lessons/photo-airport-transit.jpg'
+      imageUrl: classFlightDeskImg
     },
     {
       id: 'cat-restaurant-dining',
@@ -152,7 +166,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'A1-A2',
       estimatedMinutes: 12,
       tags: ['daily', 'dining', 'social'],
-      imageUrl: '/assets/lessons/photo-restaurant-dining.jpg'
+      imageUrl: classClassicDinerImg
     },
     {
       id: 'cat-apartment-lease',
@@ -169,7 +183,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'B1-B2',
       estimatedMinutes: 18,
       tags: ['daily', 'housing', 'lease'],
-      imageUrl: '/assets/lessons/photo-apartment-lease.jpg'
+      imageUrl: classAmericanHomeImg
     },
     {
       id: 'cat-connectors-flow',
@@ -186,7 +200,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'B1-B2',
       estimatedMinutes: 15,
       tags: ['flow', 'fluency', 'connectors'],
-      imageUrl: '/assets/lessons/photo-job-interview.jpg'
+      imageUrl: classCadenceReelImg
     },
     {
       id: 'cat-phonetics-th-v',
@@ -203,7 +217,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'A2-B2',
       estimatedMinutes: 12,
       tags: ['pronunciation', 'accent', 'phonemes'],
-      imageUrl: '/assets/lessons/photo-doctor-clinic.jpg'
+      imageUrl: classAccentHeadphonesImg
     },
     {
       id: 'cat-confidence-drills',
@@ -220,7 +234,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'A2-B2',
       estimatedMinutes: 15,
       tags: ['confidence', 'speaking', 'impromptu'],
-      imageUrl: '/assets/lessons/photo-restaurant-dining.jpg'
+      imageUrl: classBroadcastRadioImg
     },
     {
       id: 'cat-tech-debate',
@@ -237,7 +251,7 @@ export function getMasterLessons(lang: 'EN' | 'ES'): MasterLesson[] {
       level: 'B2-C1',
       estimatedMinutes: 20,
       tags: ['technology', 'tech', 'debate', 'business'],
-      imageUrl: '/assets/lessons/photo-job-interview.jpg'
+      imageUrl: classTechLabImg
     }
   ];
 }

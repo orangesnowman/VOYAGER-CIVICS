@@ -37,6 +37,18 @@ import { fetchStudentEvaluations, LessonEvaluationRecord } from '../domain/Lesso
 import { studyPlanEngine, PersonalizedStudyPlan, StudyPlanActivity } from '../domain/StudyPlanEngine';
 import { vocabularyTracker } from '../domain/VocabularyTracker';
 import { simulationScenariosEngine, RealWorldScenario } from '../domain/SimulationScenariosEngine';
+import { PrivateLessonsWorkflow } from './PrivateLessonsWorkflow';
+import { TeacherPrivateServicesTab } from './teacher/TeacherPrivateServicesTab';
+import {
+  ALEJANDRA_TEACHER_ID,
+  getTeacherProfileById,
+  getPrivateLessonRequests,
+  syncPrivateLessonRequestsFromFirestore,
+  StudentProfileSnapshot,
+  TeacherProfileConfig,
+  PrivateLessonRequest,
+  buildPrivateLessonsIntroPrompt,
+} from '../services/privateLessonsService';
 
 interface TeacherInsightsPanelProps {
   selectedLang: 'EN' | 'ES';
@@ -48,6 +60,7 @@ interface TeacherInsightsPanelProps {
   pause?: () => void;
   resume?: () => void;
   onAskVoyager?: (text: string) => void;
+  onStopVoyagerAudio?: () => void;
   scores?: any;
   learnedWords?: string[];
   accentPatterns?: string[];
@@ -56,9 +69,14 @@ interface TeacherInsightsPanelProps {
 export const TeacherInsightsPanel: React.FC<TeacherInsightsPanelProps> = ({
   selectedLang,
   onOpenAuthModal,
-  onAskVoyager
+  onAskVoyager,
+  onStopVoyagerAudio,
+  scores
 }) => {
   const [currentUser, setCurrentUser] = useState<any>(auth.currentUser);
+  const [portalView, setPortalView] = useState<'students' | 'proposals' | 'tiempo' | 'student_private'>('students');
+  const [leadTeacher, setLeadTeacher] = useState<TeacherProfileConfig>(() => getTeacherProfileById(ALEJANDRA_TEACHER_ID));
+  const [privateRequests, setPrivateRequests] = useState<PrivateLessonRequest[]>(() => getPrivateLessonRequests());
   const [assignedStudents, setAssignedStudents] = useState<StudentSummary[]>([]);
   const [isLoadingStudents, setIsLoadingStudents] = useState<boolean>(true);
   const [selectedStudent, setSelectedStudent] = useState<StudentSummary | null>(null);
@@ -139,6 +157,23 @@ REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
       setCurrentUser(user);
     });
     return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    syncPrivateLessonRequestsFromFirestore({ isAdmin: true })
+      .then((synced) => setPrivateRequests(synced))
+      .catch(() => {});
+
+    const handleRefreshPrivate = () => {
+      setLeadTeacher(getTeacherProfileById(ALEJANDRA_TEACHER_ID));
+      setPrivateRequests(getPrivateLessonRequests());
+    };
+    window.addEventListener('voyager_teacher_profiles_updated', handleRefreshPrivate);
+    window.addEventListener('voyager_private_requests_updated', handleRefreshPrivate);
+    return () => {
+      window.removeEventListener('voyager_teacher_profiles_updated', handleRefreshPrivate);
+      window.removeEventListener('voyager_private_requests_updated', handleRefreshPrivate);
+    };
   }, []);
 
   const loadStudents = async () => {
@@ -254,6 +289,42 @@ REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
 
   const isTeacherAdmin = currentUser?.email?.toLowerCase() === ADMIN_CREDENTIALS.email;
 
+  const pendingPrivateRequestsCount = privateRequests.filter(
+    (r) =>
+      r.status === 'REQUEST_RECEIVED' ||
+      r.status === 'IN_TEACHER_REVIEW' ||
+      r.status === 'IN_NEGOTIATION'
+  ).length;
+
+  const buildStudentSnapshotFromProfile = (): StudentProfileSnapshot => {
+    let saved: any = {};
+    try {
+      const raw = localStorage.getItem('voyager_user_account');
+      if (raw) saved = JSON.parse(raw);
+    } catch {
+      saved = {};
+    }
+    return {
+      studentId: currentUser?.uid || saved.studentId || 'STU-001',
+      studentName:
+        saved.name ||
+        currentUser?.displayName ||
+        (selectedLang === 'EN' ? 'Voyager Student' : 'Estudiante Voyager'),
+      studentEmail: currentUser?.email || saved.email || '',
+      membershipPlan: (saved.plan || 'FREE') as 'FREE' | 'BASIC' | 'PRO',
+      estimatedCefrLevel: saved.levelEstimate || saved.cefrLevel || 'B1',
+      learningGoal: saved.goal || '',
+      personalInterests: saved.interests || '',
+      professionalInterests: saved.category || '',
+      scores: {
+        pronunciation: scores?.pronunciation ?? 78,
+        fluency: scores?.naturalness ?? 74,
+        grammar: scores?.grammar ?? 76,
+        confidence: scores?.confidence ?? 70,
+      },
+    };
+  };
+
   const renderScoreMetric = (label: string, scoreVal: number | undefined) => {
     const hasScore = typeof scoreVal === 'number' && !isNaN(scoreVal);
     return (
@@ -336,10 +407,88 @@ REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
             )}
           </div>
         </div>
+
+        {/* Sub-navigation: Students Roster, Private Proposals, Teacher Tiempo & Rate, and Student Private Lessons entry point */}
+        <div className="max-w-7xl mx-auto mt-3 pt-3 border-t border-neutral-200/80 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPortalView('students')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                portalView === 'students'
+                  ? 'bg-neutral-900 text-white'
+                  : 'bg-white border border-neutral-200 text-neutral-700 hover:bg-neutral-100'
+              }`}
+            >
+              {selectedLang === 'EN' ? 'Students' : 'Estudiantes'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPortalView('proposals')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                portalView === 'proposals'
+                  ? 'bg-neutral-900 text-white'
+                  : 'bg-white border border-neutral-200 text-neutral-700 hover:bg-neutral-100'
+              }`}
+            >
+              {selectedLang === 'EN' ? 'Private Proposals' : 'Propuestas Privadas'}
+              {pendingPrivateRequestsCount > 0 ? ` (${pendingPrivateRequestsCount})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPortalView('tiempo')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                portalView === 'tiempo'
+                  ? 'bg-neutral-900 text-white'
+                  : 'bg-white border border-neutral-200 text-neutral-700 hover:bg-neutral-100'
+              }`}
+            >
+              {selectedLang === 'EN'
+                ? `Tiempo & Rate ($${leadTeacher.hourlyRateUsd}/hr)`
+                : `Tiempo y Tarifa ($${leadTeacher.hourlyRateUsd}/h)`}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof onStopVoyagerAudio === 'function') onStopVoyagerAudio();
+                if (typeof onAskVoyager === 'function') {
+                  onAskVoyager(buildPrivateLessonsIntroPrompt(leadTeacher, selectedLang));
+                }
+              }}
+              title={
+                selectedLang === 'EN'
+                  ? 'Hear Voyager explain private lessons with a human teacher'
+                  : 'Escuchar a Voyager explicar las clases privadas con un docente'
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-neutral-700 hover:text-neutral-950 hover:bg-neutral-200/70 transition-colors cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {selectedLang === 'EN' ? 'How it works' : 'Cómo funciona'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPortalView('student_private')}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                portalView === 'student_private'
+                  ? 'bg-[#0D224A] text-white'
+                  : 'bg-amber-400 hover:bg-amber-300 text-black'
+              }`}
+            >
+              {selectedLang === 'EN'
+                ? 'Private lessons with a teacher'
+                : 'Clases privadas con un docente'}
+            </button>
+          </div>
+        </div>
       </header>
 
-      {/* 🔐 Notice if not authenticated */}
-      {!currentUser && (
+      {/* 🔐 Notice if not authenticated (only shown in Teacher Roster view) */}
+      {!currentUser && portalView === 'students' && (
         <div id="teacher-auth-banner" className="m-4 sm:m-6 p-5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
@@ -364,7 +513,46 @@ REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
         </div>
       )}
 
+      {/* Unified Student Private Lessons Workflow (same workflow as Clases personalizadas) */}
+      {portalView === 'student_private' && (
+        <div className="flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6">
+          <PrivateLessonsWorkflow
+            selectedLang={selectedLang}
+            studentSnapshot={buildStudentSnapshotFromProfile()}
+            onClose={() => {
+              if (typeof onStopVoyagerAudio === 'function') onStopVoyagerAudio();
+              setPortalView('students');
+            }}
+            onAskVoyager={onAskVoyager}
+            onStopVoyagerAudio={onStopVoyagerAudio}
+          />
+        </div>
+      )}
+
+      {/* Teacher Private Proposals Review & Negotiation View */}
+      {portalView === 'proposals' && (
+        <div className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
+          <TeacherPrivateServicesTab
+            selectedLang={selectedLang}
+            mode="proposals"
+            isAdminOrTeacher={true}
+          />
+        </div>
+      )}
+
+      {/* Teacher Profile, Configurable Rate & Tiempo Google Calendar View */}
+      {portalView === 'tiempo' && (
+        <div className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
+          <TeacherPrivateServicesTab
+            selectedLang={selectedLang}
+            mode="tiempo"
+            isAdminOrTeacher={true}
+          />
+        </div>
+      )}
+
       {/* 🚀 Main Master-Detail Layout */}
+      {portalView === 'students' && (
       <div id="teacher-dashboard-body" className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* 📋 Column Left: Student Roster (5 cols) */}
         <section id="students-roster-column" className="lg:col-span-5 flex flex-col gap-4">
@@ -1147,6 +1335,7 @@ REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
           )}
         </section>
       </div>
+      )}
 
       {/* Modal for Linking Student */}
       {showLinkModal && (

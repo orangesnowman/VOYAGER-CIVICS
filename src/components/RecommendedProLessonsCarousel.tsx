@@ -24,19 +24,33 @@ import {
   Square,
   CheckSquare,
   Play,
-  Info
+  Info,
+  Bot,
+  User,
+  LayoutGrid
 } from 'lucide-react';
 import { createGoogleDoc } from '../services/googleDocsService';
 import { VoyagerFundamentalsCard } from './VoyagerFundamentalsCard';
 import { VoyagerFundamentalsModal } from './VoyagerFundamentalsModal';
+import { LessonClassIcon, getLessonIllustrationUrl } from './LessonClassIcon';
 import { VOYAGER_FUNDAMENTALS_LESSONS, FundamentalsLesson } from '../data/voyagerFundamentalsData';
 import { getMasterLessons } from '../data/masterLessonsData';
 import { 
   UnifiedAssignment, 
   fetchUnifiedStudentAssignments, 
   updateUnifiedAssignmentStatus,
-  FetchAssignmentsResult
+  FetchAssignmentsResult,
+  DEMO_ASSIGNMENTS
 } from '../services/teacherStudentService';
+import { buildSpokenLessonIntroductionPrompt } from '../services/voyagerAccessTracker';
+import { UnifiedLessonDetailCard } from './UnifiedLessonDetailCard';
+import {
+  computeLessonCircleMetrics,
+  emitVoyagerEcosystemEvent,
+  getMembershipPlanSpec,
+  getStoredStudentAccount,
+  VOYAGER_ECOSYSTEM_EVENT,
+} from '../services/voyagerSystemContext';
 
 export interface UserProfile {
   id?: string;
@@ -81,7 +95,9 @@ interface RecommendedProLessonsCarouselProps {
   civicsScore?: number;
   selectedLang: string;
   onAskVoyager?: (text: string) => void;
+  onStopVoyagerAudio?: () => void;
   onStartLesson?: (lesson: any, assignment?: any) => void;
+  onOpenMembershipPlans?: () => void;
   hideHeader?: boolean;
 }
 
@@ -109,7 +125,9 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
   civicsScore,
   selectedLang,
   onAskVoyager,
+  onStopVoyagerAudio,
   onStartLesson,
+  onOpenMembershipPlans,
   hideHeader = false,
 }) => {
   // ───────────────────────────────────────────────────────────────────────────
@@ -119,6 +137,7 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
   const [selectedFundamentalsLesson, setSelectedFundamentalsLesson] = useState<FundamentalsLesson | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [playingLessonId, setPlayingLessonId] = useState<string | null>(null);
+  const [isIntroSpeaking, setIsIntroSpeaking] = useState(false);
 
   // Unified Assignments State
   const [assignmentData, setAssignmentData] = useState<FetchAssignmentsResult>({
@@ -135,10 +154,12 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
 
   // Catalog Tab State & Pagination (3 tabs: Asignadas, Por completar, Completadas)
   type CatalogTabType = 'assigned' | 'to_complete' | 'completed';
+  type LessonOrigin = 'teacher' | 'voyager' | 'student';
   const [activeTab, setActiveTab] = useState<CatalogTabType>('assigned');
+  const [originFilter, setOriginFilter] = useState<'all' | LessonOrigin>('all');
   const [catalogPage, setCatalogPage] = useState<number>(1);
   const [detailedItemIndex, setDetailedItemIndex] = useState<number | null>(null);
-  const itemsPerPage = 8;
+  const itemsPerPage = 3;
   const [selectedLessonRelevance, setSelectedLessonRelevance] = useState<{ score: number; reasonEN: string; reasonES: string } | null>(null);
 
   // Explore Filter Category: 'all' | 'career' | 'civics' | 'daily' | 'travel' | 'health' | 'saved'
@@ -191,6 +212,26 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
     }
   };
 
+  const [livePlanSpec, setLivePlanSpec] = useState(() =>
+    getMembershipPlanSpec(user?.plan || getStoredStudentAccount()?.plan)
+  );
+
+  useEffect(() => {
+    const syncPlan = () => {
+      const storedPlan = getStoredStudentAccount()?.plan;
+      setLivePlanSpec(getMembershipPlanSpec(storedPlan || user?.plan));
+    };
+    syncPlan();
+    window.addEventListener('voyager_profile_updated', syncPlan);
+    window.addEventListener(VOYAGER_ECOSYSTEM_EVENT, syncPlan);
+    window.addEventListener('storage', syncPlan);
+    return () => {
+      window.removeEventListener('voyager_profile_updated', syncPlan);
+      window.removeEventListener(VOYAGER_ECOSYSTEM_EVENT, syncPlan);
+      window.removeEventListener('storage', syncPlan);
+    };
+  }, [user?.plan]);
+
   useEffect(() => {
     loadAssignments();
 
@@ -199,8 +240,10 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
     };
 
     window.addEventListener('voyager_assignments_updated', handleAssignmentsUpdated);
+    window.addEventListener(VOYAGER_ECOSYSTEM_EVENT, handleAssignmentsUpdated);
     return () => {
       window.removeEventListener('voyager_assignments_updated', handleAssignmentsUpdated);
+      window.removeEventListener(VOYAGER_ECOSYSTEM_EVENT, handleAssignmentsUpdated);
     };
   }, [user?.id, user?.uid, user?.email]);
 
@@ -215,8 +258,10 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
       }
     };
     window.addEventListener('voyager_active_lessons_updated', syncActiveLessons);
+    window.addEventListener(VOYAGER_ECOSYSTEM_EVENT, syncActiveLessons);
     window.addEventListener('storage', syncActiveLessons);
     return () => {
+      window.removeEventListener(VOYAGER_ECOSYSTEM_EVENT, syncActiveLessons);
       window.removeEventListener('voyager_active_lessons_updated', syncActiveLessons);
       window.removeEventListener('storage', syncActiveLessons);
     };
@@ -248,20 +293,7 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
   const getLessonImageUrl = (lessonId: string, category?: string): string => {
     const match = allMasterLessons.find(l => l.id === lessonId);
     if (match?.imageUrl) return match.imageUrl;
-    const cat = (category || '').toLowerCase();
-    if (cat.includes('civic') || cat.includes('cívic')) {
-      return '/assets/lessons/cat-american-flag.svg';
-    }
-    if (cat.includes('career') || cat.includes('negocio')) {
-      return '/assets/lessons/cat-career-bright.svg';
-    }
-    if (cat.includes('travel') || cat.includes('viaje')) {
-      return '/assets/lessons/cat-airport-tsa.svg';
-    }
-    if (cat.includes('health') || cat.includes('salud')) {
-      return '/assets/lessons/cat-doctor-pharmacy.svg';
-    }
-    return '/assets/lessons/cat-career-bright.svg';
+    return getLessonIllustrationUrl(lessonId, '', category);
   };
 
   // Maps any lesson category to its authentic Spanish lowercase topic name
@@ -419,11 +451,15 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
       if (typeof window !== 'undefined' && window.speechSynthesis) {
         window.speechSynthesis.cancel();
       }
+      onStopVoyagerAudio?.();
       setPlayingLessonId(null);
+      setIsIntroSpeaking(false);
       return;
     }
 
+    onStopVoyagerAudio?.();
     setPlayingLessonId(lesson.id);
+    setIsIntroSpeaking(true);
 
     // Cancel browser synthesis to prevent robotic speech
     if (typeof window !== 'undefined' && window.speechSynthesis) {
@@ -432,22 +468,19 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
       } catch (err) {}
     }
 
-    setTimeout(() => {
-      setPlayingLessonId(null);
-    }, 6000);
-
     if (typeof onAskVoyager === 'function') {
-      const prompt = selectedLang === 'EN'
-        ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
-As USA Voyager, speak directly to the student in your warm, encouraging voice.
-Explain this lesson scenario in 2-3 engaging, clear sentences: "${lesson.title} - ${lesson.subtitle}".
-Explain why mastering this practical situational skill is essential for real communication in the United States, and invite them warmly to click "Practice Scenario" to begin.
-MANDATORY: Speak aloud in your official Voyager voice only.`
-        : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
-Como USA Voyager, habla directamente al estudiante con tu voz oficial cálida y motivadora en español.
-Explica este escenario de lección en 2 o 3 oraciones claras y motivadoras: "${lesson.title} - ${lesson.subtitle}".
-Explícale por qué dominar esta habilidad práctica situacional es fundamental para su comunicación real en Estados Unidos, y anímalo amablemente a hacer clic en "Practicar Escenario" cuando esté listo.
-MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
+      const prompt = buildSpokenLessonIntroductionPrompt(
+        {
+          id: lesson.id,
+          title: lesson.title,
+          subtitle: lesson.subtitle,
+          objective: lesson.objective,
+          category: lesson.category,
+          level: lesson.level,
+          estimatedMinutes: lesson.estimatedMinutes,
+        },
+        selectedLang === 'EN' ? 'EN' : 'ES'
+      );
       onAskVoyager(prompt);
     }
   };
@@ -486,29 +519,31 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       if (typeof window !== 'undefined' && window.speechSynthesis) {
         window.speechSynthesis.cancel();
       }
+      onStopVoyagerAudio?.();
       setPlayingLessonId(null);
+      setIsIntroSpeaking(false);
       return;
     }
 
+    onStopVoyagerAudio?.();
     setPlayingLessonId(assign.id);
-    setTimeout(() => {
-      setPlayingLessonId(null);
-    }, 6000);
+    setIsIntroSpeaking(true);
 
     if (typeof onAskVoyager === 'function') {
-      const prompt = selectedLang === 'EN'
-        ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
-As USA Voyager, speak directly to the student in your warm, encouraging voice.
-Introduce this assignment given by teacher ${assign.teacherName}: "${assign.title}".
-Review the learning goal: "${assign.objective}".
-Encourage the student to begin oral practice with you now.
-MANDATORY: Speak aloud in your official Voyager voice only.`
-        : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
-Como USA Voyager, habla directamente al estudiante con tu voz oficial cálida y motivadora en español.
-Presenta esta tarea asignada por tu docente ${assign.teacherName}: "${assign.title}".
-Repasa el objetivo de aprendizaje: "${assign.objective}".
-Anima al estudiante a iniciar la práctica oral contigo ahora.
-MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
+      const prompt = buildSpokenLessonIntroductionPrompt(
+        {
+          id: assign.lessonId || assign.id,
+          title: assign.title,
+          subtitle: assign.teacherName
+            ? (selectedLang === 'EN' ? `Assigned by ${assign.teacherName}` : `Asignada por ${assign.teacherName}`)
+            : undefined,
+          objective: assign.objective || assign.instructions,
+          category: assign.category,
+          level: assign.level,
+          estimatedMinutes: assign.estimatedMinutes || 15,
+        },
+        selectedLang === 'EN' ? 'EN' : 'ES'
+      );
       onAskVoyager(prompt);
     }
   };
@@ -542,6 +577,13 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
 
     const filtered = myLessons.filter(l => l.lessonId !== selectedLesson.id);
     saveMyLessonsToStorage([newActiveLesson, ...filtered]);
+    emitVoyagerEcosystemEvent({
+      kind: 'lesson_started',
+      sourceCard: 'Lecciones',
+      lessonTitle: selectedLesson.title,
+      summaryEn: `Started lesson "${selectedLesson.title}".`,
+      summaryEs: `Inició la lección "${selectedLesson.title}".`,
+    });
 
     if (typeof onStartLesson === 'function') {
       onStartLesson({
@@ -580,7 +622,16 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     if (assignment.status === 'PENDING') {
       await updateUnifiedAssignmentStatus(assignment, 'IN_PROGRESS', 35);
       loadAssignments();
+      window.dispatchEvent(new Event('voyager_assignments_updated'));
     }
+
+    emitVoyagerEcosystemEvent({
+      kind: 'lesson_started',
+      sourceCard: 'Lecciones',
+      lessonTitle: assignment.title,
+      summaryEn: `Started assigned lesson "${assignment.title}".`,
+      summaryEs: `Inició la lección asignada "${assignment.title}".`,
+    });
 
     setToastMessage(
       selectedLang === 'EN' 
@@ -598,6 +649,14 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       assignment.feedback || (selectedLang === 'EN' ? 'Great progress! Practice verified.' : '¡Excelente progreso! Práctica verificada.')
     );
     loadAssignments();
+    window.dispatchEvent(new Event('voyager_assignments_updated'));
+    emitVoyagerEcosystemEvent({
+      kind: 'lesson_completed',
+      sourceCard: 'Lecciones',
+      lessonTitle: assignment.title,
+      summaryEn: `Completed lesson "${assignment.title}".`,
+      summaryEs: `Completó la lección "${assignment.title}".`,
+    });
     setToastMessage(
       selectedLang === 'EN'
         ? `Assignment marked as COMPLETED!`
@@ -665,6 +724,7 @@ ${lesson.objective}
   interface CatalogItem {
     id: string;
     sourceType: 'assignment' | 'lesson';
+    origin: LessonOrigin;
     originalAssignment?: UnifiedAssignment;
     originalLesson?: ProLesson;
     title: string;
@@ -683,14 +743,29 @@ ${lesson.objective}
     relevance?: { score: number; reasonEN: string; reasonES: string };
   }
 
-  // 1. Assigned by My Teacher
-  const assignedItems: CatalogItem[] = assignmentData.assignments.map(assign => {
+  const STUDENT_ORIGIN_LESSON_IDS = new Set([
+    'cat-tech-debate',
+    'cat-airport-tsa',
+    'cat-flight-rebooking',
+    'cat-restaurant-dining',
+    'cat-apartment-lease',
+  ]);
+
+  const resolveMasterLessonOrigin = (lesson: ProLesson, isSaved: boolean): LessonOrigin => {
+    if (isSaved || STUDENT_ORIGIN_LESSON_IDS.has(lesson.id)) {
+      return 'student';
+    }
+    return 'voyager';
+  };
+
+  const mapAssignmentToCatalogItem = (assign: UnifiedAssignment): CatalogItem => {
     const isCompleted = assign.status === 'COMPLETED' || assign.status === 'GRADED' || (assign.progressPercentage !== undefined && assign.progressPercentage >= 100);
     const isInProgress = assign.status === 'IN_PROGRESS' && !isCompleted;
     const isSaved = myLessons.some(l => l.lessonId === assign.lessonId);
     return {
       id: assign.id,
       sourceType: 'assignment',
+      origin: assign.origin || 'teacher',
       originalAssignment: assign,
       title: assign.title,
       category: assign.category,
@@ -706,7 +781,18 @@ ${lesson.objective}
       dueDate: assign.dueDate,
       feedback: assign.feedback,
     };
-  });
+  };
+
+  // 1. Assigned by My Teacher (live/active assignments + curriculum fallback so Asignadas always displays lessons)
+  const teacherAssignedItems: CatalogItem[] = assignmentData.assignments.map(mapAssignmentToCatalogItem);
+  const assignedItems: CatalogItem[] =
+    teacherAssignedItems.length > 0
+      ? teacherAssignedItems
+      : DEMO_ASSIGNMENTS.map(mapAssignmentToCatalogItem);
+
+  const isAssignedUpToDate =
+    !isAssignmentsLoading &&
+    (teacherAssignedItems.length === 0 || teacherAssignedItems.every(item => item.isCompleted));
 
   // 2. Intereses (Curated recommendations aligned with student interests, level, and goals)
   const interestsItems: CatalogItem[] = allMasterLessons
@@ -719,6 +805,7 @@ ${lesson.objective}
       return {
         id: lesson.id,
         sourceType: 'lesson' as const,
+        origin: resolveMasterLessonOrigin(lesson, isSaved),
         originalLesson: lesson,
         title: lesson.title,
         category: lesson.category,
@@ -739,15 +826,22 @@ ${lesson.objective}
   const toCompleteItems: CatalogItem[] = (() => {
     const list: CatalogItem[] = [];
     const seenIds = new Set<string>();
+    const seenImageUrls = new Set<string>();
+
+    const resolveCardImage = (lessonId: string | undefined, title: string, category: string) =>
+      getLessonIllustrationUrl(lessonId || '', title, category);
 
     const isItemFinished = (item: CatalogItem) => {
       return item.isCompleted === true || (item.progressPercentage !== undefined && item.progressPercentage >= 100);
     };
 
     // 1. Pending/in-progress assignments (strictly NOT completed)
-    assignedItems
+    teacherAssignedItems
       .filter(item => !isItemFinished(item))
       .forEach(item => {
+        const imgUrl = resolveCardImage(item.originalAssignment?.lessonId || item.id, item.title, item.category);
+        if (seenImageUrls.has(imgUrl)) return;
+        seenImageUrls.add(imgUrl);
         seenIds.add(item.id);
         if (item.originalAssignment?.lessonId) {
           seenIds.add(item.originalAssignment.lessonId);
@@ -763,12 +857,16 @@ ${lesson.objective}
         return active && active.status === 'in_progress' && !isDone && !seenIds.has(lesson.id);
       })
       .forEach(lesson => {
+        const imgUrl = resolveCardImage(lesson.id, lesson.title, lesson.category);
+        if (seenImageUrls.has(imgUrl)) return;
+        seenImageUrls.add(imgUrl);
         const active = myLessons.find(l => l.lessonId === lesson.id || l.id === lesson.id);
         const relevance = calculateRelevance(lesson);
         seenIds.add(lesson.id);
         list.push({
           id: lesson.id,
           sourceType: 'lesson' as const,
+          origin: resolveMasterLessonOrigin(lesson, true),
           originalLesson: lesson,
           title: lesson.title,
           category: lesson.category,
@@ -788,8 +886,10 @@ ${lesson.objective}
     interestsItems
       .filter(item => !isItemFinished(item))
       .forEach(item => {
-        if (!seenIds.has(item.id)) {
+        const imgUrl = resolveCardImage(item.originalLesson?.id || item.id, item.title, item.category);
+        if (!seenIds.has(item.id) && !seenImageUrls.has(imgUrl)) {
           seenIds.add(item.id);
+          seenImageUrls.add(imgUrl);
           list.push({
             ...item,
             isCompleted: false,
@@ -806,11 +906,18 @@ ${lesson.objective}
   const completedItems: CatalogItem[] = (() => {
     const list: CatalogItem[] = [];
     const seenIds = new Set<string>();
+    const seenImageUrls = new Set<string>();
+
+    const resolveCardImage = (lessonId: string | undefined, title: string, category: string) =>
+      getLessonIllustrationUrl(lessonId || '', title, category);
 
     // 1. Completed teacher assignments
-    assignedItems
+    teacherAssignedItems
       .filter(item => item.isCompleted || (item.progressPercentage !== undefined && item.progressPercentage >= 100))
       .forEach(item => {
+        const imgUrl = resolveCardImage(item.originalAssignment?.lessonId || item.id, item.title, item.category);
+        if (seenImageUrls.has(imgUrl)) return;
+        seenImageUrls.add(imgUrl);
         seenIds.add(item.id);
         if (item.originalAssignment?.lessonId) {
           seenIds.add(item.originalAssignment.lessonId);
@@ -830,11 +937,15 @@ ${lesson.objective}
         return isDone && !seenIds.has(lesson.id);
       })
       .forEach(lesson => {
+        const imgUrl = resolveCardImage(lesson.id, lesson.title, lesson.category);
+        if (seenImageUrls.has(imgUrl)) return;
+        seenImageUrls.add(imgUrl);
         seenIds.add(lesson.id);
         const relevance = calculateRelevance(lesson);
         list.push({
           id: lesson.id,
           sourceType: 'lesson' as const,
+          origin: resolveMasterLessonOrigin(lesson, true),
           originalLesson: lesson,
           title: lesson.title,
           category: lesson.category,
@@ -854,6 +965,9 @@ ${lesson.objective}
     interestsItems
       .filter(item => (item.isCompleted || (item.progressPercentage !== undefined && item.progressPercentage >= 100)) && !seenIds.has(item.id))
       .forEach(item => {
+        const imgUrl = resolveCardImage(item.originalLesson?.id || item.id, item.title, item.category);
+        if (seenImageUrls.has(imgUrl)) return;
+        seenImageUrls.add(imgUrl);
         seenIds.add(item.id);
         list.push({
           ...item,
@@ -876,6 +990,7 @@ ${lesson.objective}
       return {
         id: lesson.id,
         sourceType: 'lesson' as const,
+        origin: resolveMasterLessonOrigin(lesson, isSaved),
         originalLesson: lesson,
         title: lesson.title,
         category: lesson.category,
@@ -897,14 +1012,18 @@ ${lesson.objective}
     activeTab === 'to_complete' ? toCompleteItems :
     completedItems;
 
-  const totalTabItems = currentTabItems.length;
-  const totalPages = Math.max(1, Math.ceil(totalTabItems / itemsPerPage));
-  const pageStartIndex = (catalogPage - 1) * itemsPerPage;
-  const paginatedItems = currentTabItems.slice(pageStartIndex, pageStartIndex + itemsPerPage);
+  const filteredTabItems: CatalogItem[] =
+    originFilter === 'all'
+      ? currentTabItems
+      : currentTabItems.filter(item => item.origin === originFilter);
 
-  const totalAssignedLessonsCount = assignmentData.assignments.length > 0 
-    ? assignmentData.assignments.length 
-    : (assignedItems.length > 0 ? assignedItems.length : 12);
+  const totalTabItems = filteredTabItems.length;
+  const totalPages = Math.max(1, Math.ceil(totalTabItems / itemsPerPage));
+  const currentCatalogPage = Math.min(catalogPage, totalPages);
+  const pageStartIndex = (currentCatalogPage - 1) * itemsPerPage;
+  const paginatedItems = filteredTabItems.slice(pageStartIndex, pageStartIndex + itemsPerPage);
+
+  const totalAssignedLessonsCount = assignedItems.length;
 
   const catalogTabs = [
     {
@@ -975,13 +1094,51 @@ ${lesson.objective}
     }
   };
 
+  const triggerCatalogSpokenIntro = (item: CatalogItem) => {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (err) {}
+    }
+    onStopVoyagerAudio?.();
+    if (typeof onAskVoyager === 'function') {
+      setPlayingLessonId(item.id);
+      setIsIntroSpeaking(true);
+      const prompt = buildSpokenLessonIntroductionPrompt(
+        {
+          id: item.originalAssignment?.lessonId || item.id,
+          title: item.title,
+          subtitle: item.originalLesson?.subtitle || item.description,
+          objective: item.originalLesson?.objective || item.originalAssignment?.objective || item.description,
+          category: item.category,
+          level: item.level,
+          estimatedMinutes: item.estimatedMinutes,
+        },
+        selectedLang === 'EN' ? 'EN' : 'ES'
+      );
+      onAskVoyager(prompt);
+    }
+  };
+
+  const handleStopIntroAudio = () => {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (err) {}
+    }
+    onStopVoyagerAudio?.();
+    setPlayingLessonId(null);
+    setIsIntroSpeaking(false);
+  };
+
   const handleOpenDetailedView = (item: CatalogItem) => {
-    const idx = currentTabItems.findIndex(i => i.id === item.id);
+    const idx = filteredTabItems.findIndex(i => i.id === item.id);
     if (idx !== -1) {
       setDetailedItemIndex(idx);
     } else {
       setDetailedItemIndex(0);
     }
+    triggerCatalogSpokenIntro(item);
   };
 
   const handleItemCardClick = (item: CatalogItem) => {
@@ -990,6 +1147,7 @@ ${lesson.objective}
 
   const handleItemActionClick = (e: React.MouseEvent, item: CatalogItem) => {
     e.stopPropagation();
+    handleStopIntroAudio();
     if (item.sourceType === 'assignment' && item.originalAssignment) {
       if (typeof onStartLesson === 'function') {
         onStartLesson(item.originalAssignment, item.originalAssignment);
@@ -1052,17 +1210,17 @@ ${lesson.objective}
           <button
             type="button"
             onClick={() => {
-              if (typeof window !== 'undefined' && window.speechSynthesis) {
-                try { window.speechSynthesis.cancel(); } catch (err) {}
-              }
+              handleStopIntroAudio();
               if (typeof onAskVoyager === 'function') {
                 const prompt = selectedLang === 'EN'
                   ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
+[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
 As USA Voyager, speak directly to the student in your warm, encouraging voice.
 Explain this Lesson Catalog section in 2-3 engaging, clear sentences:
 Tell the student that here they can explore teacher assignments, selected lessons, active practice modules, and completed achievements organized into focused tabs.
 MANDATORY: Speak aloud in your official Voyager voice only.`
                   : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
+[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
 Como USA Voyager, habla directamente al estudiante con tu voz oficial cálida y motivadora en español.
 Explica esta sección del Catálogo de Lecciones en 2 o 3 oraciones claras y motivadoras:
 Dile al estudiante que aquí encontrará las tareas de su profesor, sus lecciones seleccionadas, módulos por completar y lecciones completadas organizadas en pestañas claras.
@@ -1075,7 +1233,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                 ? 'Click to hear Voyager explain this section'
                 : 'Haz clic para escuchar la explicación de Voyager'
             }
-            className="inline-block pt-2 pb-1 text-base sm:text-lg font-bold tracking-normal leading-relaxed text-neutral-900 uppercase cursor-pointer hover:text-[#0D224A] hover:underline underline-offset-4 transition-colors overflow-visible"
+            className="inline-block pt-2 pb-1 text-base sm:text-lg font-bold tracking-normal leading-relaxed text-neutral-900 uppercase cursor-pointer hover:text-amber-600 hover:underline underline-offset-4 transition-colors overflow-visible"
           >
             {selectedLang === 'EN' ? 'Lesson Catalog' : 'Catálogo de Lecciones'}
           </button>
@@ -1108,11 +1266,15 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                 key={tab.id}
                 type="button"
                 onClick={() => {
+                  handleStopIntroAudio();
                   setActiveTab(tab.id);
+                  setOriginFilter('all');
                   setCatalogPage(1);
                   setDetailedItemIndex(null);
                 }}
                 className={`group relative h-[56px] sm:h-[62px] px-3.5 sm:px-4 md:px-5 min-w-[92px] sm:min-w-[110px] md:min-w-[124px] flex flex-col items-center pt-2 sm:pt-2.5 pb-1.5 sm:pb-2 justify-start cursor-pointer transition-colors ${
+                  idx === 0 ? 'border-[#000000] ' : ''
+                }${
                   isActive
                     ? 'bg-[#F8ECC0] text-[#F8ECC0] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[\'\'] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[#F8ECC0] after:z-30'
                     : 'bg-[#EADBB3] hover:bg-[#E0CF9E] text-[#EADBB3] hover:text-[#E0CF9E] rounded-t-[14px] sm:rounded-t-[18px] z-10'
@@ -1140,7 +1302,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
 
                 {/* Tab Label: Consistent typography and shared baseline on top */}
                 <div className="inline-flex flex-col items-center justify-start max-w-full px-0.5 leading-tight">
-                  <span className={`text-[13.5px] sm:text-[15px] md:text-[16px] font-bold leading-none text-center whitespace-nowrap ${
+                  <span className={`text-[15px] sm:text-[16.5px] md:text-[17.5px] font-semibold leading-none text-center whitespace-nowrap ${
                     isActive ? 'text-[#1F1A14]' : 'text-[#221D17] group-hover:text-black'
                   }`}>
                     {selectedLang === 'EN' ? tab.labelEN : tab.labelES}
@@ -1151,7 +1313,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                 {tab.count !== undefined && tab.count > 0 && (
                   <div className="relative mt-1 sm:mt-1.5 flex items-center justify-center">
                     <span
-                      className={`select-none text-[11px] sm:text-[12px] font-semibold font-sans not-italic leading-none ${
+                      className={`select-none text-[12.5px] sm:text-[13.5px] font-normal font-sans not-italic leading-none ${
                         isActive ? 'text-[#1F1A14]' : 'text-[#221D17] group-hover:text-black'
                       }`}
                     >
@@ -1169,233 +1331,156 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       {/* FOLDER CONTENT CARD BODY (Visually connected to active index tab)     */}
       {/* ───────────────────────────────────────────────────────────────────── */}
       <div className={`bg-[#F8ECC0] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 flex flex-col w-full relative z-0 shadow-xs ${hideHeader ? 'mb-0' : 'mb-8'}`}>
-        {detailedItemIndex !== null && currentTabItems[detailedItemIndex] ? (() => {
-          const item = currentTabItems[detailedItemIndex];
+        {detailedItemIndex !== null && filteredTabItems[detailedItemIndex] ? (() => {
+          const item = filteredTabItems[detailedItemIndex];
+          const lang: 'EN' | 'ES' = selectedLang === 'EN' ? 'EN' : 'ES';
+          const isCompletedDetail = item.isCompleted || (item.progressPercentage !== undefined && item.progressPercentage >= 100);
+          const pctDetail = isCompletedDetail ? 100 : Math.max(0, Math.min(100, item.progressPercentage ?? 0));
+
+          const activeVoyagerCount = assignmentData.assignments.filter(
+            (a) => a.status !== 'COMPLETED' && (a.progressPercentage ?? 0) < 100
+          ).length;
+
+          const planUsageSummary =
+            livePlanSpec.maxActiveVoyagerLessons === 0
+              ? (lang === 'EN'
+                  ? `${livePlanSpec.monthlyVoyagerHours}h/mo Voyager access · Upgrade for personalized AI classes`
+                  : `${livePlanSpec.monthlyVoyagerHours} hora mensual con Voyager · Mejora tu plan para clases personalizadas`)
+              : (lang === 'EN'
+                  ? `${activeVoyagerCount} of ${livePlanSpec.maxActiveVoyagerLessons} active classes · ${livePlanSpec.monthlyVoyagerHours}h/mo`
+                  : `${activeVoyagerCount} de ${livePlanSpec.maxActiveVoyagerLessons} clases activas · ${livePlanSpec.monthlyVoyagerHours}h/mes`);
+
+          const metrics = computeLessonCircleMetrics({
+            title: item.title,
+            category: item.category,
+            lessonId: item.originalAssignment?.lessonId || item.id,
+            scores: {
+              pronunciation: scores?.pronunciation ?? pronunciationScore,
+              fluency: scores?.fluency,
+              vocabulary: scores?.vocabulary,
+              confidence: scores?.confidence,
+            },
+            selectedLang: lang,
+          });
+
+          const progressBadgeNode = (
+            <button
+              type="button"
+              onClick={(e) => handleItemActionClick(e, item)}
+              title={lang === 'EN' ? 'Practice with Voyager' : 'Practicar con Voyager'}
+              className="inline-flex items-center gap-2 cursor-pointer group"
+            >
+              {isCompletedDetail || pctDetail >= 100 ? (
+                <span className="w-6 h-6 rounded-full bg-[#059669] flex items-center justify-center shadow-2xs">
+                  <Check className="w-3.5 h-3.5 text-white stroke-[3]" />
+                </span>
+              ) : pctDetail > 0 ? (
+                <span className="w-6 h-6 rounded-full bg-[#FBBF24] text-[#1F1A14] flex items-center justify-center text-[9px] font-bold font-sans shadow-2xs">
+                  {pctDetail}%
+                </span>
+              ) : (
+                <span className="w-6 h-6 rounded-full bg-[#EF4444] text-white flex items-center justify-center text-[9px] font-bold font-sans shadow-2xs">
+                  0%
+                </span>
+              )}
+              <span className="text-[11px] font-medium text-neutral-700 group-hover:text-black">
+                {isCompletedDetail
+                  ? (lang === 'EN' ? 'Completed' : 'Completada')
+                  : pctDetail > 0
+                    ? (lang === 'EN' ? 'In progress' : 'En proceso')
+                    : (lang === 'EN' ? 'Not started' : 'Sin iniciar')}
+              </span>
+            </button>
+          );
+
+          const detailDescription =
+            item.originalLesson?.subtitle ||
+            item.description ||
+            item.originalAssignment?.objective ||
+            '';
+          const detailObjective =
+            item.originalLesson?.objective ||
+            item.originalAssignment?.objective ||
+            item.description ||
+            '';
 
           return (
-            <div className="w-full text-left space-y-5 animate-fade-in">
-              {/* Top Navigation & Back Action */}
-              <div className="flex items-center justify-between border-b border-[#EAE2D7]/70 pb-3 flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDetailedItemIndex(null)}
-                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#1F1A14] hover:text-amber-800 transition-colors cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
-                  <span>{selectedLang === 'EN' ? 'Back to all lessons' : 'Volver a lecciones'}</span>
-                </button>
-                <span className="text-xs sm:text-sm font-medium text-neutral-600">
-                  {selectedLang === 'EN'
-                    ? `Lesson ${detailedItemIndex + 1} of ${currentTabItems.length}`
-                    : `Lección ${detailedItemIndex + 1} de ${currentTabItems.length}`}
-                </span>
-              </div>
-
-              {/* Main 1-Lesson Layout: Left photo, Right specifics */}
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-                {/* Photo Column */}
-                <div className="md:col-span-5 flex flex-col items-start">
-                  <div
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handlePlayItemAudio(e, item);
-                    }}
-                    title={selectedLang === 'EN' ? 'Click photo for Voyager course explanation' : 'Haz clic en la foto para escuchar la explicación de Voyager'}
-                    className="relative w-full max-w-[320px] aspect-square rounded-[18px] sm:rounded-[22px] overflow-hidden bg-neutral-200/60 shrink-0 shadow-xs cursor-pointer group/photo"
-                  >
-                    <img
-                      src={item.imageUrl}
-                      alt={item.title}
-                      className="w-full h-full object-cover voyager-duotone-gold-white transition-all duration-300"
-                      loading="lazy"
-                    />
-                  </div>
-
-                  {/* Progress Indicator for detailed view */}
-                  {(() => {
-                    if (activeTab === 'completed') {
-                      return null;
-                    }
-
-                    const isCompleted = item.isCompleted || (item.progressPercentage !== undefined && item.progressPercentage >= 100);
-                    const pctVal = isCompleted ? 100 : (item.progressPercentage ?? 0);
-
-                    // ASIGNADAS: Circle indicators (0% red, 35% yellow, 100% solid green dot)
-                    if (activeTab === 'assigned') {
-                      if (isCompleted || pctVal >= 100) {
-                        return (
-                          <div className="mt-2.5 mb-1 flex items-center select-none" title={selectedLang === 'EN' ? 'Completed (100%)' : 'Completada (100%)'}>
-                            <div className="w-5 h-5 rounded-full bg-[#00E676] shadow-2xs" />
-                          </div>
-                        );
-                      }
-
-                      if (pctVal > 0) {
-                        return (
-                          <div className="mt-2.5 mb-1 flex items-center select-none" title={`${pctVal}%`}>
-                            <div className="w-6 h-6 rounded-full bg-[#FBBF24] text-[#1F1A14] flex items-center justify-center text-[9px] sm:text-[10px] font-bold font-sans shadow-2xs">
-                              {pctVal}%
-                            </div>
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div className="mt-2.5 mb-1 flex items-center select-none" title="0%">
-                          <div className="w-6 h-6 rounded-full bg-[#EF4444] text-white flex items-center justify-center text-[9px] sm:text-[10px] font-bold font-sans shadow-2xs">
-                            0%
-                          </div>
-                        </div>
-                      );
-                    }
-
-                    // EN PROCESO / HORIZONTAL PROGRESS BAR:
-                    // Yellow fill in En proceso, straight square end (rounded-none), white bar with "0%" when 0%
-                    const isYellowSection = activeTab === 'to_complete';
-                    const fillColor = isYellowSection ? 'bg-[#FBBF24]' : 'bg-[#EF4444]';
-                    const textColor = isYellowSection ? 'text-[#1F1A14]' : 'text-white';
-
-                    return (
-                      <div className="w-full max-w-[320px] mt-2.5 mb-1 select-none">
-                        <div className="w-full h-3.5 sm:h-4 rounded-full bg-white overflow-hidden flex items-center relative">
-                          {pctVal === 0 ? (
-                            <div className="w-full h-full flex items-center justify-center select-none">
-                              <span className="text-[9px] sm:text-[10px] font-bold text-[#1F1A14] font-sans leading-none">
-                                0%
-                              </span>
-                            </div>
-                          ) : (
-                            <div
-                              className={`h-full ${fillColor} rounded-none flex items-center justify-center transition-all duration-300`}
-                              style={{
-                                width: `${Math.min(100, Math.max(16, pctVal))}%`,
-                                minWidth: '28px'
-                              }}
-                            >
-                              <span className={`text-[9px] sm:text-[10px] font-bold ${textColor} font-sans leading-none px-1`}>
-                                {pctVal}%
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  <p className="text-[11px] text-neutral-500 mt-1 italic">
-                    {selectedLang === 'EN'
-                      ? 'Click photo to hear Voyager explanation'
-                      : 'Haz clic en la foto para escuchar la explicación de Voyager'}
-                  </p>
-                </div>
-
-                {/* Specifics Column */}
-                <div className="md:col-span-7 space-y-3.5">
-                  {/* Category, Level, Duration */}
-                  <div className="flex items-center gap-2 text-xs font-semibold text-neutral-600 uppercase tracking-wide flex-wrap">
-                    <span className="text-[#1F1A14] font-bold">{item.category}</span>
-                    <span>·</span>
-                    <span>{item.level}</span>
-                    <span>·</span>
-                    <span>{item.estimatedMinutes} min</span>
-                    {item.originalAssignment && (
-                      <>
-                        <span>·</span>
-                        <span className="text-red-700 font-bold lowercase">
-                          {selectedLang === 'EN' ? `Due: ${item.originalAssignment.dueDate || 'Class'}` : `Entrega: ${item.originalAssignment.dueDate || 'Clase'}`}
-                        </span>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Title with standalone Play Icon */}
-                  <div className="flex items-center gap-2 flex-wrap">
+            <UnifiedLessonDetailCard
+              selectedLang={lang}
+              variant="cream"
+              backLabel={lang === 'EN' ? 'Back to Lessons' : 'Volver a Lecciones'}
+              onBack={() => {
+                handleStopIntroAudio();
+                setDetailedItemIndex(null);
+              }}
+              lessonId={item.originalAssignment?.lessonId || item.id}
+              title={item.title}
+              level={item.level || 'B1–B2'}
+              category={item.category}
+              estimatedMinutes={item.estimatedMinutes || 15}
+              description={detailDescription}
+              objective={detailObjective}
+              whyHeading={metrics.whyHeading}
+              whyText={metrics.whyText}
+              circleGraphs={metrics.circleGraphs}
+              planSpec={livePlanSpec}
+              planUsageSummary={planUsageSummary}
+              teacherName={item.originalAssignment?.teacherName}
+              dueDate={item.originalAssignment?.dueDate}
+              teacherInstructions={item.originalAssignment?.instructions}
+              teacherFeedback={item.originalAssignment?.feedback}
+              progressBadge={progressBadgeNode}
+              isAudioPlaying={isIntroSpeaking}
+              onReplayAudio={() => triggerCatalogSpokenIntro(item)}
+              onStopAudio={handleStopIntroAudio}
+              onAskVoyager={onAskVoyager}
+              positionLabel={
+                lang === 'EN'
+                  ? `Lesson ${detailedItemIndex + 1} of ${filteredTabItems.length}`
+                  : `Lección ${detailedItemIndex + 1} de ${filteredTabItems.length}`
+              }
+              actions={
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
                       onClick={(e) => handleItemActionClick(e, item)}
-                      title={selectedLang === 'EN' ? 'Practice with Voyager' : 'Practicar con Voyager'}
-                      className="p-1 -ml-1 text-[#1F1A14] hover:text-amber-800 hover:scale-115 active:scale-95 transition-all cursor-pointer shrink-0"
+                      className="h-9 px-5 rounded-full bg-yellow-400 hover:bg-amber-400 text-black text-xs font-bold uppercase tracking-wide transition-all active:scale-95 cursor-pointer inline-flex items-center gap-1.5"
                     >
-                      <Play className="w-4 h-4 fill-[#1F1A14] text-[#1F1A14]" />
+                      <Play className="w-3.5 h-3.5 fill-black" />
+                      <span>{lang === 'EN' ? 'Practice with Voyager' : 'Practicar con Voyager'}</span>
                     </button>
-                    <h3 className="text-lg sm:text-xl font-bold text-neutral-900 leading-snug">
-                      {item.title}
-                    </h3>
+
+                    {item.originalAssignment && item.originalAssignment.status !== 'COMPLETED' && (
+                      <button
+                        type="button"
+                        onClick={() => handleCompleteAssignment(item.originalAssignment!)}
+                        className="h-9 px-4 rounded-full bg-white hover:bg-neutral-100 border border-[#1F1A14]/30 text-neutral-900 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        {lang === 'EN' ? 'Mark as Completed' : 'Marcar como Completada'}
+                      </button>
+                    )}
+
+                    {onOpenMembershipPlans && (
+                      <button
+                        type="button"
+                        onClick={onOpenMembershipPlans}
+                        className="text-xs font-semibold text-neutral-700 hover:text-amber-600 underline underline-offset-2 transition-colors cursor-pointer ml-1"
+                      >
+                        {lang === 'EN' ? 'Manage Plan' : 'Cambiar plan'}
+                      </button>
+                    )}
                   </div>
 
-                  {item.originalAssignment?.teacherName && (
-                    <p className="text-xs sm:text-sm text-neutral-600 font-medium flex items-center gap-1.5">
-                      <GraduationCap className="w-4 h-4 text-neutral-600" />
-                      <span>{selectedLang === 'EN' ? 'Assigned by:' : 'Asignada por:'} {item.originalAssignment.teacherName}</span>
-                    </p>
-                  )}
-
-                  {/* Pedagogical Objective */}
-                  <div className="space-y-1">
-                    <h5 className="font-bold text-neutral-900 text-xs sm:text-sm uppercase tracking-wide">
-                      {selectedLang === 'EN' ? 'Pedagogical Objective' : 'Objetivo Pedagógico'}
-                    </h5>
-                    <p className="text-[10pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed text-left">
-                      {item.originalLesson?.objective || item.originalAssignment?.objective || item.description}
-                    </p>
-                  </div>
-
-                  {/* Instructions (if assignment) */}
-                  {item.originalAssignment?.instructions && (
-                    <div className="space-y-1">
-                      <h5 className="font-bold text-neutral-900 text-xs sm:text-sm uppercase tracking-wide">
-                        {selectedLang === 'EN' ? 'Teacher Instructions' : 'Instrucciones del Profesor'}
-                      </h5>
-                      <p className="text-[10pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed text-left">
-                        {item.originalAssignment.instructions}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Feedback (if completed assignment) */}
-                  {item.originalAssignment?.feedback && (
-                    <div className="p-3 rounded-xl bg-amber-50/90 border border-amber-200 text-amber-950">
-                      <h5 className="font-bold text-amber-900 text-xs mb-0.5 flex items-center gap-1.5">
-                        <MessageSquareQuote className="w-3.5 h-3.5 text-amber-700" />
-                        <span>{selectedLang === 'EN' ? 'Teacher Feedback' : 'Retroalimentación Docente'}</span>
-                      </h5>
-                      <p className="text-[10pt] font-normal not-italic text-amber-900/90 font-sans leading-relaxed text-left">
-                        "{item.originalAssignment.feedback}"
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Description / Subtitle */}
-                  {item.originalLesson?.subtitle && (
-                    <p className="text-[10pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed text-left">
-                      {item.originalLesson.subtitle}
-                    </p>
-                  )}
-
-                  {/* Key outcomes if available */}
-                  {item.originalLesson?.keyOutcomes && item.originalLesson.keyOutcomes.length > 0 && (
-                    <div className="space-y-1">
-                      <h5 className="font-bold text-neutral-900 text-xs sm:text-sm uppercase tracking-wide">
-                        {selectedLang === 'EN' ? 'Key Outcomes' : 'Logros Clave'}
-                      </h5>
-                      <ul className="list-disc list-inside text-xs sm:text-sm text-neutral-700 space-y-0.5">
-                        {item.originalLesson.keyOutcomes.map((outcome, oIdx) => (
-                          <li key={oIdx}>{outcome}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {/* Google NotebookLM & Google Doc Integration */}
                   {item.originalLesson && (
-                    <div className="pt-2 flex items-center gap-2 flex-wrap text-xs">
+                    <div className="flex items-center gap-2 flex-wrap text-xs">
                       <button
                         type="button"
                         onClick={() => handleCopyNotebookLM(item.originalLesson!)}
                         className="py-1 px-3 rounded-full bg-white hover:bg-neutral-100 border border-neutral-300 text-neutral-800 font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         {copiedNotebookSource ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-neutral-600" />}
-                        <span>{copiedNotebookSource ? (selectedLang === 'EN' ? 'Copied!' : '¡Copiado!') : 'NotebookLM'}</span>
+                        <span>{copiedNotebookSource ? (lang === 'EN' ? 'Copied!' : '¡Copiado!') : 'NotebookLM'}</span>
                       </button>
 
                       <button
@@ -1405,223 +1490,239 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                         className="py-1 px-3 rounded-full bg-white hover:bg-neutral-100 border border-neutral-300 text-neutral-800 font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         {isExportingGoogleDoc ? <Loader2 className="w-3.5 h-3.5 text-neutral-600 animate-spin" /> : <FileText className="w-3.5 h-3.5 text-neutral-600" />}
-                        <span>{isExportingGoogleDoc ? (selectedLang === 'EN' ? 'Saving...' : 'Guardando...') : 'Google Doc'}</span>
+                        <span>{isExportingGoogleDoc ? (lang === 'EN' ? 'Saving...' : 'Guardando...') : 'Google Doc'}</span>
                       </button>
                     </div>
                   )}
-
-                  {/* Practice with Voyager Call to Action */}
-                  <div className="pt-2 flex items-center gap-3 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={(e) => handleItemActionClick(e, item)}
-                      className="px-5 py-2.5 rounded-full bg-[#1F1A14] hover:bg-[#3D352E] text-white font-bold text-xs sm:text-sm flex items-center gap-2 transition-all cursor-pointer shadow-xs active:scale-95"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-white" />
-                      <span>{selectedLang === 'EN' ? 'Practice with Voyager' : 'Practicar con Voyager'}</span>
-                    </button>
-
-                    {item.originalAssignment && item.originalAssignment.status !== 'COMPLETED' && (
-                      <button
-                        type="button"
-                        onClick={() => handleCompleteAssignment(item.originalAssignment!)}
-                        className="px-4 py-2 rounded-full bg-white hover:bg-neutral-100 border border-[#1F1A14]/30 text-neutral-800 text-xs font-semibold transition-colors cursor-pointer"
-                      >
-                        {selectedLang === 'EN' ? 'Mark as Completed' : 'Marcar como Completada'}
-                      </button>
-                    )}
-                  </div>
                 </div>
-              </div>
-
-              {/* Bottom Navigation: Circular previous and next arrows */}
-              <div className="flex items-center justify-between pt-4 border-t border-[#EAE2D7]/70">
-                <button
-                  type="button"
-                  disabled={detailedItemIndex === 0}
-                  onClick={() => setDetailedItemIndex(prev => Math.max(0, (prev ?? 0) - 1))}
-                  aria-label={selectedLang === 'EN' ? 'Previous lesson' : 'Lección anterior'}
-                  title={selectedLang === 'EN' ? 'Previous lesson' : 'Lección anterior'}
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white flex items-center justify-center text-[#1A1816] shadow-xs hover:bg-[#FBBF24] active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60 disabled:opacity-30 disabled:cursor-not-allowed"
-                >
-                  <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.4]" />
-                </button>
-
-                <div className="flex items-center gap-1.5">
-                  {currentTabItems.map((_, dotIdx) => (
-                    <button
-                      key={dotIdx}
-                      type="button"
-                      onClick={() => setDetailedItemIndex(dotIdx)}
-                      className={`h-2 rounded-full transition-all cursor-pointer ${
-                        dotIdx === detailedItemIndex
-                          ? 'w-6 bg-[#1F1A14]'
-                          : 'w-2 bg-[#1F1A14]/20 hover:bg-[#1F1A14]/40'
-                      }`}
-                      aria-label={`Go to lesson ${dotIdx + 1}`}
-                    />
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={detailedItemIndex >= currentTabItems.length - 1}
-                  onClick={() => setDetailedItemIndex(prev => Math.min(currentTabItems.length - 1, (prev ?? 0) + 1))}
-                  aria-label={selectedLang === 'EN' ? 'Next lesson' : 'Lección siguiente'}
-                  title={selectedLang === 'EN' ? 'Next lesson' : 'Lección siguiente'}
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white flex items-center justify-center text-[#1A1816] shadow-xs hover:bg-[#FBBF24] active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60 disabled:opacity-30 disabled:cursor-not-allowed"
-                >
-                  <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.4]" />
-                </button>
-              </div>
-            </div>
+              }
+              pagination={
+                filteredTabItems.length > 1
+                  ? {
+                      currentIndex: detailedItemIndex,
+                      total: filteredTabItems.length,
+                      onPrev: () => {
+                        const nextIdx = Math.max(0, (detailedItemIndex ?? 0) - 1);
+                        setDetailedItemIndex(nextIdx);
+                        if (filteredTabItems[nextIdx]) {
+                          triggerCatalogSpokenIntro(filteredTabItems[nextIdx]);
+                        }
+                      },
+                      onNext: () => {
+                        const nextIdx = Math.min(filteredTabItems.length - 1, (detailedItemIndex ?? 0) + 1);
+                        setDetailedItemIndex(nextIdx);
+                        if (filteredTabItems[nextIdx]) {
+                          triggerCatalogSpokenIntro(filteredTabItems[nextIdx]);
+                        }
+                      },
+                      onSelectIndex: (dotIdx) => {
+                        setDetailedItemIndex(dotIdx);
+                        if (filteredTabItems[dotIdx]) {
+                          triggerCatalogSpokenIntro(filteredTabItems[dotIdx]);
+                        }
+                      },
+                    }
+                  : undefined
+              }
+            />
           );
         })() : isAssignmentsLoading && activeTab === 'assigned' ? (
           <div className="py-16 flex items-center justify-center gap-3 text-neutral-600">
             <Loader2 className="w-5 h-5 animate-spin text-neutral-800" />
             <span className="text-[14px]">{selectedLang === 'EN' ? 'Loading assignments...' : 'Cargando asignaciones del profesor...'}</span>
           </div>
-        ) : paginatedItems.length === 0 ? (
-          <div className="py-14 text-center space-y-2">
-            <CheckCircle2 className="w-8 h-8 text-neutral-500 mx-auto" />
-            <h4 className="text-[17px] font-bold text-[#1F1A14]">
-              {activeTab === 'assigned'
-                ? (selectedLang === 'EN' ? 'All caught up!' : '¡Al día con tus asignaciones!')
-                : activeTab === 'to_complete'
-                ? (selectedLang === 'EN' ? 'No tasks pending' : 'No tienes tareas pendientes')
-                : (selectedLang === 'EN' ? 'No completed lessons yet' : 'Aún no tienes lecciones completadas')}
-            </h4>
-            <p className="text-[10pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed max-w-md mx-auto">
-              {activeTab === 'assigned'
-                ? (selectedLang === 'EN'
-                    ? 'You do not have any pending assignments from your teacher. Explore all lessons using the tabs above.'
-                    : 'No tienes asignaciones pendientes de tu profesor. Explora todas las lecciones usando las pestañas de arriba.')
-                : activeTab === 'to_complete'
-                ? (selectedLang === 'EN'
-                    ? 'Explore lessons matching your goals and conversation practice.'
-                    : 'Explora lecciones alineadas con tus metas e intereses de conversación.')
-                : (selectedLang === 'EN'
-                    ? 'Explore the full curriculum to start your next practice session.'
-                    : 'Explora el catálogo completo para comenzar tu próxima sesión de práctica.')}
-            </p>
-          </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 w-full">
-            {paginatedItems.map((item) => (
+          <div className="w-full flex flex-col">
+            {/* Header: Interactive Origin Legend */}
+            <div className="flex items-center justify-between gap-x-3 sm:gap-x-4 gap-y-2 mb-4 sm:mb-5">
+              {/* Interactive Origin Legend: All / Teacher / Voyager / Student */}
+              <div
+                role="group"
+                aria-label={selectedLang === 'EN' ? 'Filter lessons by creator' : 'Filtrar lecciones por creador'}
+                className="flex flex-wrap items-center gap-x-4 sm:gap-x-5 gap-y-1.5 text-xs sm:text-[13px]"
+              >
+                {([
+                  {
+                    id: 'all' as const,
+                    label: selectedLang === 'EN' ? 'All' : 'Todas',
+                    title: selectedLang === 'EN' ? 'Show all classes' : 'Mostrar todas las clases',
+                    Icon: LayoutGrid,
+                  },
+                  {
+                    id: 'teacher' as const,
+                    label: selectedLang === 'EN' ? 'Teacher' : 'Profe',
+                    title: selectedLang === 'EN' ? 'Filter lessons created by Teacher' : 'Filtrar lecciones creadas por el Profe',
+                    Icon: GraduationCap,
+                  },
+                  {
+                    id: 'voyager' as const,
+                    label: 'Voyager',
+                    title: selectedLang === 'EN' ? 'Filter lessons created by Voyager' : 'Filtrar lecciones creadas por Voyager',
+                    Icon: Bot,
+                  },
+                  {
+                    id: 'student' as const,
+                    label: selectedLang === 'EN' ? 'Student' : 'Estudiante',
+                    title: selectedLang === 'EN' ? 'Filter lessons created by Student' : 'Filtrar lecciones creadas por el Estudiante',
+                    Icon: User,
+                  },
+                ]).map(({ id, label, title, Icon }) => {
+                  const isSelected = originFilter === id;
+                  const isDimmed = !isSelected;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setOriginFilter(prev => (id === 'all' || prev === id ? 'all' : id));
+                        setCatalogPage(1);
+                        setDetailedItemIndex(null);
+                      }}
+                      aria-pressed={isSelected}
+                      title={title}
+                      className={`group/origin inline-flex items-center gap-2 cursor-pointer transition-colors leading-none text-black ${
+                        isSelected ? 'font-semibold' : 'font-normal'
+                      }`}
+                    >
+                      <span
+                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 transition-colors duration-200 ${
+                          isSelected
+                            ? 'bg-yellow-400 text-black'
+                            : 'bg-white text-[#1F1A14] group-hover/origin:bg-yellow-400 group-hover/origin:text-black'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 stroke-[2]" />
+                      </span>
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {activeTab === 'assigned' && isAssignedUpToDate && originFilter === 'all' && paginatedItems.length > 0 && (
+              <div className="w-full mb-4 text-left">
+                <h4 className="text-sm sm:text-[15px] font-bold text-[#1F1A14] leading-snug">
+                  {selectedLang === 'EN' ? 'All caught up!' : '¡Al día con tus asignaciones!'}
+                </h4>
+                <p className="text-[11pt] font-normal not-italic text-neutral-700 font-sans leading-snug mt-0.5">
+                  {selectedLang === 'EN'
+                    ? 'You have no pending assignments from your teacher. Review or practice your assigned lessons below.'
+                    : 'No tienes asignaciones pendientes de tu profesor. Puedes ver y practicar tus lecciones asignadas abajo.'}
+                </p>
+              </div>
+            )}
+
+            {paginatedItems.length === 0 ? (
+              <div className="w-full rounded-2xl bg-white p-6 sm:p-8 py-12 text-center space-y-2">
+                {originFilter !== 'all' ? (
+                  <>
+                    <p className="text-sm font-medium text-[#1F1A14]">
+                      {originFilter === 'teacher'
+                        ? (selectedLang === 'EN' ? 'No teacher lessons in this tab.' : 'No hay lecciones del profe en esta pestaña.')
+                        : originFilter === 'voyager'
+                        ? (selectedLang === 'EN' ? 'No Voyager lessons in this tab.' : 'No hay lecciones de Voyager en esta pestaña.')
+                        : (selectedLang === 'EN' ? 'No student lessons in this tab.' : 'No hay lecciones del estudiante en esta pestaña.')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOriginFilter('all');
+                        setCatalogPage(1);
+                      }}
+                      className="text-xs sm:text-sm font-semibold text-[#1F1A14] underline underline-offset-4 hover:text-amber-600 transition-colors cursor-pointer"
+                    >
+                      {selectedLang === 'EN' ? 'Show all lessons' : 'Ver todas las lecciones'}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-8 h-8 text-neutral-500 mx-auto" />
+                    <h4 className="text-[17px] font-bold text-[#1F1A14]">
+                      {activeTab === 'assigned'
+                        ? (selectedLang === 'EN' ? 'All caught up!' : '¡Al día con tus asignaciones!')
+                        : activeTab === 'to_complete'
+                        ? (selectedLang === 'EN' ? 'No tasks pending' : 'No tienes tareas pendientes')
+                        : (selectedLang === 'EN' ? 'No completed lessons yet' : 'Aún no tienes lecciones completadas')}
+                    </h4>
+                    <p className="text-[11pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed max-w-md mx-auto">
+                      {activeTab === 'assigned'
+                        ? (selectedLang === 'EN'
+                            ? 'You do not have any pending assignments from your teacher. Explore all lessons using the tabs above.'
+                            : 'No tienes asignaciones pendientes de tu profesor. Explora todas las lecciones usando las pestañas de arriba.')
+                        : activeTab === 'to_complete'
+                        ? (selectedLang === 'EN'
+                            ? 'Explore lessons matching your goals and conversation practice.'
+                            : 'Explora lecciones alineadas con tus metas e intereses de conversación.')
+                        : (selectedLang === 'EN'
+                            ? 'Explore the full curriculum to start your next practice session.'
+                            : 'Explora el catálogo completo para comenzar tu próxima sesión de práctica.')}
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : (
+            <div className="w-full rounded-2xl bg-white p-4 sm:p-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 w-full">
+              {paginatedItems.map((item) => {
+                const isCompleted = item.isCompleted || (item.progressPercentage !== undefined && item.progressPercentage >= 100);
+                const pctVal = isCompleted ? 100 : Math.max(0, Math.min(100, item.progressPercentage ?? 0));
+
+                return (
               <div
                 key={item.id}
                 onClick={() => handleItemCardClick(item)}
                 className="group flex flex-col justify-between text-left cursor-pointer"
               >
                 <div>
-                  {/* Circular Photo Wrapped in Circle-Graph Progress Ring (#333333 track + #FACC15 arc) */}
-                  {(() => {
-                    const isCompleted = item.isCompleted || (item.progressPercentage !== undefined && item.progressPercentage >= 100);
-                    const pctVal = isCompleted ? 100 : Math.max(0, Math.min(100, item.progressPercentage ?? 0));
-                    const ringRadius = 45.5;
-                    const ringStrokeWidth = 9;
-                    const ringCircumference = 2 * Math.PI * ringRadius;
-                    const ringDashoffset = ringCircumference - (pctVal / 100) * ringCircumference;
+                  {/* Clean Borderless Square Illustration with Rounded Corners */}
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlePlayItemAudio(e, item);
+                    }}
+                    title={selectedLang === 'EN' ? 'Click illustration for Voyager course explanation' : 'Haz clic en la ilustración para escuchar la explicación de Voyager'}
+                    className="relative w-full aspect-square rounded-2xl overflow-hidden cursor-pointer shrink-0"
+                  >
+                    <LessonClassIcon
+                      lessonId={item.originalAssignment?.lessonId || item.id}
+                      title={item.title}
+                      category={item.category}
+                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  </div>
 
-                    return (
-                      <div className="relative w-full aspect-square shrink-0">
-                        <svg
-                          viewBox="0 0 100 100"
-                          className="w-full h-full -rotate-90 pointer-events-none select-none"
-                          aria-hidden="true"
-                        >
-                          <circle
-                            cx="50"
-                            cy="50"
-                            r={ringRadius}
-                            fill="transparent"
-                            stroke="#333333"
-                            strokeWidth={ringStrokeWidth}
-                          />
-                          {pctVal > 0 && (
-                            <circle
-                              cx="50"
-                              cy="50"
-                              r={ringRadius}
-                              fill="transparent"
-                              stroke="#FACC15"
-                              strokeWidth={ringStrokeWidth}
-                              strokeDasharray={ringCircumference}
-                              strokeDashoffset={ringDashoffset}
-                              strokeLinecap="butt"
-                              className="transition-all duration-700 ease-out group-hover:stroke-amber-400"
-                            />
-                          )}
-                        </svg>
-
+                  {/* Mini Progress Bar directly under picture (hidden in Completed section) */}
+                  {activeTab !== 'completed' && (
+                    <div
+                      className="mt-2 flex items-center gap-2 w-full"
+                      role="progressbar"
+                      aria-valuenow={pctVal}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label={selectedLang === 'EN' ? `Progress: ${pctVal}%` : `Progreso: ${pctVal}%`}
+                      title={`${pctVal}%`}
+                    >
+                      <div className="flex-1 h-1.5 rounded-full bg-[#1F1A14]/15 overflow-hidden">
                         <div
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handlePlayItemAudio(e, item);
-                          }}
-                          title={selectedLang === 'EN' ? 'Click photo for Voyager course explanation' : 'Haz clic en la foto para escuchar la explicación de Voyager'}
-                          className="absolute inset-[10%] rounded-full overflow-hidden bg-neutral-200/60 shadow-2xs cursor-pointer"
-                        >
-                          <img
-                            src={item.imageUrl}
-                            alt={item.title}
-                            className="w-full h-full object-cover rounded-full voyager-duotone-gold-white transition-all duration-300"
-                            loading="lazy"
-                            onError={(e) => {
-                              const target = e.currentTarget;
-                              if (!target.dataset.hasFallback) {
-                                target.dataset.hasFallback = 'true';
-                                const cat = (item.category || '').toLowerCase();
-                                if (cat.includes('cívic') || cat.includes('civic') || item.id.includes('civic') || item.id.includes('constitution')) {
-                                  target.src = '/assets/lessons/photo-civics-flag.jpg';
-                                } else if (cat.includes('career') || cat.includes('negocio') || item.id.includes('job') || item.id.includes('salary')) {
-                                  target.src = '/assets/lessons/photo-job-interview.jpg';
-                                } else if (cat.includes('health') || cat.includes('salud') || item.id.includes('doctor')) {
-                                  target.src = '/assets/lessons/photo-doctor-clinic.jpg';
-                                } else if (cat.includes('travel') || cat.includes('viaje') || item.id.includes('airport') || item.id.includes('flight')) {
-                                  target.src = '/assets/lessons/photo-airport-transit.jpg';
-                                } else {
-                                  target.src = '/assets/lessons/photo-job-interview.jpg';
-                                }
-                              }
-                            }}
-                          />
-                        </div>
-
-                        {(activeTab === 'assigned' || activeTab === 'to_complete') && (
-                          isCompleted || pctVal >= 100 ? (
-                            <div
-                              className="absolute bottom-[17.8%] right-[17.8%] translate-x-1/2 translate-y-1/2 z-10 pointer-events-none select-none"
-                              title={selectedLang === 'EN' ? 'Completed (100%)' : 'Completada (100%)'}
-                            >
-                              <div className="w-5 h-5 rounded-full bg-[#00E676] shadow-2xs" />
-                            </div>
-                          ) : pctVal > 0 ? (
-                            <div
-                              className="absolute bottom-[17.8%] right-[17.8%] translate-x-1/2 translate-y-1/2 z-10 pointer-events-none select-none"
-                              title={`${pctVal}%`}
-                            >
-                              <div className="w-6 h-6 rounded-full bg-[#FBBF24] text-[#1F1A14] flex items-center justify-center text-[9px] sm:text-[10px] font-bold font-sans shadow-2xs">
-                                {pctVal}%
-                              </div>
-                            </div>
-                          ) : (
-                            <div
-                              className="absolute bottom-[17.8%] right-[17.8%] translate-x-1/2 translate-y-1/2 z-10 pointer-events-none select-none"
-                              title="0%"
-                            >
-                              <div className="w-6 h-6 rounded-full bg-[#EF4444] text-white flex items-center justify-center text-[9px] sm:text-[10px] font-bold font-sans shadow-2xs">
-                                0%
-                              </div>
-                            </div>
-                          )
-                        )}
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            isCompleted || pctVal >= 100
+                              ? 'bg-[#059669]'
+                              : pctVal > 0
+                              ? 'bg-[#F59E0B]'
+                              : 'bg-[#EF4444]'
+                          }`}
+                          style={{ width: `${pctVal}%` }}
+                        />
                       </div>
-                    );
-                  })()}
+                      <span className="text-[10px] font-medium text-[#1F1A14]/70 tabular-nums leading-none shrink-0">
+                        {pctVal}%
+                      </span>
+                    </div>
+                  )}
 
-                  {/* 4. Lesson Name as Main Title with Play icon next to it */}
-                  <div className="mt-1.5 sm:mt-2">
+                  {/* 4. Lesson Name matching Pronunciación heading style & Description */}
+                  <div className={`${activeTab !== 'completed' ? 'mt-1.5' : 'mt-2.5'} text-left`}>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1630,70 +1731,82 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       }}
                       title={selectedLang === 'EN' ? `Practice ${item.title} in Chat` : `Practicar ${item.title} en el Chat`}
                       aria-label={selectedLang === 'EN' ? `Practice ${item.title} in Chat` : `Practicar ${item.title} en el Chat`}
-                      className="group/title flex items-start gap-1.5 text-left cursor-pointer border-0 outline-hidden ring-0 w-full"
+                      className="group/title block text-left cursor-pointer border-0 outline-hidden ring-0 w-full"
                     >
-                      <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-[#1F1A14] text-[#1F1A14] shrink-0 mt-0.5 group-hover/title:fill-amber-800 group-hover/title:text-amber-800 transition-colors" />
-                      <span className="text-[13px] sm:text-[14px] font-bold text-neutral-900 leading-snug group-hover/title:text-amber-800 group-hover/title:underline underline-offset-2 transition-colors line-clamp-2">
+                      <h5 className="text-[10pt] sm:text-[11.5pt] font-semibold text-neutral-900 font-sans tracking-tight leading-snug group-hover:text-amber-600 transition-colors line-clamp-2 text-left">
                         {item.title}
-                      </span>
+                      </h5>
                     </button>
-                  </div>
 
-                  {/* 5. Topic / Interest Chip below Title (in Spanish, lowercase, styled like reference chips) */}
-                  <div className="mt-1.5 flex items-center">
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-black bg-transparent text-black text-[11px] sm:text-[11.5px] font-semibold leading-normal select-none">
-                      {getTopicInSpanish(item.category)}
-                    </span>
-                  </div>
-
-                  {/* 6. Metadata Row with Information Icon bold and clearly visible in former play icon position */}
-                  <div className="mt-2 flex items-center justify-between gap-1.5">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenDetailedView(item);
-                      }}
-                      title={selectedLang === 'EN' ? 'Lesson specifics & objectives' : 'Detalles y objetivos de la lección'}
-                      aria-label={selectedLang === 'EN' ? 'Lesson specifics' : 'Detalles de la lección'}
-                      className="group/meta flex items-center gap-1.5 text-left cursor-pointer hover:underline underline-offset-2 transition-all border-0 outline-hidden ring-0 min-w-0"
-                    >
-                      <Info className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.8] text-black shrink-0 group-hover/meta:text-amber-800 transition-colors" />
-                      <span className="text-[11px] sm:text-[12px] text-neutral-700 group-hover/meta:text-neutral-900 font-medium truncate">
-                        {item.level} · {item.estimatedMinutes} min
-                      </span>
-                    </button>
+                    {item.description && (
+                      <p className="text-[11pt] sm:text-[11.4pt] text-black font-sans font-normal leading-tight text-left line-clamp-3 mt-1.5">
+                        {item.description}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-
-        {/* Established Voyager Circular Navigation Arrows: Only displayed conditionally when navigation is possible */}
-        {detailedItemIndex === null && totalTabItems > itemsPerPage && (catalogPage > 1 || catalogPage < totalPages) && (
-          <div className="mt-6 flex items-center gap-2 sm:gap-2.5 justify-start select-none">
-            {catalogPage > 1 && (
-              <button
-                type="button"
-                onClick={() => setCatalogPage(p => Math.max(1, p - 1))}
-                aria-label={selectedLang === 'EN' ? 'Previous lessons' : 'Lecciones anteriores'}
-                title={selectedLang === 'EN' ? 'Previous lessons' : 'Lecciones anteriores'}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white flex items-center justify-center text-[#1A1816] shadow-xs hover:bg-[#FBBF24] active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60"
-              >
-                <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.4]" />
-              </button>
+                );
+              })}
+            </div>
+            </div>
             )}
-            {catalogPage < totalPages && (
-              <button
-                type="button"
-                onClick={() => setCatalogPage(p => Math.min(totalPages, p + 1))}
-                aria-label={selectedLang === 'EN' ? 'Next lessons' : 'Lecciones siguientes'}
-                title={selectedLang === 'EN' ? 'Next lessons' : 'Lecciones siguientes'}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white flex items-center justify-center text-[#1A1816] shadow-xs hover:bg-[#FBBF24] active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60"
-              >
-                <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.4]" />
-              </button>
+
+            {/* Bottom Pagination: Left-grouped borderless white circle arrows + Horizontally centered dark/white page dots */}
+            {paginatedItems.length > 0 && totalPages > 1 && (
+              <div className="mt-5 grid grid-cols-[1fr_auto_1fr] items-center gap-4 w-full">
+                <div className="flex items-center gap-2 shrink-0 justify-self-start">
+                  {currentCatalogPage > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setCatalogPage(p => Math.max(1, Math.min(p, totalPages) - 1))}
+                      aria-label={selectedLang === 'EN' ? 'Previous lessons' : 'Lecciones anteriores'}
+                      title={selectedLang === 'EN' ? 'Previous lessons' : 'Lecciones anteriores'}
+                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4 stroke-[2]" />
+                    </button>
+                  )}
+                  {currentCatalogPage < totalPages && (
+                    <button
+                      type="button"
+                      onClick={() => setCatalogPage(p => Math.min(totalPages, Math.min(p, totalPages) + 1))}
+                      aria-label={selectedLang === 'EN' ? 'Next lessons' : 'Lecciones siguientes'}
+                      title={selectedLang === 'EN' ? 'Next lessons' : 'Lecciones siguientes'}
+                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4 stroke-[2]" />
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  className="flex items-center justify-center gap-2 justify-self-center"
+                  role="tablist"
+                  aria-label={selectedLang === 'EN' ? 'Lesson pages' : 'Páginas de lecciones'}
+                >
+                  {Array.from({ length: totalPages }, (_, idx) => {
+                    const pageNum = idx + 1;
+                    const isActivePage = pageNum === currentCatalogPage;
+                    return (
+                      <button
+                        key={pageNum}
+                        type="button"
+                        onClick={() => setCatalogPage(pageNum)}
+                        aria-label={selectedLang === 'EN' ? `Go to page ${pageNum}` : `Ir a la página ${pageNum}`}
+                        aria-current={isActivePage ? 'page' : undefined}
+                        className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                          isActivePage
+                            ? 'bg-amber-400'
+                            : 'bg-white hover:bg-amber-400/50'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div aria-hidden="true" />
+              </div>
             )}
           </div>
         )}

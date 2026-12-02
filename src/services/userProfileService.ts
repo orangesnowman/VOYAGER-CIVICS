@@ -325,6 +325,11 @@ export async function syncOrMigrateUserOnAuth(firebaseUser: User): Promise<UserP
         updatePayload.lastName = 'Sandoval';
         needsUpdate = true;
       }
+      const hasExplicitPlanV2 = typeof window !== 'undefined' && localStorage.getItem('voyager_plan_explicitly_set') === 'v2';
+      if (!hasExplicitPlanV2 && firestoreProfile.plan !== 'PRO') {
+        updatePayload.plan = 'PRO';
+        needsUpdate = true;
+      }
     } else {
       // General user name splitting if firstName is missing or guest placeholder
       const currentFirst = firestoreProfile.firstName || '';

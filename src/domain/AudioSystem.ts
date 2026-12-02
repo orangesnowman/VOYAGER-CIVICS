@@ -46,6 +46,16 @@ export class AudioCapture {
     this.frameCounter = 0;
     this.isPaused = false;
     try {
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== 'function'
+      ) {
+        const unsupportedErr = new Error('Microphone capture is not supported in this browser context.');
+        unsupportedErr.name = 'NotSupportedError';
+        throw unsupportedErr;
+      }
+
       if (!this.stream || !this.stream.active) {
         this.stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -102,10 +112,14 @@ export class AudioCapture {
 
       return this.stream;
     } catch (err) {
-      console.error('[AudioCapture ERROR] Failed to start mic capture:', err);
+      console.warn('[AudioCapture] Mic capture unavailable, continuing without microphone:', err);
       this.stop();
       throw err;
     }
+  }
+
+  hasActiveStream(): boolean {
+    return Boolean(this.stream && this.stream.active);
   }
 
   isActive(): boolean {
@@ -116,7 +130,7 @@ export class AudioCapture {
     this.isPaused = true;
   }
 
-  async resume(): Promise<void> {
+  async resume(allowRestart: boolean = false): Promise<void> {
     this.isPaused = false;
     if (this.audioContext && this.audioContext.state === 'suspended') {
       try {
@@ -125,7 +139,7 @@ export class AudioCapture {
         console.warn('[AudioCapture] AudioContext resume notice:', e);
       }
     }
-    if ((!this.stream || !this.stream.active) && this.onAudioDataCallback) {
+    if (allowRestart && (!this.stream || !this.stream.active) && this.onAudioDataCallback) {
       try {
         await this.start(this.onAudioDataCallback);
       } catch (e) {

@@ -1064,11 +1064,18 @@ MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
 
   app.post("/api/create-payment-intent", async (req, res) => {
     try {
-      const { amount, currency = "usd", description, customerEmail, customerName, optionType } = req.body;
-      if (!amount) {
-        res.status(400).json({ error: "Amount is required." });
+      const { amount, currency = "usd", description, customerEmail, customerName, optionType } = req.body || {};
+      const numericAmount = Math.round(Number(amount));
+      if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 1000000) {
+        res.status(400).json({ error: "A valid positive amount is required." });
         return;
       }
+
+      const safeCurrency = typeof currency === "string" && /^[a-z]{3}$/i.test(currency) ? currency.toLowerCase() : "usd";
+      const safeDescription = typeof description === "string" ? description.trim().slice(0, 160) : "USA Voyager Membership";
+      const safeCustomerName = typeof customerName === "string" ? customerName.trim().slice(0, 100) : "";
+      const safeCustomerEmail = typeof customerEmail === "string" ? customerEmail.trim().slice(0, 120) : "";
+      const safeOptionType = typeof optionType === "string" ? optionType.trim().slice(0, 40) : "";
 
       const secretKey = process.env.STRIPE_SECRET_KEY;
       if (secretKey) {
@@ -1076,18 +1083,18 @@ MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
           const { default: Stripe } = await import("stripe");
           const stripe = new Stripe(secretKey, { apiVersion: "2025-02-24.acacia" as any });
           const paymentIntent = await stripe.paymentIntents.create({
-            amount: Math.round(Number(amount)),
-            currency: currency || "usd",
-            description: description || "La Profe Class Booking",
-            receipt_email: customerEmail || undefined,
+            amount: numericAmount,
+            currency: safeCurrency,
+            description: safeDescription || "USA Voyager Membership",
+            receipt_email: safeCustomerEmail || undefined,
             metadata: {
-              customerName: customerName || "",
-              optionType: optionType || "",
-              teacher: "Alejandra Francois (La Profe)"
+              customerName: safeCustomerName,
+              optionType: safeOptionType,
+              provider: "USA Voyager"
             }
           });
 
-          logToFile(`Created Stripe PaymentIntent: ${paymentIntent.id} for $${amount/100}`);
+          logToFile(`Created Stripe PaymentIntent: ${paymentIntent.id} for $${numericAmount / 100}`);
           res.json({
             clientSecret: paymentIntent.client_secret,
             paymentIntentId: paymentIntent.id,
@@ -1100,10 +1107,10 @@ MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
       }
 
       // High-fidelity payment simulation when live keys aren't configured
-      const mockPaymentIntentId = `pi_simulated_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const mockPaymentIntentId = `pi_voyager_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const mockClientSecret = `${mockPaymentIntentId}_secret_${Math.random().toString(36).substring(2, 7)}`;
 
-      logToFile(`Generated Stripe PaymentIntent in simulation mode: ${mockPaymentIntentId} for $${amount/100}`);
+      logToFile(`Generated Stripe PaymentIntent in simulation mode: ${mockPaymentIntentId} for $${numericAmount / 100}`);
       res.json({
         clientSecret: mockClientSecret,
         paymentIntentId: mockPaymentIntentId,
@@ -1118,8 +1125,24 @@ MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
 
   app.post("/api/confirm-payment", async (req, res) => {
     try {
-      const { paymentIntentId, customerName, customerEmail, cardLast4, cardBrand, amount, description, itemTitle } = req.body;
-      
+      const { paymentIntentId, customerName, customerEmail, cardLast4, cardBrand, amount, description, itemTitle } = req.body || {};
+      const parsedAmount = Number(amount);
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 0 || parsedAmount > 10000) {
+        res.status(400).json({ error: "Invalid payment amount." });
+        return;
+      }
+
+      const safeLast4 = typeof cardLast4 === "string" ? cardLast4.replace(/\D/g, "").slice(-4) : "";
+      const allowedBrands = new Set(["Visa", "Mastercard", "Amex", "Discover"]);
+      const safeBrand = typeof cardBrand === "string" && allowedBrands.has(cardBrand) ? cardBrand : "Visa";
+      const safeName = typeof customerName === "string" && customerName.trim() ? customerName.trim().slice(0, 100) : "Estudiante";
+      const safeEmail = typeof customerEmail === "string" && customerEmail.trim() ? customerEmail.trim().slice(0, 120) : "estudiante@usavoyager.com";
+      const safeDescription = typeof description === "string" && description.trim() ? description.trim().slice(0, 200) : "Membresía USA Voyager";
+      const safeItemTitle = typeof itemTitle === "string" && itemTitle.trim() ? itemTitle.trim().slice(0, 120) : "Plan de Membresía USA Voyager";
+      const safeIntentId = typeof paymentIntentId === "string" && /^pi_[a-zA-Z0-9_]+$/.test(paymentIntentId)
+        ? paymentIntentId
+        : `pi_${Date.now()}`;
+
       let payments: any[] = [];
       if (fs.existsSync(PAYMENTS_FILE)) {
         try {
@@ -1132,16 +1155,17 @@ MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
 
       const receiptId = `REC-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
       const record = {
-        id: paymentIntentId || `pi_${Date.now()}`,
+        id: safeIntentId,
         receiptId,
-        customerName: customerName || "Estudiante",
-        customerEmail: customerEmail || "estudiante@example.com",
-        cardLast4: cardLast4 || "4242",
-        cardBrand: cardBrand || "Visa",
-        amount: amount || 29,
+        recipient: "USA Voyager",
+        customerName: safeName,
+        customerEmail: safeEmail,
+        cardLast4: safeLast4.length === 4 ? safeLast4 : "4242",
+        cardBrand: safeBrand,
+        amount: parsedAmount,
         currency: "USD",
-        description: description || "Clase con La Profe",
-        itemTitle: itemTitle || "Clase de Muestra y Diagnóstico (30 min)",
+        description: safeDescription,
+        itemTitle: safeItemTitle,
         status: "succeeded",
         createdAt: new Date().toISOString()
       };
@@ -1149,11 +1173,11 @@ MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
       payments.push(record);
       fs.writeFileSync(PAYMENTS_FILE, JSON.stringify(payments, null, 2), "utf-8");
 
-      logToFile(`Payment recorded for ${customerName} (${customerEmail}): $${amount} USD [Receipt: ${receiptId}]`);
+      logToFile(`Payment recorded for ${safeName} (${safeEmail}): $${parsedAmount} USD [Receipt: ${receiptId}]`);
 
       // Send confirmation notification via Gmail if configured
-      const alertSubject = `💳 Pago Recibido: $${amount} USD de ${customerName} - ${itemTitle}`;
-      const alertText = `¡Nuevo pago procesado exitosamente por Stripe para La Profe!\n\nCliente: ${customerName}\nEmail: ${customerEmail}\nProducto: ${itemTitle}\nMonto: $${amount} USD\nID Transacción: ${record.id}\nNo. Recibo: ${receiptId}\nTarjeta: ${cardBrand} **** ${cardLast4}\nFecha: ${new Date().toLocaleString()}`;
+      const alertSubject = `💳 Pago Recibido USA Voyager: $${parsedAmount.toFixed(2)} USD de ${safeName} - ${safeItemTitle}`;
+      const alertText = `¡Nuevo pago procesado exitosamente por Stripe para USA Voyager!\n\nReceptor: USA Voyager\nCliente: ${safeName}\nEmail: ${safeEmail}\nPlan: ${safeItemTitle}\nMonto: $${parsedAmount.toFixed(2)} USD\nID Transacción: ${record.id}\nNo. Recibo: ${receiptId}\nTarjeta: ${record.cardBrand} **** ${record.cardLast4}\nFecha: ${new Date().toLocaleString()}`;
       
       googleWorkspace.gmailSendAlert(alertSubject, alertText).catch((err: any) => {
         logToFile(`Gmail payment alert failed: ${err.message || err}`);

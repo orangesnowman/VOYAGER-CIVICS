@@ -9,6 +9,7 @@ export interface AssessmentScores {
   listening: number;
   fluency: number;
   vocabulary: number;
+  reading: number;
   grammar: number;
   pronunciation: number;
   interaction: number;
@@ -58,6 +59,7 @@ export const EnglishAssessment: React.FC<EnglishAssessmentProps> = ({
     listening: 82,
     fluency: 78,
     vocabulary: 80,
+    reading: 81,
     grammar: 75,
     pronunciation: 84,
     interaction: 88,
@@ -67,7 +69,7 @@ export const EnglishAssessment: React.FC<EnglishAssessmentProps> = ({
 
   // Calculate overall score average
   const overallScore = Math.round(
-    (scores.listening + scores.fluency + scores.vocabulary + scores.grammar + scores.pronunciation + scores.interaction) / 6
+    (scores.listening + scores.fluency + scores.vocabulary + scores.reading + scores.grammar + scores.pronunciation + scores.interaction) / 7
   );
 
   // Dynamic stages descriptions
@@ -96,14 +98,14 @@ export const EnglishAssessment: React.FC<EnglishAssessmentProps> = ({
     },
     {
       stage: 3,
-      nameEn: 'Stage 3: Opinions & Problem Solving',
-      nameEs: 'Etapa 3: Opiniones y Solución de Problemas',
-      levelEn: 'Testing B2 Upper Intermediate',
-      levelEs: 'Evaluando B2 Intermedio Alto',
-      promptEn: 'What is your opinion on remote work or learning new skills? Explain your perspective.',
-      promptEs: '¿Cuál es tu opinión sobre el trabajo remoto o aprender nuevas habilidades? Explica tu perspectiva.',
-      instructionEn: 'Ask for opinions, comparisons, or problem-solving approaches in daily scenarios.',
-      instructionEs: 'Pide opiniones, comparaciones o cómo resolver problemas de la vida real.'
+      nameEn: 'Stage 3: Reading Comprehension & Opinions',
+      nameEs: 'Etapa 3: Comprensión de Lectura y Opiniones',
+      levelEn: 'Testing B2 Reading & Vocabulary',
+      levelEs: 'Evaluando Lectura y Vocabulario B2',
+      promptEn: 'Read this short note: "Remote teams thrive when communication is concise and expectations are clear." In your own words, what is the main idea and what is your opinion on remote work?',
+      promptEs: 'Lee esta breve frase en inglés: "Remote teams thrive when communication is concise and expectations are clear." Con tus propias palabras, ¿cuál es la idea principal y cuál es tu opinión sobre el trabajo remoto?',
+      instructionEn: 'Evaluate reading comprehension, vocabulary range, and opinion expression.',
+      instructionEs: 'Evalúa comprensión de lectura, vocabulario y expresión de opiniones.'
     },
     {
       stage: 4,
@@ -146,8 +148,14 @@ export const EnglishAssessment: React.FC<EnglishAssessmentProps> = ({
     }
 
     const stagePrompt = selectedLang === 'EN'
-      ? `[SYSTEM INSTRUCTION: English Level Assessment - Stage ${nextStage} (${info.levelEn}). Act as Voyager conducting the assessment. Speak aloud clearly in natural American English asking: "${info.promptEn}". Keep it warm, concise, and encouraging.]`
-      : `[SYSTEM INSTRUCTION: Evaluación de Nivel de Inglés - Etapa ${nextStage} (${info.levelEs}). Actúa como Voyager realizando la evaluación. Habla en voz alta de forma natural y clara pidiendo: "${info.promptEs}". Mantén un tono cálido, conciso y motivador.]`;
+      ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
+[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
+[ENGLISH_PLACEMENT_DIAGNOSTIC: STAGE_${nextStage}]
+English Level Assessment - Stage ${nextStage} (${info.levelEn}). Act as Voyager conducting the initial CEFR diagnostic assessment (evaluating speaking, listening comprehension, vocabulary, and reading comprehension). Speak aloud clearly in natural American English asking: "${info.promptEn}". Keep it warm, concise, and encouraging.`
+      : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
+[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
+[ENGLISH_PLACEMENT_DIAGNOSTIC: STAGE_${nextStage}]
+Diagnóstico de Nivel de Inglés - Etapa ${nextStage} (${info.levelEs}). Actúa como Voyager realizando la evaluación diagnóstica inicial CEFR (evaluando expresión oral, comprensión auditiva, vocabulario y comprensión de lectura). Habla en voz alta de forma natural y clara pidiendo: "${info.promptEs}". Mantén un tono cálido, conciso y motivador.`;
 
     onAskVoyager(stagePrompt);
   }, [onAskVoyager, selectedLang]);
@@ -204,14 +212,30 @@ export const EnglishAssessment: React.FC<EnglishAssessmentProps> = ({
       timestamp: new Date().toISOString()
     };
 
-    // Save to localStorage & Firestore
+    // Save to localStorage & Firestore and synchronize profile for future personalized lessons
     try {
       localStorage.setItem('voyager_level_assessment', JSON.stringify(assessmentResult));
+
+      const savedAccountRaw = localStorage.getItem('voyager_user_account');
+      if (savedAccountRaw) {
+        try {
+          const parsedAccount = JSON.parse(savedAccountRaw);
+          const updatedAccount = {
+            ...parsedAccount,
+            levelEstimate: mappedLevel,
+            cefrLevel: determinedLevel,
+            assessmentCefr: determinedLevel,
+            assessmentDate: assessmentResult.timestamp,
+          };
+          localStorage.setItem('voyager_user_account', JSON.stringify(updatedAccount));
+          window.dispatchEvent(new Event('voyager_profile_updated'));
+        } catch {}
+      }
 
       saveUserProfile(auth.currentUser?.uid || '', {
         levelEstimate: mappedLevel,
         assessmentCefr: determinedLevel,
-        assessmentDate: new Date().toISOString()
+        assessmentDate: assessmentResult.timestamp
       });
     } catch (e) {
       console.warn('Failed to save assessment profile:', e);
@@ -378,19 +402,26 @@ export const EnglishAssessment: React.FC<EnglishAssessmentProps> = ({
               </button>
             </div>
 
-            {/* Overall Assigned Level Banner */}
+            {/* Overall Estimated Proficiency Level Banner */}
             <div className="my-5 p-4 rounded-2xl bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-transparent flex items-center justify-between gap-4">
               <div>
                 <span className="text-[10px] font-bold text-amber-300 uppercase tracking-widest block">
-                  {selectedLang === 'EN' ? 'Assigned CEFR Level:' : 'Nivel Asignado EE. UU. / Internacional:'}
+                  {selectedLang === 'EN'
+                    ? 'Estimated CEFR Proficiency Level (Diagnostic)'
+                    : 'Nivel Estimado de Inglés MCER / CEFR (Diagnóstico)'}
                 </span>
                 <div className="text-xl md:text-2xl font-black text-white mt-0.5">
                   {determinedLevel} - {determinedLevel === 'A1' || determinedLevel === 'A2' ? (selectedLang === 'EN' ? 'Elementary' : 'Básico') : determinedLevel === 'B1' || determinedLevel === 'B2' ? (selectedLang === 'EN' ? 'Intermediate' : 'Intermedio') : (selectedLang === 'EN' ? 'Advanced' : 'Avanzado')}
                 </div>
                 <p className="text-xs text-blue-200 mt-1">
                   {selectedLang === 'EN'
-                    ? 'Capable of carrying natural, spontaneous conversations in American English with good accuracy.'
-                    : 'Capaz de mantener conversaciones naturales y espontáneas en inglés americano con buena precisión.'}
+                    ? 'Used to personalize your lessons, recommendations, independent practice, objectives, and private teacher proposals.'
+                    : 'Se utiliza para personalizar tus lecciones, recomendaciones, práctica independiente, objetivos y propuestas con docentes.'}
+                </p>
+                <p className="text-[11px] text-amber-200/90 mt-1.5">
+                  {selectedLang === 'EN'
+                    ? 'Note: This is an estimated diagnostic proficiency level for learning guidance, not an official language certification.'
+                    : 'Nota: Este es un nivel estimado de diagnóstico para guiar tu aprendizaje y no constituye una certificación oficial de idioma.'}
                 </p>
               </div>
               <div className="text-center px-4 py-2 bg-amber-400/20 rounded-xl shrink-0">
@@ -417,6 +448,7 @@ export const EnglishAssessment: React.FC<EnglishAssessmentProps> = ({
                         listening: Math.min(100, baseScore + 4),
                         fluency: baseScore,
                         vocabulary: Math.min(100, baseScore + 2),
+                        reading: Math.min(100, baseScore + 3),
                         grammar: Math.max(40, baseScore - 3),
                         pronunciation: Math.min(100, baseScore + 5),
                         interaction: Math.min(100, baseScore + 6),
@@ -434,18 +466,19 @@ export const EnglishAssessment: React.FC<EnglishAssessmentProps> = ({
               </div>
             </div>
 
-            {/* Score Breakdown across 6 Dimensions */}
+            {/* Score Breakdown across Core Skills */}
             <div className="mb-6">
               <h4 className="text-xs font-bold text-amber-300 uppercase tracking-wider mb-3 flex items-center gap-1.5">
                 <TrendingUp className="w-4 h-4" />
-                {selectedLang === 'EN' ? '6-Dimension Evaluation Breakdown' : 'Evaluación por 6 Dimensiones Clave'}
+                {selectedLang === 'EN' ? 'Skill Evaluation Breakdown' : 'Evaluación por Habilidades Clave'}
               </h4>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {[
                   { key: 'listening', labelEn: 'Listening Comprehension', labelEs: 'Comprensión Auditiva', val: scores.listening },
-                  { key: 'fluency', labelEn: 'Speaking Fluency & Speed', labelEs: 'Fluidez y Velocidad Oral', val: scores.fluency },
-                  { key: 'vocabulary', labelEn: 'Vocabulary Range & Accuracy', labelEs: 'Vocabulario y Vocablo', val: scores.vocabulary },
+                  { key: 'fluency', labelEn: 'Speaking & Fluency', labelEs: 'Expresión Oral y Fluidez', val: scores.fluency },
+                  { key: 'vocabulary', labelEn: 'Vocabulary Range & Accuracy', labelEs: 'Vocabulario y Precisión', val: scores.vocabulary },
+                  { key: 'reading', labelEn: 'Reading Comprehension', labelEs: 'Comprensión de Lectura', val: scores.reading },
                   { key: 'grammar', labelEn: 'Grammar & Sentence Structure', labelEs: 'Gramática y Estructura', val: scores.grammar },
                   { key: 'pronunciation', labelEn: 'Pronunciation & Clarity', labelEs: 'Pronunciación y Claridad', val: scores.pronunciation },
                   { key: 'interaction', labelEn: 'Interaction & Confidence', labelEs: 'Interacción y Confianza', val: scores.interaction },

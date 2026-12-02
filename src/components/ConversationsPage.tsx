@@ -48,6 +48,8 @@ export interface AssignedCharla {
   progressPercentage: number;
   isCompleted?: boolean;
   assignedBy?: string;
+  origin?: 'teacher' | 'voyager' | 'student';
+  rawAssignment?: UnifiedAssignment;
 }
 
 export interface ConversationsPageProps {
@@ -82,19 +84,24 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({
 
   const t = translations[selectedLang];
 
-  // Load teacher-assigned coursework
+  // Load unified coursework (Teacher, Voyager, and Student classes)
   useEffect(() => {
     let isMounted = true;
-    fetchUnifiedStudentAssignments()
-      .then((res: any) => {
-        if (isMounted) {
-          const list = Array.isArray(res) ? res : res?.assignments || [];
-          setTeacherAssignments(list);
-        }
-      })
-      .catch(() => {});
+    const loadAssignments = () => {
+      fetchUnifiedStudentAssignments()
+        .then((res: any) => {
+          if (isMounted) {
+            const list = Array.isArray(res) ? res : res?.assignments || [];
+            setTeacherAssignments(list);
+          }
+        })
+        .catch(() => {});
+    };
+    loadAssignments();
+    window.addEventListener('voyager_assignments_updated', loadAssignments);
     return () => {
       isMounted = false;
+      window.removeEventListener('voyager_assignments_updated', loadAssignments);
     };
   }, []);
 
@@ -155,27 +162,54 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({
     }
   ], [selectedLang]);
 
-  // Combined assigned list incorporating teacher assignments
+  // Combined assigned list incorporating Teacher & Voyager assignments (excluding Student self-created classes)
   const allAssignedCharlas = useMemo(() => {
     const list: AssignedCharla[] = [...defaultAssignedCharlas];
-    teacherAssignments.forEach((ta) => {
-      if (!list.some((l) => l.id === ta.id || l.title.toLowerCase() === ta.title.toLowerCase())) {
-        list.push({
-          id: ta.id,
-          title: ta.title,
-          category: selectedLang === 'EN' ? 'Teacher Assignment' : 'Tarea Docente',
-          level: ta.level || 'B1-B2',
-          durationMinutes: 20,
-          description: (ta as any).description || ta.instructions || ta.objective || '',
-          objective: ta.objective,
-          progressPercentage: ta.progressPercentage || (ta.status === 'COMPLETED' ? 100 : 0),
-          isCompleted: ta.status === 'COMPLETED' || (ta.progressPercentage || 0) >= 100,
-          assignedBy: selectedLang === 'EN' ? 'Prof. García' : 'Profesor García'
-        });
-      }
-    });
+    teacherAssignments
+      .filter((ta) => ta.origin !== 'student')
+      .forEach((ta) => {
+        if (!list.some((l) => l.id === ta.id || l.title.toLowerCase() === ta.title.toLowerCase())) {
+          const isVoyager = ta.origin === 'voyager';
+          list.push({
+            id: ta.id,
+            title: ta.title,
+            category: ta.category || (isVoyager ? 'USA Voyager' : (selectedLang === 'EN' ? 'Teacher Assignment' : 'Tarea Docente')),
+            level: ta.level || 'B1-B2',
+            durationMinutes: ta.estimatedMinutes || 20,
+            description: (ta as any).description || ta.instructions || ta.objective || '',
+            objective: ta.objective,
+            progressPercentage: ta.progressPercentage || (ta.status === 'COMPLETED' ? 100 : 0),
+            isCompleted: ta.status === 'COMPLETED' || (ta.progressPercentage || 0) >= 100,
+            assignedBy: isVoyager
+              ? 'USA Voyager'
+              : (ta.teacherName || (selectedLang === 'EN' ? 'Prof. García' : 'Profesor García')),
+            origin: ta.origin || 'teacher',
+            rawAssignment: ta,
+          });
+        }
+      });
     return list;
   }, [defaultAssignedCharlas, teacherAssignments, selectedLang]);
+
+  // Student-created demo classes for "Mis charlas" & "Completadas"
+  const studentDemoCharlas = useMemo<AssignedCharla[]>(() => {
+    return teacherAssignments
+      .filter((ta) => ta.origin === 'student')
+      .map((ta) => ({
+        id: ta.id,
+        title: ta.title,
+        category: ta.category || (selectedLang === 'EN' ? 'Personal Interest' : 'Interés Personal'),
+        level: ta.level || 'B1',
+        durationMinutes: ta.estimatedMinutes || 15,
+        description: (ta as any).description || ta.instructions || ta.objective || '',
+        objective: ta.objective,
+        progressPercentage: ta.progressPercentage || (ta.status === 'COMPLETED' ? 100 : 0),
+        isCompleted: ta.status === 'COMPLETED' || (ta.progressPercentage || 0) >= 100,
+        assignedBy: selectedLang === 'EN' ? 'Student' : 'Estudiante',
+        origin: 'student',
+        rawAssignment: ta,
+      }));
+  }, [teacherAssignments, selectedLang]);
 
   // Group and deduplicate saved chats
   const groupedChats = useMemo<GroupedSavedChat[]>(() => {
@@ -246,7 +280,11 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({
     return allAssignedCharlas.filter((c) => !c.isCompleted && c.progressPercentage < 100);
   }, [allAssignedCharlas]);
 
-  // Tab 2: My Chats (Mis charlas) - student in-progress conversations
+  // Tab 2: My Chats (Mis charlas) - student in-progress conversations + student-created demo classes
+  const activeStudentDemoCharlas = useMemo(() => {
+    return studentDemoCharlas.filter((c) => !c.isCompleted && c.progressPercentage < 100);
+  }, [studentDemoCharlas]);
+
   const myChatsList = useMemo(() => {
     return groupedChats.filter((c) => !c.isCompleted && (c.progressPercentage || 0) < 100);
   }, [groupedChats]);
@@ -257,15 +295,18 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({
     allAssignedCharlas
       .filter((c) => c.isCompleted || c.progressPercentage >= 100)
       .forEach((c) => list.push({ ...c, isAssigned: true }));
+    studentDemoCharlas
+      .filter((c) => c.isCompleted || c.progressPercentage >= 100)
+      .forEach((c) => list.push({ ...c, isAssigned: true }));
     groupedChats
       .filter((c) => c.isCompleted || (c.progressPercentage || 0) >= 100)
       .forEach((c) => list.push(c));
     return list;
-  }, [allAssignedCharlas, groupedChats]);
+  }, [allAssignedCharlas, studentDemoCharlas, groupedChats]);
 
   // Numerical indicator counts
   const assignedCount = assignedList.length;
-  const myChatsCount = myChatsList.length;
+  const myChatsCount = myChatsList.length + activeStudentDemoCharlas.length;
   const completedCount = completedList.length;
 
   // Filter items by search query
@@ -280,6 +321,16 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({
         c.description.toLowerCase().includes(q)
     );
   }, [assignedList, q]);
+
+  const filteredStudentDemoCharlas = useMemo(() => {
+    if (!q) return activeStudentDemoCharlas;
+    return activeStudentDemoCharlas.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        c.category.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q)
+    );
+  }, [activeStudentDemoCharlas, q]);
 
   const filteredMyChats = useMemo(() => {
     if (!q) return myChatsList;
@@ -332,14 +383,17 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({
 
   const handleStartAssignedCharla = (charla: AssignedCharla) => {
     if (onStartLesson) {
-      onStartLesson({
-        id: charla.id,
-        title: charla.title,
-        category: charla.category,
-        level: charla.level,
-        description: charla.description,
-        prompt: `[PRACTICE TOPIC: ${charla.title}. Level: ${charla.level}. Objective: ${charla.objective || charla.description}]`
-      });
+      onStartLesson(
+        {
+          id: charla.rawAssignment?.lessonId || charla.id,
+          title: charla.title,
+          category: charla.category,
+          level: charla.level,
+          description: charla.description,
+          prompt: `[PRACTICE TOPIC: ${charla.title}. Level: ${charla.level}. Objective: ${charla.objective || charla.description}]`
+        },
+        charla.rawAssignment
+      );
     } else {
       onLoadChat({
         id: charla.id,
@@ -565,7 +619,7 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({
 
         {/* TAB 2: MIS CHARLAS */}
         {activeTab === 'my_chats' && (
-          filteredMyChats.length === 0 ? (
+          filteredMyChats.length === 0 && filteredStudentDemoCharlas.length === 0 ? (
             <div className="h-64 flex flex-col items-center justify-center text-center p-6 text-slate-400">
               <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center mb-3 text-slate-400">
                 <FolderOpen className="w-6 h-6" />
@@ -593,7 +647,63 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({
               )}
             </div>
           ) : (
-            filteredMyChats.map((chat) => {
+            <>
+              {filteredStudentDemoCharlas.map((charla) => (
+                <div
+                  key={charla.id}
+                  onClick={() => handleStartAssignedCharla(charla)}
+                  className="group relative rounded-xl border border-slate-200/90 bg-white hover:border-slate-300 hover:bg-slate-50/70 p-3 sm:p-4 flex flex-col gap-2 transition-all cursor-pointer shadow-2xs hover:shadow-xs"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
+                          {charla.title}
+                        </span>
+                        <span className="px-1.5 py-0.2 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-300">
+                          {charla.level} · {charla.durationMinutes} min
+                        </span>
+                        {charla.assignedBy && (
+                          <span className="text-[11px] text-slate-500 font-normal">
+                            · {charla.assignedBy}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1 font-normal line-clamp-2">
+                        {charla.description}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleStartAssignedCharla(charla);
+                      }}
+                      className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      <span>{selectedLang === 'EN' ? 'Practice' : 'Practicar'}</span>
+                    </button>
+                  </div>
+
+                  <div className="w-full mt-1">
+                    <div className="flex items-center justify-between text-[10px] text-slate-500 mb-1 font-mono">
+                      <span>{selectedLang === 'EN' ? 'Progress' : 'Progreso'}</span>
+                      <span className="font-bold text-slate-700">{charla.progressPercentage}%</span>
+                    </div>
+                    <div className="w-full bg-slate-100 rounded-full p-0.5 border border-slate-200/80">
+                      <div
+                        className={`h-2 rounded-full transition-all duration-500 ${
+                          charla.progressPercentage > 0 ? 'bg-[#F59E0B]' : 'bg-slate-300'
+                        }`}
+                        style={{ width: `${Math.max(charla.progressPercentage, 4)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {filteredMyChats.map((chat) => {
               const isActive = chat.allSessionIds.includes(currentBookmarkedChatId || '');
               const isEditing = editingChatId === chat.id;
               const isDeleting = deleteConfirmChatId === chat.id;
@@ -801,7 +911,8 @@ export const ConversationsPage: React.FC<ConversationsPageProps> = ({
                   )}
                 </div>
               );
-            })
+            })}
+            </>
           )
         )}
 

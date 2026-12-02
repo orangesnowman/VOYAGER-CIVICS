@@ -17,6 +17,7 @@ export function useConversationEngine(
     isSpeakingOrTtsActive?: boolean;
     isUserTyping?: boolean;
     onAutoPause?: (reason: 'inactivity') => void;
+    isNonBillableSession?: boolean;
   }
 ) {
   const [selectedLang, setSelectedLang] = useState<'EN' | 'ES'>('ES');
@@ -96,6 +97,7 @@ export function useConversationEngine(
     activeGuidedLesson: sessionExtras?.activeGuidedLesson,
     isSpeakingOrTtsActive: sessionExtras?.isSpeakingOrTtsActive,
     isUserTyping: sessionExtras?.isUserTyping,
+    isNonBillableSession: sessionExtras?.isNonBillableSession,
     onUserTranscription: (text) => {
       updateUserVoiceTranscription(text);
       if (onUserVoiceTranscription) {
@@ -354,6 +356,7 @@ export function useConversationEngine(
     connect: connectToGemini,
     disconnect: disconnectSession,
     sendText: session.sendText,
+    stopPlayback: session.stopPlayback,
     pause: session.pause,
     resume: session.resume,
     pauseTimer: session.pauseTimer,

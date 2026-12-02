@@ -5,20 +5,83 @@ import {
   Lock, 
   CheckCircle2, 
   Printer, 
-  Sparkles, 
   X, 
   Loader2,
-  Calendar,
   User,
-  Mail,
-  Award
+  Mail
 } from 'lucide-react';
+
+interface SavedCardSummary {
+  brand: string;
+  last4: string;
+  expiry: string;
+  cardholderName: string;
+}
+
+const SAVED_CARD_STORAGE_KEY = 'voyager_saved_payment_method';
+
+function readSavedCardSummary(currentPlan?: string, fallbackName?: string): SavedCardSummary | null {
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(SAVED_CARD_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.last4 === 'string' && /^\d{4}$/.test(parsed.last4)) {
+          return {
+            brand: typeof parsed.brand === 'string' && parsed.brand ? parsed.brand : 'Visa',
+            last4: parsed.last4,
+            expiry: typeof parsed.expiry === 'string' && parsed.expiry ? parsed.expiry : '08/29',
+            cardholderName: typeof parsed.cardholderName === 'string' && parsed.cardholderName
+              ? parsed.cardholderName
+              : (fallbackName || 'USA Voyager Member'),
+          };
+        }
+      }
+    } catch {
+      // Ignore malformed local cache
+    }
+  }
+
+  const normalized = (currentPlan || '').toUpperCase();
+  if (normalized === 'PRO' || normalized === 'BASIC' || normalized === 'BASICO' || normalized === 'BÁSICO') {
+    return {
+      brand: 'Visa',
+      last4: '4242',
+      expiry: '08/29',
+      cardholderName: fallbackName || 'USA Voyager Member',
+    };
+  }
+
+  return null;
+}
+
+function persistSavedCardSummary(summary: SavedCardSummary) {
+  if (typeof window === 'undefined') return;
+  try {
+    // Store ONLY non-sensitive masked metadata (never full card number or CVC)
+    const safeSummary: SavedCardSummary = {
+      brand: summary.brand,
+      last4: summary.last4.replace(/\D/g, '').slice(-4),
+      expiry: summary.expiry,
+      cardholderName: summary.cardholderName,
+    };
+    localStorage.setItem(SAVED_CARD_STORAGE_KEY, JSON.stringify(safeSummary));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 interface StripePaymentModalProps {
   isOpen: boolean;
   onClose: () => void;
   selectedLang: 'EN' | 'ES';
-  itemType: 'sample' | 'monthly_4' | 'monthly_8' | 'pro_upgrade';
+  itemType: 'basic_plan' | 'pro_plan' | 'sample' | 'monthly_4' | 'monthly_8' | 'pro_upgrade' | 'private_program';
+  customItem?: {
+    title: string;
+    description: string;
+    priceAmountUsd: number;
+  };
+  currentPlan?: string;
   initialName?: string;
   initialEmail?: string;
   initialDate?: string;
@@ -31,6 +94,8 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
   onClose,
   selectedLang,
   itemType,
+  customItem,
+  currentPlan,
   initialName = '',
   initialEmail = '',
   initialDate = '',
@@ -40,44 +105,82 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
   // Details depending on itemType
   const getItemDetails = () => {
     switch (itemType) {
+      case 'basic_plan':
+        return {
+          title: selectedLang === 'EN' ? 'USA Voyager Basic Plan' : 'Plan Básico USA Voyager',
+          description: selectedLang === 'EN'
+            ? 'Full scenario library plus weekly live group classes with teachers.'
+            : 'Catálogo completo y clases grupales en vivo semanales con docentes.',
+          priceCents: 1900,
+          priceFormatted: '$19.00 USD',
+          priceAmount: 19
+        };
+      case 'pro_plan':
+        return {
+          title: selectedLang === 'EN' ? 'USA Voyager Pro Plan' : 'Plan Pro USA Voyager',
+          description: selectedLang === 'EN'
+            ? 'Private 1-on-1 certified classes, mock interviews, and official certificate.'
+            : 'Clases privadas 1-a-1 con docentes, simulacros y certificado oficial.',
+          priceCents: 4900,
+          priceFormatted: '$49.00 USD',
+          priceAmount: 49
+        };
       case 'pro_upgrade':
         return {
           title: selectedLang === 'EN' ? 'USA Voyager PRO Plan Upgrade' : 'Actualización de Cuenta USA Voyager PRO',
           description: selectedLang === 'EN' ? 'Unlock all interactive English lessons on the roadmap + advanced practice tools.' : 'Desbloquea todas las lecciones de inglés de la ruta + herramientas de práctica avanzada.',
-          priceCents: 999,
-          priceFormatted: '$9.99 USD',
-          priceAmount: 9.99
+          priceCents: 4900,
+          priceFormatted: '$49.00 USD',
+          priceAmount: 49
         };
       case 'sample':
         return {
-          title: selectedLang === 'EN' ? '30-Min Diagnostic Sample Class' : 'Clase de Prueba Diagnóstica (30 Min)',
-          description: selectedLang === 'EN' ? '1-on-1 private diagnostic session with Alejandra Francois (La Profe)' : 'Sesión privada 1-a-1 de diagnóstico con Alejandra Francois (La Profe)',
+          title: selectedLang === 'EN' ? '30-Min Diagnostic Session' : 'Sesión Diagnóstica (30 Min)',
+          description: selectedLang === 'EN' ? '1-on-1 private diagnostic session through USA Voyager' : 'Sesión privada 1-a-1 de diagnóstico en USA Voyager',
           priceCents: 2900,
           priceFormatted: '$29.00 USD',
           priceAmount: 29
         };
       case 'monthly_4':
         return {
-          title: selectedLang === 'EN' ? 'Monthly Immersion Coaching (4 Sessions/mo)' : 'Coaching Mensual de Inmersión (4 Sesiones/mes)',
-          description: selectedLang === 'EN' ? 'Weekly 1-on-1 video calls with La Profe + async chat coaching' : 'Clases semanales 1-a-1 en vivo con La Profe + acompañamiento por chat',
-          priceCents: 19900,
-          priceFormatted: '$199.00 USD',
-          priceAmount: 199
+          title: selectedLang === 'EN' ? 'USA Voyager Immersion Coaching (4 Sessions/mo)' : 'Coaching Mensual USA Voyager (4 Sesiones/mes)',
+          description: selectedLang === 'EN' ? 'Weekly 1-on-1 live classes + Voyager chat coaching' : 'Clases semanales 1-a-1 en vivo + acompañamiento en USA Voyager',
+          priceCents: 4900,
+          priceFormatted: '$49.00 USD',
+          priceAmount: 49
         };
       case 'monthly_8':
         return {
-          title: selectedLang === 'EN' ? 'Monthly Intensive Coaching (8 Sessions/mo)' : 'Coaching Mensual Intensivo (8 Sesiones/mes)',
-          description: selectedLang === 'EN' ? '2x weekly 1-on-1 video calls with La Profe + daily audio feedback' : '2 clases semanales 1-a-1 en vivo con La Profe + revisión diaria de audio',
-          priceCents: 34900,
-          priceFormatted: '$349.00 USD',
-          priceAmount: 349
+          title: selectedLang === 'EN' ? 'USA Voyager Intensive Coaching (8 Sessions/mo)' : 'Coaching Intensivo USA Voyager (8 Sesiones/mes)',
+          description: selectedLang === 'EN' ? '2x weekly 1-on-1 live classes + daily audio feedback' : '2 clases semanales 1-a-1 en vivo + revisión diaria de audio',
+          priceCents: 9900,
+          priceFormatted: '$99.00 USD',
+          priceAmount: 99
         };
+      case 'private_program': {
+        const amt = Math.max(1, Number(customItem?.priceAmountUsd || 35));
+        return {
+          title: customItem?.title || (selectedLang === 'EN' ? 'Personalized Private Teacher Program' : 'Programa Personalizado de Clases Privadas'),
+          description: customItem?.description || (selectedLang === 'EN' ? 'Teacher-approved 1-on-1 private lessons' : 'Clases privadas 1-a-1 aprobadas por tu docente'),
+          priceCents: Math.round(amt * 100),
+          priceFormatted: `$${amt.toFixed(2)} USD`,
+          priceAmount: amt
+        };
+      }
     }
   };
 
   const item = getItemDetails();
 
-  // Form State
+  // Saved Card on File (masked metadata only)
+  const [savedCard, setSavedCard] = useState<SavedCardSummary | null>(() =>
+    readSavedCardSummary(currentPlan, initialName)
+  );
+  const [useSavedCard, setUseSavedCard] = useState<boolean>(() =>
+    Boolean(readSavedCardSummary(currentPlan, initialName))
+  );
+
+  // Form State (only used when entering a new card)
   const [customerName, setCustomerName] = useState(initialName);
   const [customerEmail, setCustomerEmail] = useState(initialEmail);
   const [cardNumber, setCardNumber] = useState('');
@@ -118,7 +221,7 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
     if (/^5[1-5]/.test(raw) || /^2[2-7]/.test(raw)) return 'Mastercard';
     if (/^3[47]/.test(raw)) return 'Amex';
     if (/^6(?:011|5)/.test(raw)) return 'Discover';
-    return 'CreditCard';
+    return 'Visa';
   };
 
   const cardBrand = getCardBrand();
@@ -127,23 +230,38 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
     e.preventDefault();
     setErrorMessage(null);
 
-    // Basic validation
-    const rawCard = cardNumber.replace(/\s/g, '');
-    if (rawCard.length < 15) {
-      setErrorMessage(selectedLang === 'EN' ? 'Please enter a valid 16-digit credit card number.' : 'Por favor ingresa un número de tarjeta válido.');
-      return;
-    }
-    if (!cardExpiry || cardExpiry.length < 5) {
-      setErrorMessage(selectedLang === 'EN' ? 'Please enter a valid expiration date (MM/YY).' : 'Ingresa una fecha de vencimiento válida (MM/AA).');
-      return;
-    }
-    if (!cardCvc || cardCvc.length < 3) {
-      setErrorMessage(selectedLang === 'EN' ? 'Please enter a valid 3 or 4 digit CVC security code.' : 'Ingresa el código CVC de 3 o 4 dígitos.');
-      return;
+    const usingExistingCard = Boolean(useSavedCard && savedCard);
+    let resolvedCardLast4 = savedCard?.last4 || '';
+    let resolvedCardBrand = savedCard?.brand || 'Visa';
+    let resolvedCardExpiry = savedCard?.expiry || '08/29';
+    const resolvedName = (usingExistingCard ? (savedCard?.cardholderName || customerName) : customerName).trim() || initialName || 'USA Voyager Member';
+    const resolvedEmail = customerEmail.trim() || initialEmail || 'member@usavoyager.com';
+
+    if (!usingExistingCard) {
+      const rawCard = cardNumber.replace(/\s/g, '');
+      if (rawCard.length < 15) {
+        setErrorMessage(selectedLang === 'EN' ? 'Please enter a valid 16-digit credit card number.' : 'Por favor ingresa un número de tarjeta válido.');
+        return;
+      }
+      if (!cardExpiry || cardExpiry.length < 5) {
+        setErrorMessage(selectedLang === 'EN' ? 'Please enter a valid expiration date (MM/YY).' : 'Ingresa una fecha de vencimiento válida (MM/AA).');
+        return;
+      }
+      if (!cardCvc || cardCvc.length < 3) {
+        setErrorMessage(selectedLang === 'EN' ? 'Please enter a valid 3 or 4 digit CVC security code.' : 'Ingresa el código CVC de 3 o 4 dígitos.');
+        return;
+      }
+      resolvedCardLast4 = rawCard.slice(-4);
+      resolvedCardBrand = cardBrand;
+      resolvedCardExpiry = cardExpiry;
     }
 
     setIsProcessing(true);
-    setProcessingStep(selectedLang === 'EN' ? 'Connecting to Stripe Payment Gateway...' : 'Conectando con la pasarela segura de Stripe...');
+    setProcessingStep(
+      usingExistingCard
+        ? (selectedLang === 'EN' ? 'Updating USA Voyager membership on saved card...' : 'Actualizando tu membresía USA Voyager con la tarjeta registrada...')
+        : (selectedLang === 'EN' ? 'Connecting to Stripe Payment Gateway...' : 'Conectando con la pasarela segura de Stripe...')
+    );
 
     try {
       // Step 1: Initialize PaymentIntent on server
@@ -154,8 +272,8 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
           amount: item.priceCents,
           currency: 'usd',
           description: item.title,
-          customerEmail,
-          customerName,
+          customerEmail: resolvedEmail,
+          customerName: resolvedName,
           optionType: itemType
         }),
         signal: AbortSignal.timeout(6000)
@@ -166,23 +284,19 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
         throw new Error(intentData.error || 'Failed to initialize Stripe Payment Intent.');
       }
 
-      setProcessingStep(selectedLang === 'EN' ? 'Authenticating card with issuing bank...' : 'Autenticando tarjeta con el banco emisor...');
-      await new Promise(res => setTimeout(res, 1200));
+      setProcessingStep(selectedLang === 'EN' ? 'Confirming billing update with USA Voyager...' : 'Confirmando cambio de plan con USA Voyager...');
+      await new Promise(res => setTimeout(res, 700));
 
-      setProcessingStep(selectedLang === 'EN' ? 'Processing charge securely...' : 'Procesando cargo de forma segura...');
-      await new Promise(res => setTimeout(res, 1000));
-
-      // Step 2: Confirm payment on server
-      const cardLast4 = rawCard.slice(-4);
+      // Step 2: Confirm payment on server (only masked card brand & last 4 digits are sent)
       const confirmRes = await fetch('/api/confirm-payment', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           paymentIntentId: intentData.paymentIntentId,
-          customerName,
-          customerEmail,
-          cardLast4,
-          cardBrand,
+          customerName: resolvedName,
+          customerEmail: resolvedEmail,
+          cardLast4: resolvedCardLast4,
+          cardBrand: resolvedCardBrand,
           amount: item.priceAmount,
           description: item.description,
           itemTitle: item.title
@@ -194,6 +308,20 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
       if (!confirmRes.ok) {
         throw new Error(confirmData.error || 'Payment confirmation failed.');
       }
+
+      // Persist ONLY non-sensitive masked card summary for future membership switches
+      const nextSavedCard: SavedCardSummary = {
+        brand: resolvedCardBrand,
+        last4: resolvedCardLast4,
+        expiry: resolvedCardExpiry,
+        cardholderName: resolvedName,
+      };
+      persistSavedCardSummary(nextSavedCard);
+      setSavedCard(nextSavedCard);
+      setUseSavedCard(true);
+      // Clear raw card inputs from memory immediately
+      setCardNumber('');
+      setCardCvc('');
 
       setReceipt(confirmData.receipt);
       setIsProcessing(false);
@@ -213,6 +341,7 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
         {/* STRIPE HEADER WITH ACCEPTED CARDS */}
         <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 p-5 text-white relative border-b border-slate-700">
           <button 
+            type="button"
             onClick={onClose}
             className="absolute top-4 right-4 text-slate-400 hover:text-white transition-colors cursor-pointer"
           >
@@ -227,10 +356,10 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
           </div>
 
           <h3 className="text-lg font-bold font-serif text-white tracking-tight">
-            {selectedLang === 'EN' ? 'Payment for Alejandra Francois (La Profe)' : 'Pago para Alejandra Francois (La Profe)'}
+            {selectedLang === 'EN' ? 'Payment to USA Voyager' : 'Pago para USA Voyager'}
           </h3>
           <p className="text-xs text-slate-300 mt-0.5">
-            {selectedLang === 'EN' ? 'Encrypted 256-bit SSL transaction processed by Stripe' : 'Transacción encriptada SSL de 256 bits procesada por Stripe'}
+            {selectedLang === 'EN' ? 'Encrypted 256-bit SSL transaction processed by Stripe for USA Voyager' : 'Transacción encriptada SSL de 256 bits procesada por Stripe para USA Voyager'}
           </p>
 
           {/* MAJOR CREDIT CARDS BADGES */}
@@ -279,12 +408,12 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
                   {selectedLang === 'EN' ? 'Payment Approved by Stripe' : 'Pago Aprobado por Stripe'}
                 </span>
                 <h4 className="text-xl font-bold font-serif text-slate-900 mt-1">
-                  {selectedLang === 'EN' ? 'Transaction Complete!' : '¡Transacción Completada!'}
+                  {selectedLang === 'EN' ? 'Membership Updated!' : '¡Membresía Actualizada!'}
                 </h4>
                 <p className="text-xs text-slate-600 mt-1">
                   {selectedLang === 'EN'
-                    ? `Your class with La Profe has been reserved. A confirmation email was sent to ${receipt.customerEmail}.`
-                    : `Tu clase con La Profe ha quedado reservada. Se envió un correo de confirmación a ${receipt.customerEmail}.`}
+                    ? `Your USA Voyager membership has been updated. A confirmation email was sent to ${receipt.customerEmail}.`
+                    : `Tu membresía de USA Voyager ha sido actualizada. Se envió un correo de confirmación a ${receipt.customerEmail}.`}
                 </p>
               </div>
 
@@ -296,8 +425,8 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-600">INSTRUCTOR:</span>
-                  <span className="text-slate-900 font-bold">Alejandra Francois (La Profe)</span>
+                  <span className="text-slate-600">RECEPTOR / RECIPIENT:</span>
+                  <span className="text-slate-900 font-bold">USA Voyager</span>
                 </div>
 
                 <div className="flex items-center justify-between">
@@ -306,7 +435,7 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-600">PRODUCTO / ITEM:</span>
+                  <span className="text-slate-600">PLAN / ITEM:</span>
                   <span className="text-slate-900 font-bold">{receipt.itemTitle}</span>
                 </div>
 
@@ -324,7 +453,7 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
 
                 <div className="flex items-center justify-between border-t border-amber-200 pt-2 text-sm">
                   <span className="font-bold text-slate-900">TOTAL PAGADO:</span>
-                  <span className="font-extrabold text-slate-900">${receipt.amount}.00 USD</span>
+                  <span className="font-extrabold text-slate-900">${Number(receipt.amount).toFixed(2)} USD</span>
                 </div>
               </div>
 
@@ -352,15 +481,15 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
             <form onSubmit={handlePaySubmit} className="space-y-4">
               
               {/* ORDER SUMMARY */}
-              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-center justify-between gap-3 text-xs">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                    {selectedLang === 'EN' ? 'Order Summary' : 'Resumen del Pedido'}
+                    {selectedLang === 'EN' ? 'Membership Change Summary' : 'Resumen de Cambio de Membresía'}
                   </span>
                   <h4 className="font-bold font-serif text-slate-900">{item.title}</h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">{item.description}</p>
+                  <p className="text-[11px] text-slate-600 mt-0.5">{item.description}</p>
                 </div>
-                <div className="text-right">
+                <div className="text-right shrink-0">
                   <span className="text-base font-extrabold font-serif text-slate-900">{item.priceFormatted}</span>
                 </div>
               </div>
@@ -372,110 +501,169 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
                 </div>
               )}
 
-              {/* CUSTOMER NAME & EMAIL */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1 flex items-center gap-1">
-                    <User className="w-3 h-3 text-slate-500" />
-                    {selectedLang === 'EN' ? 'Cardholder Name' : 'Nombre del Titular'}
-                  </label>
-                  <input 
-                    type="text"
-                    required
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="e.g. Maria Silva"
-                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-amber-500"
-                  />
-                </div>
+              {useSavedCard && savedCard ? (
+                /* SAVED CARD ON FILE VIEW — NO RE-ENTRY REQUIRED */
+                <div className="bg-[#FAF7F2] p-4 rounded-xl border border-amber-300/80 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                      <CreditCard className="w-3.5 h-3.5 text-slate-700" />
+                      {selectedLang === 'EN' ? 'Saved Card on File' : 'Tarjeta Registrada'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setUseSavedCard(false)}
+                      className="text-[11px] font-semibold text-amber-800 hover:text-black underline underline-offset-2 cursor-pointer"
+                    >
+                      {selectedLang === 'EN' ? 'Use a different card' : 'Usar otra tarjeta'}
+                    </button>
+                  </div>
 
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1 flex items-center gap-1">
-                    <Mail className="w-3 h-3 text-slate-500" />
-                    {selectedLang === 'EN' ? 'Receipt Email' : 'Correo para Recibo'}
-                  </label>
-                  <input 
-                    type="email"
-                    required
-                    value={customerEmail}
-                    onChange={(e) => setCustomerEmail(e.target.value)}
-                    placeholder="maria@example.com"
-                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-amber-500"
-                  />
-                </div>
-              </div>
+                  <div className="flex items-center justify-between bg-white px-3.5 py-2.5 rounded-lg border border-slate-200">
+                    <div className="flex items-center gap-2.5">
+                      <CreditCard className="w-4 h-4 text-slate-700 shrink-0" />
+                      <div>
+                        <p className="text-xs font-semibold text-slate-900 font-mono">
+                          {savedCard.brand} •••• {savedCard.last4}
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          {savedCard.cardholderName} · {selectedLang === 'EN' ? 'Exp.' : 'Vence'} {savedCard.expiry}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+                      {selectedLang === 'EN' ? 'Active' : 'Activa'}
+                    </span>
+                  </div>
 
-              {/* CARD DETAILS */}
-              <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1 flex items-center justify-between">
-                  <span className="flex items-center gap-1">
-                    <CreditCard className="w-3 h-3 text-slate-500" />
-                    {selectedLang === 'EN' ? 'Card Information' : 'Información de la Tarjeta'}
-                  </span>
-                  <span className="text-amber-700 font-mono font-semibold text-[10px]">
-                    {cardBrand !== 'CreditCard' ? cardBrand : ''}
-                  </span>
-                </label>
-
-                <div className="relative">
-                  <input 
-                    type="text"
-                    required
-                    value={cardNumber}
-                    onChange={handleCardNumberChange}
-                    placeholder="4444 4444 4444 4444"
-                    className="w-full p-2.5 pl-9 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:border-amber-500"
-                  />
-                  <CreditCard className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <p className="text-[11px] text-slate-700 leading-relaxed">
+                    {selectedLang === 'EN'
+                      ? 'Your USA Voyager membership change will stay billed to this same card—no need to re-enter your credit card details.'
+                      : 'Tu cambio de membresía de USA Voyager se mantendrá en esta misma tarjeta sin necesidad de ingresar tus datos bancarios nuevamente.'}
+                  </p>
                 </div>
-              </div>
+              ) : (
+                /* NEW CARD ENTRY VIEW */
+                <>
+                  {savedCard && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setUseSavedCard(true)}
+                        className="text-[11px] font-semibold text-amber-800 hover:text-black underline underline-offset-2 cursor-pointer"
+                      >
+                        {selectedLang === 'EN'
+                          ? `Use saved card (${savedCard.brand} •••• ${savedCard.last4})`
+                          : `Usar tarjeta registrada (${savedCard.brand} •••• ${savedCard.last4})`}
+                      </button>
+                    </div>
+                  )}
 
-              {/* EXPIRY, CVC, ZIP */}
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                    {selectedLang === 'EN' ? 'Expires' : 'Vencimiento'}
-                  </label>
-                  <input 
-                    type="text"
-                    required
-                    value={cardExpiry}
-                    onChange={handleExpiryChange}
-                    placeholder="MM/YY"
-                    maxLength={5}
-                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:border-amber-500 text-center"
-                  />
-                </div>
+                  {/* CUSTOMER NAME & EMAIL */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1 flex items-center gap-1">
+                        <User className="w-3 h-3 text-slate-500" />
+                        {selectedLang === 'EN' ? 'Cardholder Name' : 'Nombre del Titular'}
+                      </label>
+                      <input 
+                        type="text"
+                        required
+                        value={customerName}
+                        onChange={(e) => setCustomerName(e.target.value)}
+                        placeholder="e.g. Maria Silva"
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                    CVC / CVV
-                  </label>
-                  <input 
-                    type="text"
-                    required
-                    value={cardCvc}
-                    onChange={(e) => setCardCvc(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="123"
-                    maxLength={4}
-                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:border-amber-500 text-center"
-                  />
-                </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1 flex items-center gap-1">
+                        <Mail className="w-3 h-3 text-slate-500" />
+                        {selectedLang === 'EN' ? 'Receipt Email' : 'Correo para Recibo'}
+                      </label>
+                      <input 
+                        type="email"
+                        required
+                        value={customerEmail}
+                        onChange={(e) => setCustomerEmail(e.target.value)}
+                        placeholder="maria@example.com"
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  </div>
 
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                    {selectedLang === 'EN' ? 'ZIP / Postal' : 'Código C.P.'}
-                  </label>
-                  <input 
-                    type="text"
-                    required
-                    value={zipCode}
-                    onChange={(e) => setZipCode(e.target.value.toUpperCase())}
-                    placeholder="10001"
-                    className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:border-amber-500 text-center"
-                  />
-                </div>
-              </div>
+                  {/* CARD DETAILS */}
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1 flex items-center justify-between">
+                      <span className="flex items-center gap-1">
+                        <CreditCard className="w-3 h-3 text-slate-500" />
+                        {selectedLang === 'EN' ? 'Card Information' : 'Información de la Tarjeta'}
+                      </span>
+                      <span className="text-amber-700 font-mono font-semibold text-[10px]">
+                        {cardNumber ? cardBrand : ''}
+                      </span>
+                    </label>
+
+                    <div className="relative">
+                      <input 
+                        type="text"
+                        required
+                        value={cardNumber}
+                        onChange={handleCardNumberChange}
+                        placeholder="4444 4444 4444 4444"
+                        className="w-full p-2.5 pl-9 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:border-amber-500"
+                      />
+                      <CreditCard className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                    </div>
+                  </div>
+
+                  {/* EXPIRY, CVC, ZIP */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+                        {selectedLang === 'EN' ? 'Expires' : 'Vencimiento'}
+                      </label>
+                      <input 
+                        type="text"
+                        required
+                        value={cardExpiry}
+                        onChange={handleExpiryChange}
+                        placeholder="MM/YY"
+                        maxLength={5}
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:border-amber-500 text-center"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+                        CVC / CVV
+                      </label>
+                      <input 
+                        type="text"
+                        required
+                        value={cardCvc}
+                        onChange={(e) => setCardCvc(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        placeholder="123"
+                        maxLength={4}
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:border-amber-500 text-center"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+                        {selectedLang === 'EN' ? 'ZIP / Postal' : 'Código C.P.'}
+                      </label>
+                      <input 
+                        type="text"
+                        required
+                        value={zipCode}
+                        onChange={(e) => setZipCode(e.target.value.toUpperCase())}
+                        placeholder="10001"
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:border-amber-500 text-center"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* SUBMIT BUTTON */}
               <button
@@ -492,7 +680,13 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
                   <>
                     <Lock className="w-4 h-4 text-emerald-200" />
                     <span>
-                      {selectedLang === 'EN' ? `Pay ${item.priceFormatted} with Stripe` : `Pagar ${item.priceFormatted} con Stripe`}
+                      {useSavedCard && savedCard
+                        ? (selectedLang === 'EN'
+                            ? `Confirm Switch (${item.priceFormatted}) · ${savedCard.brand} •••• ${savedCard.last4}`
+                            : `Confirmar Cambio (${item.priceFormatted}) · ${savedCard.brand} •••• ${savedCard.last4}`)
+                        : (selectedLang === 'EN'
+                            ? `Pay ${item.priceFormatted} to USA Voyager`
+                            : `Pagar ${item.priceFormatted} a USA Voyager`)}
                     </span>
                   </>
                 )}
@@ -501,7 +695,7 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
               <div className="flex items-center justify-center gap-2 text-[10px] text-slate-500 font-medium">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                 <span>
-                  {selectedLang === 'EN' ? 'Guaranteed end-to-end security via Stripe Payments' : 'Seguridad garantizada de extremo a extremo con Stripe'}
+                  {selectedLang === 'EN' ? 'Guaranteed end-to-end security via Stripe Payments · USA Voyager' : 'Seguridad garantizada de extremo a extremo con Stripe · USA Voyager'}
                 </span>
               </div>
             </form>

@@ -19,6 +19,15 @@ import {
 import { SavedChatSession } from './SavedChatsModal';
 import { ActiveGuidedLessonState } from './LiveAgent';
 import { fetchUnifiedStudentAssignments, UnifiedAssignment } from '../services/teacherStudentService';
+import { buildSpokenLessonIntroductionPrompt } from '../services/voyagerAccessTracker';
+import { UnifiedLessonDetailCard } from './UnifiedLessonDetailCard';
+import {
+  computeLessonCircleMetrics,
+  emitVoyagerEcosystemEvent,
+  getMembershipPlanSpec,
+  getStoredStudentAccount,
+  VOYAGER_ECOSYSTEM_EVENT,
+} from '../services/voyagerSystemContext';
 
 export interface MyLessonsWorkspaceProps {
   selectedLang: 'EN' | 'ES';
@@ -29,6 +38,8 @@ export interface MyLessonsWorkspaceProps {
   onLoadChat?: (chat: SavedChatSession) => void;
   onStartNewChat?: () => void;
   onSendMessage?: (text: string) => void;
+  onAskVoyager?: (text: string) => void;
+  onStopVoyagerAudio?: () => void;
 }
 
 interface WorkspaceLessonItem {
@@ -275,12 +286,20 @@ export const MyLessonsWorkspace: React.FC<MyLessonsWorkspaceProps> = ({
   onStartLesson,
   savedChats = [],
   onLoadChat,
-  onSendMessage
+  onSendMessage,
+  onAskVoyager,
+  onStopVoyagerAudio
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeLessonId, setActiveLessonId] = useState<string | null>(
     activeGuidedLesson?.id || CANONICAL_LESSONS[0].id
   );
+  const [exploringItem, setExploringItem] = useState<
+    | { kind: 'lesson'; lesson: WorkspaceLessonItem }
+    | { kind: 'assignment'; assignment: UnifiedAssignment }
+    | null
+  >(null);
+  const [isIntroSpeaking, setIsIntroSpeaking] = useState(false);
 
   // Student assignments loaded from teacherStudentService
   const [studentAssignments, setStudentAssignments] = useState<UnifiedAssignment[]>([]);
@@ -412,29 +431,116 @@ export const MyLessonsWorkspace: React.FC<MyLessonsWorkspaceProps> = ({
     setCustomFolders((prev) => prev.filter((f) => f.id !== folderId));
   };
 
+  const handleStopIntroAudio = () => {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (err) {}
+    }
+    onStopVoyagerAudio?.();
+    setIsIntroSpeaking(false);
+  };
+
+  // Exploring a lesson displays its written preview and triggers Voyager's spoken introduction
+  // without starting the learning session or deducting monthly access minutes.
   const handleSelectLesson = (lesson: WorkspaceLessonItem) => {
     setActiveLessonId(lesson.id);
-    onStartLesson({
-      id: lesson.id,
-      title: lesson.title[selectedLang],
-      category: lesson.category[selectedLang],
-      level: lesson.level,
-      objective: lesson.objective[selectedLang]
-    });
+    setExploringItem({ kind: 'lesson', lesson });
+    handleStopIntroAudio();
+    if (typeof onAskVoyager === 'function') {
+      setIsIntroSpeaking(true);
+      onAskVoyager(
+        buildSpokenLessonIntroductionPrompt(
+          {
+            id: lesson.id,
+            title: lesson.title[selectedLang],
+            subtitle: lesson.category[selectedLang],
+            objective: lesson.objective[selectedLang],
+            category: lesson.category[selectedLang],
+            level: lesson.level,
+            estimatedMinutes: lesson.durationMinutes,
+          },
+          selectedLang
+        )
+      );
+    }
   };
 
   const handleSelectAssignment = (assignment: UnifiedAssignment) => {
     setActiveLessonId(assignment.lessonId || assignment.id);
-    onStartLesson({
-      id: assignment.lessonId || assignment.id,
-      title: assignment.title,
-      category: assignment.category || 'Teacher Assignment',
-      level: assignment.level || 'B2',
-      objective: assignment.objective || assignment.instructions,
-      instructions: assignment.instructions,
-      assignmentId: assignment.id,
-      rawAssignment: assignment
-    }, assignment);
+    setExploringItem({ kind: 'assignment', assignment });
+    handleStopIntroAudio();
+    if (typeof onAskVoyager === 'function') {
+      setIsIntroSpeaking(true);
+      onAskVoyager(
+        buildSpokenLessonIntroductionPrompt(
+          {
+            id: assignment.lessonId || assignment.id,
+            title: assignment.title,
+            subtitle: assignment.teacherName
+              ? (selectedLang === 'EN' ? `Assigned by ${assignment.teacherName}` : `Asignada por ${assignment.teacherName}`)
+              : undefined,
+            objective: assignment.objective || assignment.instructions,
+            category: assignment.category || (selectedLang === 'EN' ? 'Teacher Assignment' : 'Tarea del docente'),
+            level: assignment.level || 'B2',
+            estimatedMinutes: assignment.estimatedMinutes || 15,
+          },
+          selectedLang
+        )
+      );
+    }
+  };
+
+  const [livePlanSpec, setLivePlanSpec] = useState(() =>
+    getMembershipPlanSpec(getStoredStudentAccount()?.plan)
+  );
+
+  useEffect(() => {
+    const syncPlan = () => {
+      setLivePlanSpec(getMembershipPlanSpec(getStoredStudentAccount()?.plan));
+    };
+    window.addEventListener('voyager_profile_updated', syncPlan);
+    window.addEventListener(VOYAGER_ECOSYSTEM_EVENT, syncPlan);
+    window.addEventListener('storage', syncPlan);
+    return () => {
+      window.removeEventListener('voyager_profile_updated', syncPlan);
+      window.removeEventListener(VOYAGER_ECOSYSTEM_EVENT, syncPlan);
+      window.removeEventListener('storage', syncPlan);
+    };
+  }, []);
+
+  const handleConfirmStartExplored = () => {
+    if (!exploringItem) return;
+    handleStopIntroAudio();
+    if (exploringItem.kind === 'lesson') {
+      const { lesson } = exploringItem;
+      setExploringItem(null);
+      emitVoyagerEcosystemEvent({
+        kind: 'lesson_started',
+        sourceCard: 'Mis Lecciones',
+        lessonTitle: lesson.title[selectedLang],
+        summaryEn: `Started lesson "${lesson.title.EN}".`,
+        summaryEs: `Inició la lección "${lesson.title.ES}".`,
+      });
+      onStartLesson({
+        id: lesson.id,
+        title: lesson.title[selectedLang],
+        category: lesson.category[selectedLang],
+        level: lesson.level,
+        objective: lesson.objective[selectedLang]
+      });
+    } else {
+      const { assignment } = exploringItem;
+      setExploringItem(null);
+      onStartLesson({
+        id: assignment.lessonId || assignment.id,
+        title: assignment.title,
+        category: assignment.category || 'Teacher Assignment',
+        level: assignment.level || 'B2',
+        objective: assignment.objective || assignment.instructions,
+        instructions: assignment.instructions,
+        assignmentId: assignment.id,
+        rawAssignment: assignment
+      }, assignment);
+    }
   };
 
   const handleLibraryAttachmentClick = (attachment: LibraryAttachmentItem) => {
@@ -508,6 +614,90 @@ export const MyLessonsWorkspace: React.FC<MyLessonsWorkspaceProps> = ({
           <span>{libraryFeedback}</span>
         </div>
       )}
+
+      {/* Unified Lesson Detail Card (Exploring state — does not auto-start or deduct minutes) */}
+      {exploringItem && (() => {
+        const isLesson = exploringItem.kind === 'lesson';
+        const lessonId = isLesson
+          ? exploringItem.lesson.id
+          : (exploringItem.assignment.lessonId || exploringItem.assignment.id);
+        const title = isLesson
+          ? exploringItem.lesson.title[selectedLang]
+          : exploringItem.assignment.title;
+        const level = isLesson
+          ? exploringItem.lesson.level
+          : (exploringItem.assignment.level || 'B2');
+        const category = isLesson
+          ? exploringItem.lesson.category[selectedLang]
+          : (exploringItem.assignment.category || (selectedLang === 'EN' ? 'Teacher Assignment' : 'Tarea del docente'));
+        const estimatedMinutes = isLesson
+          ? exploringItem.lesson.durationMinutes
+          : (exploringItem.assignment.estimatedMinutes || 15);
+        const objective = isLesson
+          ? exploringItem.lesson.objective[selectedLang]
+          : (exploringItem.assignment.objective || exploringItem.assignment.instructions || '');
+        const metrics = computeLessonCircleMetrics({
+          title,
+          category,
+          lessonId,
+          selectedLang,
+        });
+
+        const planUsageSummary = selectedLang === 'EN'
+          ? `${livePlanSpec.monthlyVoyagerHours}h/mo Voyager access · Exploring does not deduct minutes`
+          : `${livePlanSpec.monthlyVoyagerHours}h/mes con Voyager · Explorar no descuenta minutos`;
+
+        return (
+          <div className="mb-4">
+            <UnifiedLessonDetailCard
+              selectedLang={selectedLang}
+              variant="dark"
+              backLabel={selectedLang === 'EN' ? 'Back to My Lessons' : 'Volver a Mis Lecciones'}
+              onBack={() => {
+                handleStopIntroAudio();
+                setExploringItem(null);
+              }}
+              lessonId={lessonId}
+              title={title}
+              level={level}
+              category={category}
+              estimatedMinutes={estimatedMinutes}
+              description={objective}
+              objective={objective}
+              whyHeading={metrics.whyHeading}
+              whyText={metrics.whyText}
+              circleGraphs={metrics.circleGraphs}
+              planSpec={livePlanSpec}
+              planUsageSummary={planUsageSummary}
+              teacherName={!isLesson ? exploringItem.assignment.teacherName : undefined}
+              dueDate={!isLesson ? exploringItem.assignment.dueDate : undefined}
+              teacherInstructions={!isLesson ? exploringItem.assignment.instructions : undefined}
+              teacherFeedback={!isLesson ? exploringItem.assignment.feedback : undefined}
+              isAudioPlaying={isIntroSpeaking}
+              onReplayAudio={() => {
+                if (isLesson) {
+                  handleSelectLesson(exploringItem.lesson);
+                } else {
+                  handleSelectAssignment(exploringItem.assignment);
+                }
+              }}
+              onStopAudio={handleStopIntroAudio}
+              onAskVoyager={onAskVoyager}
+              actions={
+                <div className="flex items-center gap-3 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleConfirmStartExplored}
+                    className="h-9 px-5 rounded-full bg-yellow-400 hover:bg-amber-400 text-black font-bold text-xs uppercase tracking-wide transition-all active:scale-95 cursor-pointer"
+                  >
+                    {selectedLang === 'EN' ? 'Start Lesson' : 'Iniciar Lección'}
+                  </button>
+                </div>
+              }
+            />
+          </div>
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* 2. ASIGNADOS / ASSIGNED (REPLACES PINNED — TEACHER ASSIGNMENTS)            */}

@@ -7,10 +7,10 @@
     <meta name="description" content="USA Voyager is an AI-powered American English learning and US Citizenship preparation platform with official 128 USCIS civics questions, flashcards, simulated exams, and personalized conversation practice." />
     <meta property="og:title" content="USA Voyager" />
     <meta property="og:description" content="USA Voyager is an AI-powered American English learning and US Citizenship preparation platform with official 128 USCIS civics questions, flashcards, simulated exams, and personalized conversation practice." />
-    <link href="https://fonts.googleapis.com/css2?family=Raleway:ital,wght@0,100..900;1,100..900&family=Merriweather:ital,wght@0,300;0,400;0,700;0,900;1,300;1,400;1,700;1,900&family=Merriweather+Sans:ital,wght@0,300..800;1,300..800&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Cinzel:wght@400;600;700;800;900&family=Inter:wght@300;400;600&family=Lato:wght@400;700;900&family=Sacramento&family=Caveat:wght@400;600;700&family=Alex+Brush&family=Great+Vibes&family=Allerta&family=Allerta+Stencil&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Raleway:ital,wght@0,100..900;1,100..900&family=Merriweather:ital,wght@0,300;0,400;0,700;0,900;1,300;1,400;1,700;1,900&family=Merriweather+Sans:ital,wght@0,300..800;1,300..800&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Cinzel:wght@400;600;700;800;900&family=Inter:wght@300;400;600&family=Lato:wght@400;700;900&family=Imperial+Script&family=Sacramento&family=Caveat:wght@400;600;700&family=Alex+Brush&family=Great+Vibes&family=Allerta&family=Allerta+Stencil&display=swap" rel="stylesheet">
     <style>
       .voyager-signature-font {
-        font-family: 'Sacramento', 'Caveat', cursive !important;
+        font-family: 'Imperial Script', cursive !important;
       }
       body {
         margin: 0;
@@ -40,21 +40,28 @@
     </style>
     <script>
       (function() {
-        var isSuppressed = function(err) {
-          if (!err) return false;
-          var str = '';
+        var extractErrorText = function(err) {
+          if (!err) return '';
+          if (typeof err === 'string') return err;
+          var parts = [];
           try {
-            if (typeof err === 'string') {
-              str = err;
-            } else if (err instanceof Error) {
-              str = (err.message || '') + ' ' + (err.stack || '') + ' ' + (err.name || '');
-            } else if (typeof err === 'object') {
-              str = (err.message || err.reason || err.stack || err.filename || '') + ' ' +
-                    (err.error ? ((err.error.message || '') + ' ' + (err.error.stack || '')) : '');
-            }
-          } catch(e) {
-            str = String(err);
+            if (err.name) parts.push(String(err.name));
+            if (err.message) parts.push(String(err.message));
+            if (err.stack) parts.push(String(err.stack));
+            if (err.filename) parts.push(String(err.filename));
+            if (err.sourceURL) parts.push(String(err.sourceURL));
+            if (err.reason) parts.push(extractErrorText(err.reason));
+            if (err.error) parts.push(extractErrorText(err.error));
+            if (parts.length === 0) parts.push(String(err));
+          } catch (e) {
+            try { parts.push(String(err)); } catch (_) {}
           }
+          return parts.join(' ');
+        };
+
+        var isSuppressed = function(err) {
+          var str = extractErrorText(err);
+          if (!str) return false;
           var lower = str.toLowerCase();
           return lower.indexOf('cloudfront.net') !== -1 ||
                  lower.indexOf('ecommerce') !== -1 ||
@@ -62,15 +69,13 @@
                  lower.indexOf('ecwid') !== -1 ||
                  lower.indexOf('queryfn') !== -1 ||
                  lower.indexOf('apps-product-browser') !== -1 ||
-                 lower.indexOf('vendor-kamcwx8s') !== -1 ||
-                 lower.indexOf('shared-mgo1zf68') !== -1 ||
-                 lower.indexOf('ecommerce-ld9cyafa') !== -1 ||
-                 lower.indexOf('cannot read properties of undefined') !== -1 ||
-                 lower.indexOf("reading 'type'") !== -1 ||
-                 lower.indexOf('reading "type"') !== -1 ||
+                 lower.indexOf('apps-js-api') !== -1 ||
+                 lower.indexOf('defaultproductsortorder') !== -1 ||
+                 lower.indexOf('storeprofile') !== -1 ||
+                 lower.indexOf('audiocapture') !== -1 ||
+                 lower.indexOf('getusermedia') !== -1 ||
                  lower.indexOf("reading 'cartitems'") !== -1 ||
-                 lower.indexOf('reading "cartitems"') !== -1 ||
-                 lower.indexOf('storeprofile') !== -1;
+                 lower.indexOf('reading "cartitems"') !== -1;
         };
 
         // Intercept console.error and console.warn to prevent third-party storefront noise
@@ -116,93 +121,6 @@
             return true;
           }
         }, true);
-
-        var mockStoreProfile = {
-          type: "opened",
-          isWhiteLabel: false,
-          flags: {
-            isModernNotificationsEnabled: false,
-            isPriceRangeVisible: false,
-            isOpenBagOnAddition: false
-          },
-          integrations: {
-            fbMessenger: null
-          },
-          legal: {
-            pages: [],
-            compliance: {
-              authPageTexts: "STANDARD"
-            }
-          },
-          value: {
-            flags: {
-              isModernNotificationsEnabled: false,
-              isPriceRangeVisible: false,
-              isOpenBagOnAddition: false
-            },
-            integrations: {},
-            legal: {
-              pages: [],
-              compliance: {
-                authPageTexts: "STANDARD"
-              }
-            }
-          }
-        };
-
-        var origFetch = window.fetch;
-        if (origFetch) {
-          window.fetch = function(resource, init) {
-            var url = typeof resource === 'string' ? resource : (resource && resource.url) || '';
-            if (typeof url === 'string' && (url.indexOf('storefront-api.ecwid.com') !== -1 || url.indexOf('/storefront/api/v1') !== -1)) {
-              if (url.indexOf('/bootstrap') !== -1) {
-                return Promise.resolve(new Response(JSON.stringify({
-                  isChameleonEnabled: false,
-                  shouldInitMinicartForced: false,
-                  stylesheetsSettings: { baseUrl: { primaryUrl: 'https://d1oxsl77a1kjht.cloudfront.net/css/new', fallbackUrl: 'https://us-vir1-sassme.ecwid.com/css/new' }, baseQueryParams: { hc: '1063154717' }, componentStylesheetUrls: [] },
-                  translationsSettings: { locale: 'en', urls: [], overrides: {} },
-                  shouldPurgePartitionedSessionCookie: false
-                }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-              }
-              if (url.indexOf('/initial-data') !== -1) {
-                return Promise.resolve(new Response(JSON.stringify({
-                  storeProfile: mockStoreProfile,
-                  customer: null,
-                  checkout: { id: 'cart_0', itemsCount: 0, cartItems: [] },
-                  categories: [],
-                  products: [],
-                  data: {
-                    storeProfile: mockStoreProfile,
-                    customer: null
-                  }
-                }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-              }
-              if (url.indexOf('/checkout') !== -1) {
-                return Promise.resolve(new Response(JSON.stringify({
-                  checkout: { id: 'cart_0', itemsCount: 0, cartItems: [] },
-                  redirect: null,
-                  data: { id: 'cart_0', itemsCount: 0, cartItems: [] }
-                }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-              }
-              if (url.indexOf('/customer') !== -1) {
-                return Promise.resolve(new Response(JSON.stringify({
-                  customer: null,
-                  data: null
-                }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-              }
-              return Promise.resolve(new Response(JSON.stringify({
-                products: [],
-                categories: [],
-                items: [],
-                total: 0,
-                count: 0,
-                storeProfile: mockStoreProfile,
-                data: []
-              }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-            }
-            return origFetch.apply(this, arguments);
-          };
-        }
       })();
     </script>
   </head>
