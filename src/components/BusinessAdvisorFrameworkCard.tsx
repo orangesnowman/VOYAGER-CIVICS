@@ -4,7 +4,6 @@ import {
   BrainCircuit, 
   CheckCircle2, 
   TrendingUp, 
-  AlertTriangle, 
   Database, 
   ChevronRight, 
   ShieldCheck, 
@@ -14,6 +13,7 @@ import {
   BarChart2,
   Info
 } from 'lucide-react';
+import { WarningExclamationIcon } from './WarningExclamationIcon';
 import { useDataSourceMode } from '../services/dataSourceProvider';
 import { VoyagerOrchestrator } from '../domain/orchestrator/VoyagerOrchestrator';
 import { ClassifiedDataPoint, MissingKPIRequirement, BIAdvisorAnalysis } from '../domain/advisors/types';
@@ -234,7 +234,7 @@ export const BusinessAdvisorFrameworkCard: React.FC<BusinessAdvisorFrameworkCard
               : 'text-rose-300/80 hover:text-rose-200 hover:bg-rose-950/40'
           }`}
         >
-          <AlertTriangle className="w-3.5 h-3.5" />
+          <WarningExclamationIcon className="w-3.5 h-3.5" />
           <span>{isEn ? 'Missing KPIs' : 'KPIs Faltantes'}</span>
           <span className="px-1.5 py-0.2 rounded-full bg-rose-950 text-rose-300 text-[10px]">{missingKPIs.length}</span>
         </button>
@@ -302,7 +302,7 @@ export const BusinessAdvisorFrameworkCard: React.FC<BusinessAdvisorFrameworkCard
           <div key={item.id} className="bg-rose-950/30 border border-rose-500/40 p-3.5 rounded-2xl space-y-1.5 md:col-span-2">
             <div className="flex items-center justify-between">
               <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 text-[9px] font-black uppercase tracking-wider border border-rose-500/30 flex items-center gap-1">
-                <AlertTriangle className="w-3 h-3" />
+                <WarningExclamationIcon className="w-3 h-3" />
                 <span>MISSING KPI • {item.importance} PRIORITY</span>
               </span>
               <span className="text-[10px] font-mono text-rose-300/80">Target: {item.targetCollectionOrSource}</span>

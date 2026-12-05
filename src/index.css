@@ -3,6 +3,64 @@
 @import url('https://fonts.googleapis.com/css2?family=Allerta+Stencil&display=swap');
 @import "tailwindcss";
 
+/* Master panel gutter derived from the blue passport panel's existing bottom padding */
+:root {
+  --voyager-panel-gutter: 18px;
+}
+
+@media (min-width: 640px) {
+  :root {
+    --voyager-panel-gutter: 22px;
+  }
+}
+
+@media (min-width: 768px) {
+  :root {
+    --voyager-panel-gutter: 30px;
+  }
+}
+
+/* Dynamic Passport Cover & Index Card Palette — perceptually matched per membership tier */
+:root,
+[data-passport-tier="PRO"] {
+  /* CITIZEN — Existing Master Navy Blue */
+  --passport-bg: #0D1E4A;
+  --passport-border: #091538;
+  --passport-surface: #0B1940;
+  --passport-menu-bg: rgba(8, 21, 46, 0.95);
+  --passport-glow: rgba(24, 52, 120, 0.20);
+  /* CITIZEN Index Card Tints (Navy Blue Hue 223°) */
+  --index-card-bg: #D4DAE6;
+  --index-card-tab-hover: #DFE4EC;
+  --index-card-tab-inactive: #EAEEF4;
+}
+
+[data-passport-tier="FREE"] {
+  /* TOURIST — Ultra-Dark Oxblood Burgundy */
+  --passport-bg: #2C0C14;
+  --passport-border: #1E070D;
+  --passport-surface: #230910;
+  --passport-menu-bg: rgba(30, 8, 14, 0.96);
+  --passport-glow: rgba(74, 22, 35, 0.20);
+  /* TOURIST Index Card Tints (Oxblood Burgundy Hue 345°) */
+  --index-card-bg: #E3D6D9;
+  --index-card-tab-hover: #EBE1E4;
+  --index-card-tab-inactive: #F3EDEE;
+}
+
+[data-passport-tier="BASIC"] {
+  /* RESIDENT — Dark Passport Green, 20% Darker Again (#03291B) */
+  --passport-bg: #03291B;
+  --passport-border: #011A11;
+  --passport-surface: #022015;
+  --passport-menu-bg: rgba(2, 30, 19, 0.96);
+  --passport-glow: rgba(8, 62, 41, 0.12);
+  /* RESIDENT Index Card Tints (Dark Passport Green Hue 158°) */
+  --index-card-bg: #D5E3DD;
+  --index-card-tab-hover: #E0EAE6;
+  --index-card-tab-inactive: #EBF2EF;
+}
+
 @theme {
   --font-tech: 'Raleway', sans-serif;
   --font-serif: 'Raleway', sans-serif;
@@ -151,7 +209,7 @@
 
 body {
   margin: 0;
-  background-color: #000;
+  background-color: #4A4E54;
   color: #fff;
   font-family: 'Raleway', sans-serif;
   font-weight: 600;
@@ -219,3 +277,12 @@ a[href*="/cart"]:not(.custom-cart-link) {
   filter: none;
 }
 
+/* Metallic silver foil treatment for in-progress certification seals */
+.seal-metallic-silver {
+  filter: grayscale(100%) sepia(8%) hue-rotate(185deg) saturate(135%) brightness(1.14) contrast(1.32);
+}
+
+/* Subtle grounding shadow beneath certification seal icons */
+.seal-subtle-shadow {
+  filter: drop-shadow(0 5px 6px rgba(30, 22, 10, 0.16));
+}

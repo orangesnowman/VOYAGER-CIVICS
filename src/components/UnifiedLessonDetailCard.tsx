@@ -360,14 +360,14 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                     />
                   </svg>
                   <div className="absolute inset-0 flex items-center justify-center">
-                    <span className={`text-[19px] font-bold font-sans tabular-nums transition-colors ${isDark ? 'text-white group-hover:text-amber-300' : 'text-neutral-900 group-hover:text-amber-600'}`}>
+                    <span className={`text-[19px] font-bold font-sans tabular-nums transition-colors ${isDark ? 'text-white group-hover:text-blue-400' : 'text-neutral-900 group-hover:text-blue-600'}`}>
                       {clampedPct}%
                     </span>
                   </div>
                 </div>
 
                 <div className="flex flex-col items-start min-w-0">
-                  <span className={`text-[10pt] font-semibold font-sans leading-tight transition-colors ${isDark ? 'text-white group-hover:text-amber-300' : 'text-neutral-900 group-hover:text-amber-600'}`}>
+                  <span className={`text-[10pt] font-semibold font-sans leading-tight transition-colors ${isDark ? 'text-white group-hover:text-blue-400' : 'text-neutral-900 group-hover:text-blue-600'}`}>
                     {metric.label}
                   </span>
                 </div>
@@ -405,7 +405,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                 <button
                   type="button"
                   onClick={planBlockedNotice.onViewPlans}
-                  className="h-9 px-5 rounded-full bg-yellow-400 hover:bg-amber-400 text-black text-xs font-bold uppercase tracking-wide transition-all active:scale-95 cursor-pointer inline-flex items-center justify-center gap-1.5"
+                  className="h-9 px-5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wide transition-all active:scale-95 cursor-pointer inline-flex items-center justify-center gap-1.5"
                 >
                   <span>{isEn ? 'View Membership Plans' : 'Ver Planes de Membresía'}</span>
                 </button>
@@ -443,8 +443,8 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
             }
             className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer ${
               isDark
-                ? 'bg-zinc-800 hover:bg-amber-400 text-white hover:text-black'
-                : 'bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white'
+                ? 'bg-zinc-800 hover:bg-blue-600 text-white hover:text-white'
+                : 'bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white'
             }`}
           >
             <ChevronLeft className="w-4 h-4 stroke-[2]" />
@@ -458,8 +458,8 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
               title={isEn ? 'Next lesson' : 'Lección siguiente'}
               className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer ${
                 isDark
-                  ? 'bg-zinc-800 hover:bg-amber-400 text-white hover:text-black'
-                  : 'bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white'
+                  ? 'bg-zinc-800 hover:bg-blue-600 text-white hover:text-white'
+                  : 'bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white'
               }`}
             >
               <ChevronRight className="w-4 h-4 stroke-[2]" />
@@ -474,10 +474,10 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                 key={dotIdx}
                 type="button"
                 onClick={() => pagination.onSelectIndex(dotIdx)}
-                className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
                   dotIdx === pagination.currentIndex
-                    ? 'bg-amber-400'
-                    : (isDark ? 'bg-zinc-700 hover:bg-zinc-500' : 'bg-white hover:bg-amber-400/50')
+                    ? 'bg-blue-600'
+                    : (isDark ? 'bg-zinc-700 hover:bg-blue-500/60' : 'bg-white hover:bg-blue-600/40')
                 }`}
                 aria-label={isEn ? `Go to lesson ${dotIdx + 1}` : `Ir a la lección ${dotIdx + 1}`}
                 aria-current={dotIdx === pagination.currentIndex ? 'page' : undefined}

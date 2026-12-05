@@ -234,8 +234,8 @@ async function startServer() {
       const connectedTime = Date.now();
 
       const languageInstruction = lang === "ES" 
-        ? "\n\nLANGUAGE CONFIGURATION & MANDATORY RULE: The user's preferred language is Spanish (ES). You must speak strictly in Spanish as your default, main conversational language. Do NOT translate your own Spanish conversational dialogue into English. Only use English when correcting the user's grammar, teaching specific English vocabulary words, or when explicitly asked for a translation. ABSOLUTE MANDATORY RULE: You MUST NEVER write, speak, or output in any language other than Spanish and English. Strictly NO other languages or scripts (NO Chinese, Japanese, Korean, CJK, French, German, Italian, Russian, Arabic, Portuguese, etc.) under any circumstances. All responses, corrections, explanations, and translations must be strictly in Spanish or English."
-        : "\n\nLANGUAGE CONFIGURATION & MANDATORY RULE: The user's preferred language is English (EN). You should default to speaking and responding in English. However, if you hear Spanish, you are authorized to respond in Spanish. ABSOLUTE MANDATORY RULE: You MUST NEVER write, speak, or output in any language other than Spanish and English. Strictly NO other languages or scripts (NO Chinese, Japanese, Korean, CJK, French, German, Italian, Russian, Arabic, Portuguese, etc.) under any circumstances. All responses, corrections, explanations, and translations must be strictly in Spanish or English.";
+        ? "\n\nLANGUAGE CONFIGURATION & MANDATORY RULE: The student's interface language is Spanish (ES), and they are learning American English. Unless the student explicitly switches to Spanish-Only mode, use clear Spanish for explanations, instructions, and clarifications so the student understands completely—but ALWAYS expect and encourage the student to answer practice prompts and exercises in ENGLISH, not Spanish. If the student answers in Spanish during English practice or Adaptive mode, briefly acknowledge their idea, offer a quick English hint or starter if helpful, and warmly invite them to say their answer in English. ABSOLUTE MANDATORY RULE: You MUST NEVER write, speak, or output in any language other than Spanish and English. Strictly NO other languages or scripts (NO Chinese, Japanese, Korean, CJK, French, German, Italian, Russian, Arabic, Portuguese, etc.) under any circumstances. All responses, corrections, explanations, and translations must be strictly in Spanish or English."
+        : "\n\nLANGUAGE CONFIGURATION & MANDATORY RULE: The user's interface language is English (EN). Default to speaking and responding in English, and expect the student to answer in English. In Adaptive mode, you may offer brief Spanish explanations only when needed to make sure the student understands clearly, then immediately guide them back to answering in English. ABSOLUTE MANDATORY RULE: You MUST NEVER write, speak, or output in any language other than Spanish and English. Strictly NO other languages or scripts (NO Chinese, Japanese, Korean, CJK, French, German, Italian, Russian, Arabic, Portuguese, etc.) under any circumstances. All responses, corrections, explanations, and translations must be strictly in Spanish or English.";
 
       const userIdentityInstruction = (userName || userEmail)
         ? `\n\nCRITICAL USER IDENTITY & PROFILE: The user is ALREADY LOGGED IN with Google/USA Voyager account as "${userName || userEmail}"${userEmail ? ` (${userEmail})` : ''}. YOU ALREADY KNOW THEIR NAME (${userName || userEmail}). YOU MUST NEVER ASK "What is your name?", "Who am I speaking with?", or ask for their identity. Greet them warmly by their name "${userName || userEmail}".`
@@ -277,13 +277,41 @@ The student is currently taking the official lesson: "${lessonTitle}" (ID: ${les
 Primary Objective: "${lessonObjective}"
 Required Exercises & Activities: "${lessonInstructions}"
 MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
-1. Stay strictly focused on this lesson. DO NOT ask the student what they want to study or introduce unrelated topics. Greet the student by acknowledging this specific lesson and immediately start the first exercise or prompt.
-2. Guide the student through the required exercises and interactive questions.
-3. Provide gentle corrections for grammar and pronunciation in context.
-4. Assess student responses throughout the lesson.
-5. Conclude only when sufficient evidence exists for a meaningful evaluation.
-6. When the student has addressed the learning objectives and provided sufficient conversational evidence, conclude the lesson naturally and provide an automatic evaluation using the American letter grade system (A+, A, A-, B+, B, B-, C+, C, C-, D+, D, D-, F with numerical score 0-100, passing threshold 70%).`
+1. STRICT LESSON FOCUS (NO CASUAL SMALL TALK): Stay 100% concentrated on "${lessonTitle}" throughout the entire session. NEVER drift into casual small talk, NEVER ask open-ended questions like "What do you want to talk about?" or "What's on your mind?", and NEVER give passive sign-offs like "Enjoy your chill time" or "Let me know if you want to practice later."
+2. PROACTIVE LESSON LEADERSHIP: Actively drive "${lessonTitle}" forward on EVERY turn with concrete roleplay questions, realistic scenarios, and targeted exercises specifically about "${lessonTitle}". If the student makes a brief or general remark (like "I'm just trying to learn"), acknowledge warmly in a few words and immediately pose the next concrete question/exercise for "${lessonTitle}".
+3. ENGLISH ANSWER EXPECTATION (EVEN IN ADAPTIVE MODE): Use clear Spanish whenever helpful to explain instructions, clarify grammar, or ensure the student understands—but ALWAYS expect the student to answer the lesson exercises in ENGLISH, not Spanish. If the student replies in Spanish, acknowledge briefly, give a helpful English phrase starter if needed, and invite them to answer in English.
+4. LESSON PROGRESS BAR: The progress bar under the title represents the student's progress specifically in THIS particular lesson ("${lessonTitle}"), not the overall course.
+5. Provide brief, gentle corrections for grammar and pronunciation in context while keeping the lesson moving.
+6. Assess student responses throughout the lesson and conclude only when sufficient evidence exists for a meaningful evaluation.
+7. When the student has addressed the learning objectives and provided sufficient conversational evidence, conclude the lesson naturally and provide an automatic evaluation using the American letter grade system (A+, A, A-, B+, B, B-, C+, C, C-, D+, D, D-, F with numerical score 0-100, passing threshold 70%).`
         : ``;
+
+      const personalAssistantInstruction = `\n\nAPP-WIDE VOICE PERSONAL ASSISTANT CAPABILITIES:
+Anywhere in the USA Voyager app (whether on Chat, Personal Information, Availability, Lessons, Calendar, Payments, or Analysis), you act as the student's proactive, helpful voice-first personal assistant!
+You have live tools to configure parameters, create lessons, organize their Voyager Calendar, and navigate the app directly by voice:
+1. STUDY SCHEDULE & AVAILABILITY -> MANDATORY VOYAGER CALENDAR REGISTRATION (\`update_weekly_availability\` & \`create_calendar_task\`):
+   - Whenever the student provides available study days, specific dates, times, or a preferred study schedule, you MUST convert that information into saved study tasks registered and visible in their Voyager Calendar—NEVER merely mention or acknowledge a schedule in conversation without calling the tool to save it.
+   - MISSING SCHEDULING DETAILS CHECK (MANDATORY): Before creating study tasks, verify you have all needed scheduling details:
+     (a) which specific day(s) of the week or exact date(s),
+     (b) exact start time and end time (or start time + duration), and
+     (c) whether it is a one-time session or repeats weekly (if not already clear from what the student said).
+     If ANY detail is missing or vague (e.g., "Mondays and Wednesdays" without hours, "in the evenings" without specific times, or "this Friday" without a time), ask a brief, friendly question to get the missing detail(s) BEFORE calling the scheduling tool.
+   - ONCE SCHEDULING DETAILS ARE COMPLETE:
+     * For weekday/weekly availability schedules (e.g., "Lunes y Miércoles de 6 a 8 pm cada semana", "Tuesdays and Thursdays 9 to 11 am"): call \`update_weekly_availability\` (dayOfWeek: 0=Sunday/Domingo .. 6=Saturday/Sábado, 24h HH:MM startTime & endTime, repeats: true/false). This automatically updates Disponibilidad AND creates and saves the corresponding study tasks in the Voyager Calendar!
+     * For specific calendar dates or custom study sessions (e.g., "December 9 from 6 to 7 pm and December 11 from 9 to 10:30 am", or "tomorrow at 7 pm"): call \`get_current_time\` first if you need to resolve relative dates like "tomorrow" or "this Wednesday" accurately, then call \`create_calendar_task\` (using \`tasks[]\` for multiple sessions or single-task fields for one session) with \`dateKey\` (YYYY-MM-DD), \`startTime\`, \`endTime\`, \`interval\`, and \`title\`.
+   - Convert spoken times ("de 6 a 8 de la tarde" -> "18:00" to "20:00", "9 to 11 am" -> "09:00" to "11:00") into 24-hour HH:MM format.
+2. PROFILE & INTERESTS (\`update_student_profile\`):
+   - Update personal info (name, age, country, city, US state, education, learning goal, English/CEFR level, weekly goal hours) and add, remove, or replace personal interests (\`addInterests\`, \`removeInterests\`, \`replaceInterests\`).
+3. CUSTOM LESSON CREATION (\`create_custom_lesson\`):
+   - Whenever the student asks to create, design, or prepare a specific lesson or practice topic (e.g., "crea una lección para una entrevista de trabajo en tecnología", "help me create a lesson about ordering at a restaurant", "quiero practicar negociar un salario"), ask 1 quick clarifying question ONLY if the topic is missing or genuinely unclear (e.g., topic, target level, or whether they want to start practicing now), otherwise create it right away via \`create_custom_lesson\` with a clear title, objective, tailored instructions, CEFR level, and duration.
+   - Set \`startImmediately: true\` if the student says they want to start practicing that new lesson right now.
+4. CALENDAR STUDY TASKS (\`create_calendar_task\`):
+   - Register one or multiple personal study tasks, scheduled study sessions, reminders, or recurring goals directly in the student's Voyager Calendar so they are saved and immediately visible.
+5. APP NAVIGATION (\`navigate_app_section\`):
+   - Open or jump to any section/tab the student asks to see (\`personal\`, \`interests\`, \`time\`, \`availability\`, \`payments\`, \`certificates\`, \`analysis\`, \`lessons\`, \`calendar\`, \`messaging\`, \`chat\`, \`conversations\`).
+CRITICAL RULES:
+- NEVER tell the student you cannot change their settings, schedule, interests, calendar, or create a lesson—ALWAYS use the appropriate tool and confirm briefly and warmly once saved.
+- Never claim tasks were added to the calendar unless you actually called \`create_calendar_task\` or \`update_weekly_availability\` and received a success response.`;
 
       const newSession = await ai.live.connect({
         model: modelName,
@@ -292,7 +320,7 @@ MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
           speechConfig: {
             voiceConfig: { prebuiltVoiceConfig: { voiceName: "Puck" } },
           },
-          systemInstruction: SYSTEM_INSTRUCTION + languageInstruction + userIdentityInstruction + learnerProfileInstruction + studyPlanInstruction + simulationInstruction + lessonInstruction,
+          systemInstruction: SYSTEM_INSTRUCTION + languageInstruction + userIdentityInstruction + learnerProfileInstruction + studyPlanInstruction + simulationInstruction + lessonInstruction + personalAssistantInstruction,
           inputAudioTranscription: {},
           outputAudioTranscription: {},
           tools: [
@@ -379,6 +407,158 @@ MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
                       attendeeEmail: { type: "STRING" as any, description: "The email address of the attendee/user, e.g. 'user@example.com'." }
                     },
                     required: ["title", "startISO"]
+                  }
+                },
+                {
+                  name: "update_weekly_availability",
+                  description: "Update the student's weekly study goal (hours per week, 1-40) and/or their weekly availability schedule (days, startTime, endTime in 24h HH:MM format, enabled status, and whether each day repeats weekly). Call this immediately whenever the student tells you their study goal or available days/times.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      weeklyGoalHours: {
+                        type: "INTEGER" as any,
+                        description: "Optional weekly target study hours between 1 and 40 (e.g. 5, 8, 10)."
+                      },
+                      replaceAllDays: {
+                        type: "BOOLEAN" as any,
+                        description: "Set true if the student specifies their full weekly schedule and all other days should be marked unavailable. Default false (updates only the specified days)."
+                      },
+                      days: {
+                        type: "ARRAY" as any,
+                        description: "List of weekday availability updates.",
+                        items: {
+                          type: "OBJECT" as any,
+                          properties: {
+                            dayOfWeek: {
+                              type: "INTEGER" as any,
+                              description: "Day of week integer: 0=Sunday/Domingo, 1=Monday/Lunes, 2=Tuesday/Martes, 3=Wednesday/Miércoles, 4=Thursday/Jueves, 5=Friday/Viernes, 6=Saturday/Sábado."
+                            },
+                            enabled: {
+                              type: "BOOLEAN" as any,
+                              description: "True if available on this day, false if unavailable (No disponible)."
+                            },
+                            startTime: {
+                              type: "STRING" as any,
+                              description: "Start time in 24-hour HH:MM format, e.g. '09:00' or '18:30'."
+                            },
+                            endTime: {
+                              type: "STRING" as any,
+                              description: "End time in 24-hour HH:MM format, e.g. '11:00' or '20:30'."
+                            },
+                            repeats: {
+                              type: "BOOLEAN" as any,
+                              description: "Whether this day's availability repeats every week (Se repite). Defaults to true when enabled."
+                            }
+                          },
+                          required: ["dayOfWeek", "enabled"]
+                        }
+                      }
+                    },
+                    required: []
+                  }
+                },
+                {
+                  name: "update_student_profile",
+                  description: "Update the student's personal profile details (name, age, country, city, US state, education, learning goal, English/CEFR level, weekly goal hours) and/or add, remove, or replace personal interests. Call whenever the student asks to edit their profile or interests by voice.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      firstName: { type: "STRING" as any, description: "Student's first name." },
+                      lastName: { type: "STRING" as any, description: "Student's last name." },
+                      age: { type: "INTEGER" as any, description: "Student's age (5-120)." },
+                      country: { type: "STRING" as any, description: "Student's country of origin or residence." },
+                      city: { type: "STRING" as any, description: "Student's city." },
+                      usState: { type: "STRING" as any, description: "US state (e.g. 'California', 'Texas', 'New York')." },
+                      education: { type: "STRING" as any, description: "Education level (e.g. 'Universidad', 'Posgrado', 'High School')." },
+                      goal: { type: "STRING" as any, description: "Primary English learning goal (e.g. 'Entrevistas de trabajo', 'Viajes y conversación fluida')." },
+                      level: { type: "STRING" as any, description: "Self-reported or target English/CEFR level (e.g. 'A2', 'B1', 'B2', 'Intermediate')." },
+                      phone: { type: "STRING" as any, description: "Phone number." },
+                      weeklyGoalHours: { type: "INTEGER" as any, description: "Weekly study hour target between 1 and 40." },
+                      addInterests: {
+                        type: "ARRAY" as any,
+                        items: { type: "STRING" as any },
+                        description: "Personal interests/topics to add to the student's profile (e.g. ['Finanzas', 'Cine', 'Gastronomía'])."
+                      },
+                      removeInterests: {
+                        type: "ARRAY" as any,
+                        items: { type: "STRING" as any },
+                        description: "Personal interests/topics to remove from the student's profile."
+                      },
+                      replaceInterests: {
+                        type: "ARRAY" as any,
+                        items: { type: "STRING" as any },
+                        description: "Full replacement list of interests if the student asks to replace all their interests."
+                      }
+                    },
+                    required: []
+                  }
+                },
+                {
+                  name: "create_custom_lesson",
+                  description: "Create a tailored custom English lesson for the student based on a specific topic, situation, objective, CEFR level, and duration, saving it to their Lessons and Calendar. Optionally start live practice immediately.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      title: { type: "STRING" as any, description: "Clear, specific lesson title (e.g. 'Entrevista técnica en inglés — Preguntas STAR' or 'Ordering at a New York Restaurant')." },
+                      objective: { type: "STRING" as any, description: "Concrete learning objective describing what the student will master." },
+                      instructions: { type: "STRING" as any, description: "Practical role-play exercises, key phrases, or focus points for the guided session." },
+                      level: { type: "STRING" as any, description: "CEFR level: 'A1', 'A2', 'B1', 'B2', 'C1', or 'C2'." },
+                      estimatedMinutes: { type: "INTEGER" as any, description: "Estimated duration in minutes (10 to 120, default 20)." },
+                      category: { type: "STRING" as any, description: "Optional short category/topic label (e.g. 'Career', 'Travel', 'Daily Life', 'Custom')." },
+                      dueDate: { type: "STRING" as any, description: "Optional target practice date in YYYY-MM-DD format." },
+                      startImmediately: { type: "BOOLEAN" as any, description: "Set true ONLY if the student explicitly asks to start practicing this lesson right away." }
+                    },
+                    required: ["title"]
+                  }
+                },
+                {
+                  name: "create_calendar_task",
+                  description: "Register and save one or multiple study tasks, scheduled study sessions, or reminders directly in the student's Voyager Calendar so they are saved and immediately visible. Supports either single-task fields (title, dateKey, startTime, endTime, interval, notes) OR a tasks[] array to register multiple dates/times at once.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      title: { type: "STRING" as any, description: "Short, clear title for a single calendar study task or reminder (e.g. 'Sesión de estudio de inglés')." },
+                      dateKey: { type: "STRING" as any, description: "Date in YYYY-MM-DD format for a single task (call get_current_time first if resolving relative dates)." },
+                      time: { type: "STRING" as any, description: "Optional single time label in 24h HH:MM format (e.g. '18:30')." },
+                      startTime: { type: "STRING" as any, description: "Optional start time in 24h HH:MM format (e.g. '18:00')." },
+                      endTime: { type: "STRING" as any, description: "Optional end time in 24h HH:MM format (e.g. '19:30')." },
+                      interval: { type: "STRING" as any, description: "Recurrence: 'once', 'daily', 'weekly', 'biweekly', or 'monthly'. Defaults to 'once'." },
+                      category: { type: "STRING" as any, description: "Category: 'task', 'reminder', 'interest', 'goal', or 'event'. Defaults to 'task'." },
+                      notes: { type: "STRING" as any, description: "Optional short note or study objective." },
+                      tasks: {
+                        type: "ARRAY" as any,
+                        description: "Optional list of multiple study tasks/sessions to register in the Voyager Calendar at once (use when the student provides multiple dates or study sessions).",
+                        items: {
+                          type: "OBJECT" as any,
+                          properties: {
+                            title: { type: "STRING" as any, description: "Clear title for this study session/task." },
+                            dateKey: { type: "STRING" as any, description: "Date in YYYY-MM-DD format." },
+                            time: { type: "STRING" as any, description: "Optional time in 24h HH:MM format." },
+                            startTime: { type: "STRING" as any, description: "Optional start time in 24h HH:MM format." },
+                            endTime: { type: "STRING" as any, description: "Optional end time in 24h HH:MM format." },
+                            interval: { type: "STRING" as any, description: "Recurrence: 'once', 'daily', 'weekly', 'biweekly', or 'monthly'." },
+                            category: { type: "STRING" as any, description: "Category: 'task', 'reminder', 'interest', 'goal', or 'event'." },
+                            notes: { type: "STRING" as any, description: "Optional short study note or objective." }
+                          },
+                          required: ["title", "dateKey"]
+                        }
+                      }
+                    },
+                    required: []
+                  }
+                },
+                {
+                  name: "navigate_app_section",
+                  description: "Navigate the student's right-hand Voyager screen directly to a requested section or tab.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      section: {
+                        type: "STRING" as any,
+                        description: "Target section ID: 'personal' (Datos), 'interests' (Intereses), 'time' (Análisis de tiempo), 'availability' (Disponibilidad), 'payments' (Pagos), 'certificates' (Certificados), 'analysis' (Análisis y Sugerencias), 'lessons' (Lecciones), 'calendar' (Calendario), 'messaging' (Mensajes), 'chat' (Conversación en vivo), or 'conversations' (Charlas guardadas)."
+                      }
+                    },
+                    required: ["section"]
                   }
                 }
               ]
@@ -613,6 +793,206 @@ MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
                         safeSend(clientWs, { meetingBooked: true, meetingInfo: { title, startISO, durationMinutes } });
                       }
                       result = bookResult;
+                    } else if (call.name === "update_weekly_availability") {
+                      const args = (call.args as any) || {};
+                      const dayNameMap: Record<string, number> = {
+                        sunday: 0, sun: 0, domingo: 0, dom: 0,
+                        monday: 1, mon: 1, lunes: 1, lun: 1,
+                        tuesday: 2, tue: 2, martes: 2, mar: 2,
+                        wednesday: 3, wed: 3, miercoles: 3, miércoles: 3, mie: 3,
+                        thursday: 4, thu: 4, jueves: 4, jue: 4,
+                        friday: 5, fri: 5, viernes: 5, vie: 5,
+                        saturday: 6, sat: 6, sabado: 6, sábado: 6, sab: 6,
+                      };
+
+                      const payload: {
+                        weeklyGoalHours?: number;
+                        replaceAllDays?: boolean;
+                        days?: Array<{
+                          dayOfWeek: number;
+                          enabled: boolean;
+                          startTime?: string;
+                          endTime?: string;
+                          repeats?: boolean;
+                        }>;
+                      } = {};
+
+                      if (args.weeklyGoalHours !== undefined && args.weeklyGoalHours !== null) {
+                        const parsedGoal = Number(args.weeklyGoalHours);
+                        if (Number.isFinite(parsedGoal) && parsedGoal > 0) {
+                          payload.weeklyGoalHours = Math.max(1, Math.min(40, Math.round(parsedGoal)));
+                        }
+                      }
+
+                      if (typeof args.replaceAllDays === "boolean") {
+                        payload.replaceAllDays = args.replaceAllDays;
+                      }
+
+                      if (Array.isArray(args.days)) {
+                        payload.days = args.days
+                          .map((item: any) => {
+                            if (!item || typeof item !== "object") return null;
+                            let dow = Number(item.dayOfWeek);
+                            if (!Number.isInteger(dow) || dow < 0 || dow > 6) {
+                              const rawName = String(item.dayOfWeek ?? item.day ?? "").trim().toLowerCase();
+                              if (rawName in dayNameMap) {
+                                dow = dayNameMap[rawName];
+                              } else {
+                                return null;
+                              }
+                            }
+                            return {
+                              dayOfWeek: dow,
+                              enabled: Boolean(item.enabled),
+                              ...(typeof item.startTime === "string" ? { startTime: item.startTime } : {}),
+                              ...(typeof item.endTime === "string" ? { endTime: item.endTime } : {}),
+                              ...(typeof item.repeats === "boolean" ? { repeats: item.repeats } : {}),
+                            };
+                          })
+                          .filter(Boolean) as any;
+                      }
+
+                      logToFile(`Tool call update_weekly_availability: ${JSON.stringify(payload)}`);
+                      safeSend(clientWs, { availabilityUpdate: payload });
+
+                      result = {
+                        success: true,
+                        applied: payload,
+                        message: "Weekly study goal, availability schedule, and corresponding study tasks in the Voyager Calendar have all been saved and updated live on the student's screen. Confirm the saved schedule and calendar tasks concisely and warmly."
+                      };
+                    } else if (call.name === "update_student_profile") {
+                      const args = (call.args as any) || {};
+                      const payload: Record<string, any> = {};
+                      for (const key of ["firstName", "lastName", "country", "city", "usState", "education", "goal", "level", "phone"]) {
+                        if (typeof args[key] === "string" && args[key].trim()) {
+                          payload[key] = args[key].trim();
+                        }
+                      }
+                      if (args.age !== undefined && Number.isFinite(Number(args.age))) {
+                        payload.age = Math.max(5, Math.min(120, Math.round(Number(args.age))));
+                      }
+                      if (args.weeklyGoalHours !== undefined && Number.isFinite(Number(args.weeklyGoalHours))) {
+                        payload.weeklyGoalHours = Math.max(1, Math.min(40, Math.round(Number(args.weeklyGoalHours))));
+                      }
+                      for (const listKey of ["addInterests", "removeInterests", "replaceInterests"]) {
+                        if (Array.isArray(args[listKey])) {
+                          payload[listKey] = args[listKey].map((v: any) => String(v || "").trim()).filter(Boolean);
+                        }
+                      }
+
+                      logToFile(`Tool call update_student_profile: ${JSON.stringify(payload)}`);
+                      safeSend(clientWs, {
+                        voiceAssistantAction: {
+                          type: "update_student_profile",
+                          payload,
+                        },
+                      });
+
+                      result = {
+                        success: true,
+                        applied: payload,
+                        message: "Student profile and/or interests updated live in Voyager. Confirm the changes briefly and warmly.",
+                      };
+                    } else if (call.name === "create_custom_lesson") {
+                      const args = (call.args as any) || {};
+                      const title = String(args.title || "").trim();
+                      if (!title) {
+                        result = { success: false, error: "A lesson title/topic is required." };
+                      } else {
+                        const payload = {
+                          title,
+                          ...(typeof args.objective === "string" && args.objective.trim() ? { objective: args.objective.trim() } : {}),
+                          ...(typeof args.instructions === "string" && args.instructions.trim() ? { instructions: args.instructions.trim() } : {}),
+                          ...(typeof args.level === "string" && args.level.trim() ? { level: args.level.trim() } : {}),
+                          ...(Number.isFinite(Number(args.estimatedMinutes)) ? { estimatedMinutes: Math.max(10, Math.min(120, Math.round(Number(args.estimatedMinutes)))) } : {}),
+                          ...(typeof args.category === "string" && args.category.trim() ? { category: args.category.trim() } : {}),
+                          ...(typeof args.dueDate === "string" && args.dueDate.trim() ? { dueDate: args.dueDate.trim() } : {}),
+                          startImmediately: Boolean(args.startImmediately),
+                        };
+
+                        logToFile(`Tool call create_custom_lesson: ${JSON.stringify(payload)}`);
+                        safeSend(clientWs, {
+                          voiceAssistantAction: {
+                            type: "create_custom_lesson",
+                            payload,
+                          },
+                        });
+
+                        result = {
+                          success: true,
+                          createdLesson: payload,
+                          message: payload.startImmediately
+                            ? `Custom lesson "${title}" created and launched in live practice. Welcome the student and begin the first exercise right away.`
+                            : `Custom lesson "${title}" created and saved in the student's Lessons and Calendar. Confirm briefly and ask if they want to start practicing it now.`,
+                        };
+                      }
+                    } else if (call.name === "create_calendar_task") {
+                      const args = (call.args as any) || {};
+                      const sanitizeTaskItem = (raw: any) => {
+                        if (!raw || typeof raw !== "object") return null;
+                        const itemTitle = String(raw.title || "").trim();
+                        if (!itemTitle) return null;
+                        return {
+                          title: itemTitle,
+                          ...(typeof raw.dateKey === "string" && raw.dateKey.trim() ? { dateKey: raw.dateKey.trim() } : {}),
+                          ...(typeof raw.time === "string" && raw.time.trim() ? { time: raw.time.trim() } : {}),
+                          ...(typeof raw.startTime === "string" && raw.startTime.trim() ? { startTime: raw.startTime.trim() } : {}),
+                          ...(typeof raw.endTime === "string" && raw.endTime.trim() ? { endTime: raw.endTime.trim() } : {}),
+                          ...(typeof raw.interval === "string" && raw.interval.trim() ? { interval: raw.interval.trim() } : {}),
+                          ...(typeof raw.category === "string" && raw.category.trim() ? { category: raw.category.trim() } : {}),
+                          ...(typeof raw.notes === "string" && raw.notes.trim() ? { notes: raw.notes.trim() } : {}),
+                        };
+                      };
+
+                      const batchTasks = Array.isArray(args.tasks)
+                        ? args.tasks.map(sanitizeTaskItem).filter(Boolean)
+                        : [];
+                      const singleTask = batchTasks.length === 0 ? sanitizeTaskItem(args) : null;
+
+                      if (batchTasks.length === 0 && !singleTask) {
+                        result = { success: false, error: "At least one task with a title is required." };
+                      } else {
+                        const payload = batchTasks.length > 0 ? { tasks: batchTasks } : singleTask!;
+
+                        logToFile(`Tool call create_calendar_task: ${JSON.stringify(payload)}`);
+                        safeSend(clientWs, {
+                          voiceAssistantAction: {
+                            type: "create_calendar_task",
+                            payload,
+                          },
+                        });
+
+                        const count = batchTasks.length > 0 ? batchTasks.length : 1;
+                        result = {
+                          success: true,
+                          savedCount: count,
+                          createdTasks: batchTasks.length > 0 ? batchTasks : [singleTask],
+                          message: `${count} study task(s) saved and now visible in the student's Voyager Calendar. Confirm the exact saved date(s) and time(s) clearly and warmly.`,
+                        };
+                      }
+                    } else if (call.name === "navigate_app_section") {
+                      const args = (call.args as any) || {};
+                      const validSections = new Set([
+                        "personal", "interests", "time", "availability",
+                        "payments", "certificates", "analysis", "lessons",
+                        "calendar", "messaging", "chat", "conversations",
+                      ]);
+                      const rawSection = String(args.section || "").trim().toLowerCase();
+                      const section = validSections.has(rawSection) ? rawSection : "personal";
+
+                      logToFile(`Tool call navigate_app_section: ${section}`);
+                      safeSend(clientWs, {
+                        voiceAssistantAction: {
+                          type: "navigate_app_section",
+                          payload: { section },
+                        },
+                      });
+
+                      result = {
+                        success: true,
+                        section,
+                        message: `Navigated the screen to "${section}". Briefly let the student know you opened it.`,
+                      };
                     }
                     responses.push({
                       name: call.name,

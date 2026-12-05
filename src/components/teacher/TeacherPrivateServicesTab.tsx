@@ -37,6 +37,15 @@ import {
   isGoogleCalendarConnected,
   WeeklyAvailabilityWindow,
 } from '../../services/googleCalendarService';
+import {
+  VOYAGER_VOICE_AVAILABILITY_EVENT,
+  VoiceAvailabilityUpdatePayload,
+  calculateWindowDurationMinutes,
+  computeWeeklyScheduleMetrics,
+  formatDurationShort,
+  formatHoursSpanishPhrase,
+  mergeVoiceAvailabilityWindows,
+} from '../../domain/WeeklyTimeManagement';
 
 export interface TeacherPrivateServicesTabProps {
   selectedLang: 'EN' | 'ES';
@@ -48,6 +57,8 @@ export interface TeacherPrivateServicesTabProps {
   studentStorageKey?: string;
   /** Optional weekly study target hours (1-40) editable inline in the DISPONIBILIDAD header */
   weeklyStudyHours?: number;
+  /** Optional practiced minutes completed toward the selected weekly study target */
+  weeklyPracticedMinutes?: number;
   /** Callback invoked when the student changes their weekly study target hours */
   onChangeWeeklyStudyHours?: (hours: number) => void;
   /** Optional callback to trigger Voyager's voice explanation */
@@ -109,6 +120,7 @@ export const TeacherPrivateServicesTab: React.FC<TeacherPrivateServicesTabProps>
   scheduleOnly = false,
   studentStorageKey,
   weeklyStudyHours,
+  weeklyPracticedMinutes = 0,
   onChangeWeeklyStudyHours,
   onAskVoyager,
 }) => {
@@ -291,6 +303,52 @@ export const TeacherPrivateServicesTab: React.FC<TeacherPrivateServicesTabProps>
     setIsEditingStudentAvail(false);
     setEditingRowDay(null);
   };
+
+  // Ref holding latest schedule state & callbacks so voice tool events never read stale closures
+  const voiceAvailHandlerRef = useRef<{
+    currentWeekStudentAvail: StudentAvailabilityWindow[];
+    persistStudentWeekList: (nextList: StudentAvailabilityWindow[], showNotice: boolean) => void;
+    commitStudyHours: (val: number) => void;
+  }>({
+    currentWeekStudentAvail,
+    persistStudentWeekList,
+    commitStudyHours,
+  });
+  voiceAvailHandlerRef.current = {
+    currentWeekStudentAvail,
+    persistStudentWeekList,
+    commitStudyHours,
+  };
+
+  useEffect(() => {
+    if (!scheduleOnly) return;
+    const handleVoiceAvailabilityUpdate = (ev: Event) => {
+      const customEv = ev as CustomEvent<VoiceAvailabilityUpdatePayload>;
+      const detail = customEv.detail;
+      if (!detail || typeof detail !== 'object') return;
+      detail._handledByLiveTab = true;
+
+      if (typeof detail.weeklyGoalHours === 'number' && Number.isFinite(detail.weeklyGoalHours)) {
+        voiceAvailHandlerRef.current.commitStudyHours(detail.weeklyGoalHours);
+      }
+
+      if ((Array.isArray(detail.days) && detail.days.length > 0) || detail.replaceAllDays) {
+        const merged = mergeVoiceAvailabilityWindows(
+          voiceAvailHandlerRef.current.currentWeekStudentAvail,
+          detail
+        );
+        detail._mergedWindows = merged;
+        voiceAvailHandlerRef.current.persistStudentWeekList(merged, true);
+        setIsEditingStudentAvail(false);
+        setEditingRowDay(null);
+      }
+    };
+
+    window.addEventListener(VOYAGER_VOICE_AVAILABILITY_EVENT, handleVoiceAvailabilityUpdate);
+    return () => {
+      window.removeEventListener(VOYAGER_VOICE_AVAILABILITY_EVENT, handleVoiceAvailabilityUpdate);
+    };
+  }, [scheduleOnly]);
 
   // Add future teacher inline state
   const [isAddingTeacher, setIsAddingTeacher] = useState(false);
@@ -781,16 +839,25 @@ export const TeacherPrivateServicesTab: React.FC<TeacherPrivateServicesTabProps>
                                   const dayMeta = WEEKDAY_NAMES.find((d) => d.dayOfWeek === w.dayOfWeek);
                                   return `${isEn ? dayMeta?.en : dayMeta?.es} (${w.startTime}–${w.endTime})`;
                                 });
+                              const liveMetrics = computeWeeklyScheduleMetrics(
+                                currentWeekStudentAvail,
+                                weeklyStudyHours ?? 5
+                              );
+                              const totalScheduledStr = formatDurationShort(liveMetrics.scheduledMinutes);
                               const prompt = isEn
                                 ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
 As USA Voyager, speak directly and warmly to the student in English using your official Voyager voice.
 The student clicked the voice icon next to "Weekly hours availability" in their Profile.
-In 2 to 3 concise sentences, summarize their weekly study goal (${weeklyStudyHours ?? 5} hours/week) and their availability for the week of ${currentWeekPeriod.label} (${enabledDays.length > 0 ? enabledDays.join(', ') : 'no days selected yet'}), and remind them they can click any day to adjust hours or mark days as repeating.
+Current weekly goal: ${liveMetrics.weeklyGoalHours} hours/week. Currently scheduled for ${currentWeekPeriod.label}: ${totalScheduledStr} (${enabledDays.length > 0 ? enabledDays.join(', ') : 'no days selected yet'}).
+In 2 to 3 concise sentences, briefly mention their current goal and scheduled time, and actively ask them how many hours per week they want to study and which days and hours they are available so you can configure it for them by voice right now.
+When the student answers with their desired goal or available days/hours, IMMEDIATELY call the \`update_weekly_availability\` tool to update their schedule live on screen.
 MANDATORY: Speak aloud in your official Voyager voice only.`
                                 : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
 Como USA Voyager, habla directamente y con calidez al estudiante en español usando tu voz oficial de Voyager.
 El estudiante hizo clic en el ícono de voz junto a "Disponibilidad de horas por semana" en su Perfil.
-En 2 a 3 oraciones claras y motivadoras, resume su meta semanal actual (${weeklyStudyHours ?? 5} horas por semana) y su disponibilidad para la semana del ${currentWeekPeriod.label} (${enabledDays.length > 0 ? enabledDays.join(', ') : 'sin días seleccionados todavía'}), y recuérdale que puede hacer clic en cualquier día para ajustar sus horarios o marcar si se repite cada semana.
+Meta semanal actual: ${liveMetrics.weeklyGoalHours} horas/semana. Tiempo programado para ${currentWeekPeriod.label}: ${totalScheduledStr} (${enabledDays.length > 0 ? enabledDays.join(', ') : 'sin días seleccionados todavía'}).
+En 2 a 3 oraciones claras y amables, menciona brevemente su meta y horario actual, y pregúntale activamente cuántas horas a la semana desea estudiar y qué días y horarios tiene disponibles para que tú se lo configures automáticamente por voz ahora mismo.
+Cuando el estudiante responda con su meta o sus días y horarios disponibles, llama INMEDIATAMENTE a la herramienta \`update_weekly_availability\` para actualizar su horario en vivo en pantalla.
 OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                               onAskVoyager(prompt);
                             }
@@ -811,211 +878,6 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                           <span>{isEn ? 'Weekly hours availability' : 'Disponibilidad de horas por semana'}</span>
                         </button>
                       </h4>
-                      {typeof onChangeWeeklyStudyHours === 'function' && (
-                        <div className="w-[28px] h-[28px] sm:w-[30px] sm:h-[30px] rounded-full border-[1.5px] border-black bg-white hover:bg-amber-50 focus-within:bg-amber-50 focus-within:ring-2 focus-within:ring-amber-400/70 flex items-center justify-center transition-colors shrink-0">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            maxLength={2}
-                            value={studyHoursInput}
-                            onChange={(e) => {
-                              const digitsOnly = e.target.value.replace(/[^0-9]/g, '');
-                              setStudyHoursInput(digitsOnly);
-                              const parsed = parseInt(digitsOnly, 10);
-                              if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 40) {
-                                onChangeWeeklyStudyHours(parsed);
-                              }
-                            }}
-                            onBlur={() => {
-                              const parsed = parseInt(studyHoursInput, 10);
-                              const fallback = weeklyStudyHours ?? 5;
-                              commitStudyHours(Number.isNaN(parsed) ? fallback : parsed);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                (e.currentTarget as HTMLInputElement).blur();
-                              }
-                            }}
-                            title={
-                              isEn
-                                ? 'Weekly study hours (1–40)'
-                                : 'Horas de estudio por semana (1–40)'
-                            }
-                            aria-label={isEn ? 'Weekly study hours' : 'Horas de estudio por semana'}
-                            className="w-full h-full bg-transparent border-0 p-0 m-0 text-center text-[13px] sm:text-[14px] font-bold text-neutral-900 font-sans [font-variant-numeric:lining-nums_tabular-nums] leading-[25px] sm:leading-[27px] focus:outline-none"
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex-1 flex items-center justify-center relative" ref={miniCalContainerRef}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsMiniCalendarOpen((prev) => {
-                            const next = !prev;
-                            if (next) {
-                              setMiniCalMonth(
-                                new Date(currentWeekPeriod.monday.getFullYear(), currentWeekPeriod.monday.getMonth(), 1)
-                              );
-                            }
-                            return next;
-                          });
-                        }}
-                        aria-expanded={isMiniCalendarOpen}
-                        title={
-                          isEn
-                            ? `Show ${currentWeekPeriod.label} in mini calendar`
-                            : `Ver ${currentWeekPeriod.label} en el minicalendario`
-                        }
-                        aria-label={
-                          isEn
-                            ? `Show ${currentWeekPeriod.label} in mini calendar`
-                            : `Ver ${currentWeekPeriod.label} en el minicalendario`
-                        }
-                        className={`h-[28px] sm:h-[30px] inline-flex items-center justify-center px-3.5 rounded-full border-[1.5px] border-black text-[12px] sm:text-[13px] font-semibold whitespace-nowrap tabular-nums leading-none transition-all duration-200 active:scale-95 cursor-pointer ${
-                          isMiniCalendarOpen
-                            ? 'bg-amber-400 text-black'
-                            : 'bg-white hover:bg-amber-400 text-neutral-900 hover:text-black'
-                        }`}
-                      >
-                        {currentWeekPeriod.label}
-                      </button>
-
-                      {isMiniCalendarOpen && (() => {
-                        const viewYear = miniCalMonth.getFullYear();
-                        const viewMonth = miniCalMonth.getMonth();
-                        const firstOfMonth = new Date(viewYear, viewMonth, 1);
-                        const startDow = firstOfMonth.getDay();
-                        const diffToGridMonday = startDow === 0 ? -6 : 1 - startDow;
-                        const gridStart = new Date(viewYear, viewMonth, 1 + diffToGridMonday);
-                        const days: Date[] = Array.from({ length: 42 }, (_, i) => {
-                          const d = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
-                          return d;
-                        });
-                        const basePeriod = getStudentWeekPeriod(0, isEn);
-                        const baseMondayMs = new Date(
-                          basePeriod.monday.getFullYear(),
-                          basePeriod.monday.getMonth(),
-                          basePeriod.monday.getDate()
-                        ).getTime();
-                        const selStartMs = new Date(
-                          currentWeekPeriod.monday.getFullYear(),
-                          currentWeekPeriod.monday.getMonth(),
-                          currentWeekPeriod.monday.getDate()
-                        ).getTime();
-                        const selEndMs = new Date(
-                          currentWeekPeriod.sunday.getFullYear(),
-                          currentWeekPeriod.sunday.getMonth(),
-                          currentWeekPeriod.sunday.getDate()
-                        ).getTime();
-                        const todayNow = new Date();
-                        const todayMs = new Date(todayNow.getFullYear(), todayNow.getMonth(), todayNow.getDate()).getTime();
-                        const monthLabel = `${(isEn ? MONTH_FULL_EN : MONTH_FULL_ES)[viewMonth]} ${viewYear}`;
-                        const dayHeaders = isEn ? MINI_CAL_DAYS_EN : MINI_CAL_DAYS_ES;
-
-                        return (
-                          <div
-                            role="dialog"
-                            aria-label={isEn ? 'Select week mini calendar' : 'Minicalendario de semana'}
-                            className="absolute top-full mt-2 left-1/2 -translate-x-1/2 z-40 w-[252px] sm:w-[268px] rounded-2xl bg-white border-[1.5px] border-black shadow-lg p-3 animate-fade-in select-none"
-                          >
-                            {/* Month Navigation */}
-                            <div className="flex items-center justify-between gap-2 mb-2.5">
-                              <button
-                                type="button"
-                                onClick={() => setMiniCalMonth(new Date(viewYear, viewMonth - 1, 1))}
-                                className="w-6 h-6 rounded-full border border-black/25 hover:border-black hover:bg-amber-400 text-black flex items-center justify-center transition-colors cursor-pointer"
-                                aria-label={isEn ? 'Previous month' : 'Mes anterior'}
-                              >
-                                <ChevronLeft className="w-3.5 h-3.5 stroke-[2.3]" />
-                              </button>
-                              <span className="text-xs font-bold text-neutral-900 font-sans tracking-tight">
-                                {monthLabel}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setMiniCalMonth(new Date(viewYear, viewMonth + 1, 1))}
-                                className="w-6 h-6 rounded-full border border-black/25 hover:border-black hover:bg-amber-400 text-black flex items-center justify-center transition-colors cursor-pointer"
-                                aria-label={isEn ? 'Next month' : 'Mes siguiente'}
-                              >
-                                <ChevronRight className="w-3.5 h-3.5 stroke-[2.3]" />
-                              </button>
-                            </div>
-
-                            {/* Weekday Header (Mon–Sun) */}
-                            <div className="grid grid-cols-7 mb-1">
-                              {dayHeaders.map((lbl, i) => (
-                                <span
-                                  key={`${lbl}-${i}`}
-                                  className="text-center text-[10px] font-bold text-neutral-500 py-0.5"
-                                >
-                                  {lbl}
-                                </span>
-                              ))}
-                            </div>
-
-                            {/* 6x7 Calendar Days Grid with highlighted active week range */}
-                            <div className="grid grid-cols-7 gap-y-0.5">
-                              {days.map((d, i) => {
-                                const dayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-                                const inCurrentMonth = d.getMonth() === viewMonth;
-                                const isInSelectedWeek = dayMs >= selStartMs && dayMs <= selEndMs;
-                                const isWeekStart = dayMs === selStartMs;
-                                const isWeekEnd = dayMs === selEndMs;
-                                const isTodayCell = dayMs === todayMs;
-                                const dayDow = d.getDay();
-                                const diffMon = dayDow === 0 ? -6 : 1 - dayDow;
-                                const rowMondayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate() + diffMon).getTime();
-                                const targetOffset = Math.round((rowMondayMs - baseMondayMs) / (7 * 24 * 60 * 60 * 1000));
-                                const isSelectable = targetOffset >= 0;
-
-                                return (
-                                  <button
-                                    key={`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${i}`}
-                                    type="button"
-                                    disabled={!isSelectable}
-                                    onClick={() => {
-                                      if (!isSelectable) return;
-                                      handleChangeStudentWeek(targetOffset);
-                                    }}
-                                    className={`h-7 w-full text-[11px] font-sans tabular-nums flex items-center justify-center transition-colors ${
-                                      isInSelectedWeek
-                                        ? isWeekStart
-                                          ? 'bg-amber-400 text-black font-bold rounded-l-full'
-                                          : isWeekEnd
-                                            ? 'bg-amber-400 text-black font-bold rounded-r-full'
-                                            : 'bg-[#F8ECC0] text-black font-semibold'
-                                        : isSelectable
-                                          ? inCurrentMonth
-                                            ? 'text-neutral-900 hover:bg-neutral-100 rounded-full cursor-pointer'
-                                            : 'text-neutral-400 hover:bg-neutral-100 rounded-full cursor-pointer'
-                                          : 'text-neutral-300 cursor-not-allowed'
-                                    } ${isTodayCell && !isInSelectedWeek ? 'ring-1 ring-inset ring-black font-bold' : ''}`}
-                                  >
-                                    {d.getDate()}
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            {/* Selected Week Footer */}
-                            <div className="mt-2 pt-2 border-t border-neutral-200 flex items-center justify-between gap-2 text-[11px] text-neutral-700">
-                              <span className="font-semibold text-neutral-900 tabular-nums">
-                                {currentWeekPeriod.label}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setIsMiniCalendarOpen(false)}
-                                className="text-[11px] font-semibold text-neutral-700 hover:text-black underline underline-offset-2 cursor-pointer"
-                              >
-                                {isEn ? 'Close' : 'Cerrar'}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })()}
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1041,11 +903,358 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                       </button>
                     </div>
                   </div>
-                  <p className="text-[12pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed text-left">
+                  <p className="text-[11.5pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed text-left">
                     {isEn
                       ? 'Review your weekly study goal and let us know when you are available to practice and schedule your lessons.'
                       : 'Revisa tu meta semanal de estudio e indica cuándo estás disponible para practicar y programar tus clases.'}
                   </p>
+                  {(() => {
+                    const parsedInputHours = parseInt(studyHoursInput, 10);
+                    const effectiveTargetHours = Math.max(
+                      1,
+                      Math.min(
+                        40,
+                        !Number.isNaN(parsedInputHours) && parsedInputHours > 0
+                          ? parsedInputHours
+                          : (weeklyStudyHours ?? 5)
+                      )
+                    );
+                    const liveStudentSchedule = isEditingStudentAvail
+                      ? studentAvailDraft
+                      : currentWeekStudentAvail;
+                    const scheduleMetrics = computeWeeklyScheduleMetrics(
+                      liveStudentSchedule,
+                      effectiveTargetHours
+                    );
+                    const scheduledLabel = formatDurationShort(scheduleMetrics.scheduledMinutes);
+                    const goalLabel = `${scheduleMetrics.weeklyGoalHours}h`;
+                    const gaugeAriaLabel = `Tiempo programado: ${scheduledLabel} de ${goalLabel} (${scheduleMetrics.percentage}%)`;
+
+                    const ringRadius = 40;
+                    const ringStroke = 9.5;
+                    const ringCircumference = 2 * Math.PI * ringRadius;
+                    const yellowLen =
+                      (scheduleMetrics.gaugeSegments.yellowWidthPct / 100) * ringCircumference;
+                    const redLen =
+                      (scheduleMetrics.gaugeSegments.redWidthPct / 100) * ringCircumference;
+                    const pctFontSize =
+                      scheduleMetrics.percentage >= 1000
+                        ? 'text-[18px] sm:text-[20px]'
+                        : scheduleMetrics.percentage >= 100
+                          ? 'text-[20px] sm:text-[22px]'
+                          : 'text-[22px] sm:text-[24px]';
+
+                    return (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5 items-center py-2 w-full">
+                        {/* Left 2-Column Span: Harmonious Circle Graph + Integrated Goal Hours */}
+                        <div className="flex flex-col items-center justify-center w-full">
+                          <div
+                            className="relative w-[156px] h-[156px] sm:w-[168px] sm:h-[168px] flex items-center justify-center shrink-0"
+                            role="progressbar"
+                            aria-valuenow={scheduleMetrics.percentage}
+                            aria-valuemin={0}
+                            aria-valuemax={Math.max(100, scheduleMetrics.percentage)}
+                            aria-label={gaugeAriaLabel}
+                            title={gaugeAriaLabel}
+                          >
+                            <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+                              <circle
+                                cx="50"
+                                cy="50"
+                                r={ringRadius}
+                                fill="transparent"
+                                stroke="#D4D4D4"
+                                strokeWidth={ringStroke}
+                              />
+                              {yellowLen > 0 && (
+                                <circle
+                                  cx="50"
+                                  cy="50"
+                                  r={ringRadius}
+                                  fill="transparent"
+                                  stroke="#F5C518"
+                                  strokeWidth={ringStroke}
+                                  strokeDasharray={`${yellowLen} ${ringCircumference}`}
+                                  strokeDashoffset={0}
+                                  strokeLinecap="butt"
+                                  className="transition-all duration-300"
+                                />
+                              )}
+                              {redLen > 0 && (
+                                <circle
+                                  cx="50"
+                                  cy="50"
+                                  r={ringRadius}
+                                  fill="transparent"
+                                  stroke="#EF4444"
+                                  strokeWidth={ringStroke}
+                                  strokeDasharray={`${redLen} ${ringCircumference}`}
+                                  strokeDashoffset={-yellowLen}
+                                  strokeLinecap="butt"
+                                  className="transition-all duration-300"
+                                />
+                              )}
+                            </svg>
+
+                            {/* Centered Percentage, Scheduled Hours & Editable Goal Hours inside Graph */}
+                            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-4 text-center">
+                              <span
+                                className={`${pctFontSize} font-bold font-sans tracking-tight leading-none tabular-nums ${
+                                  scheduleMetrics.isOverGoal ? 'text-red-600' : 'text-neutral-900'
+                                }`}
+                              >
+                                {scheduleMetrics.percentage}%
+                              </span>
+                              <span
+                                className={`text-[11px] font-semibold font-sans leading-none tabular-nums ${
+                                  scheduleMetrics.isOverGoal ? 'text-red-600' : 'text-neutral-700'
+                                }`}
+                              >
+                                {scheduledLabel}
+                              </span>
+                              <div className="flex items-center justify-center gap-1 mt-0.5">
+                                <span className="text-[10px] font-medium text-neutral-500 leading-none">
+                                  Meta
+                                </span>
+                                {typeof onChangeWeeklyStudyHours === 'function' ? (
+                                  <div className="w-[24px] h-[24px] sm:w-[26px] sm:h-[26px] rounded-full border-[1.5px] border-black bg-white hover:bg-amber-50 focus-within:bg-amber-50 focus-within:ring-2 focus-within:ring-amber-400/70 flex items-center justify-center transition-colors shrink-0">
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      pattern="[0-9]*"
+                                      maxLength={2}
+                                      value={studyHoursInput}
+                                      onChange={(e) => {
+                                        const digitsOnly = e.target.value.replace(/[^0-9]/g, '');
+                                        setStudyHoursInput(digitsOnly);
+                                        const parsed = parseInt(digitsOnly, 10);
+                                        if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 40) {
+                                          onChangeWeeklyStudyHours(parsed);
+                                        }
+                                      }}
+                                      onBlur={() => {
+                                        const parsed = parseInt(studyHoursInput, 10);
+                                        const fallback = weeklyStudyHours ?? 5;
+                                        commitStudyHours(Number.isNaN(parsed) ? fallback : parsed);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          (e.currentTarget as HTMLInputElement).blur();
+                                        }
+                                      }}
+                                      title={
+                                        isEn
+                                          ? 'Weekly study hours (1–40)'
+                                          : 'Horas de estudio por semana (1–40)'
+                                      }
+                                      aria-label={isEn ? 'Weekly study hours' : 'Horas de estudio por semana'}
+                                      className="w-full bg-transparent border-0 p-0 m-0 text-center text-[12px] sm:text-[13px] font-bold text-neutral-900 font-sans [font-variant-numeric:lining-nums_tabular-nums] leading-none focus:outline-none"
+                                    />
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] font-bold text-neutral-900 tabular-nums leading-none">
+                                    {scheduleMetrics.weeklyGoalHours}
+                                  </span>
+                                )}
+                                <span className="text-[10px] font-medium text-neutral-500 leading-none">
+                                  hrs
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Right 2-Column Span: Week Range Selector at Top + Live Spanish Warning / Status */}
+                        <div className="flex flex-col justify-center items-start space-y-2.5 min-w-0 text-left">
+                          <div className="flex items-center justify-start relative" ref={miniCalContainerRef}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsMiniCalendarOpen((prev) => {
+                                  const next = !prev;
+                                  if (next) {
+                                    setMiniCalMonth(
+                                      new Date(currentWeekPeriod.monday.getFullYear(), currentWeekPeriod.monday.getMonth(), 1)
+                                    );
+                                  }
+                                  return next;
+                                });
+                              }}
+                              aria-expanded={isMiniCalendarOpen}
+                              title={
+                                isEn
+                                  ? `Show ${currentWeekPeriod.label} in mini calendar`
+                                  : `Ver ${currentWeekPeriod.label} en el minicalendario`
+                              }
+                              aria-label={
+                                isEn
+                                  ? `Show ${currentWeekPeriod.label} in mini calendar`
+                                  : `Ver ${currentWeekPeriod.label} en el minicalendario`
+                              }
+                              className={`h-[26px] sm:h-[28px] inline-flex items-center justify-center px-3.5 rounded-full border-[1.5px] border-black text-[11.5px] sm:text-[12.5px] font-semibold whitespace-nowrap tabular-nums leading-none transition-all duration-200 active:scale-95 cursor-pointer ${
+                                isMiniCalendarOpen
+                                  ? 'bg-amber-400 text-black'
+                                  : 'bg-white hover:bg-amber-400 text-neutral-900 hover:text-black'
+                              }`}
+                            >
+                              {currentWeekPeriod.label}
+                            </button>
+
+                            {isMiniCalendarOpen && (() => {
+                              const viewYear = miniCalMonth.getFullYear();
+                              const viewMonth = miniCalMonth.getMonth();
+                              const firstOfMonth = new Date(viewYear, viewMonth, 1);
+                              const startDow = firstOfMonth.getDay();
+                              const diffToGridMonday = startDow === 0 ? -6 : 1 - startDow;
+                              const gridStart = new Date(viewYear, viewMonth, 1 + diffToGridMonday);
+                              const days: Date[] = Array.from({ length: 42 }, (_, i) => {
+                                const d = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+                                return d;
+                              });
+                              const basePeriod = getStudentWeekPeriod(0, isEn);
+                              const baseMondayMs = new Date(
+                                basePeriod.monday.getFullYear(),
+                                basePeriod.monday.getMonth(),
+                                basePeriod.monday.getDate()
+                              ).getTime();
+                              const selStartMs = new Date(
+                                currentWeekPeriod.monday.getFullYear(),
+                                currentWeekPeriod.monday.getMonth(),
+                                currentWeekPeriod.monday.getDate()
+                              ).getTime();
+                              const selEndMs = new Date(
+                                currentWeekPeriod.sunday.getFullYear(),
+                                currentWeekPeriod.sunday.getMonth(),
+                                currentWeekPeriod.sunday.getDate()
+                              ).getTime();
+                              const todayNow = new Date();
+                              const todayMs = new Date(todayNow.getFullYear(), todayNow.getMonth(), todayNow.getDate()).getTime();
+                              const monthLabel = `${(isEn ? MONTH_FULL_EN : MONTH_FULL_ES)[viewMonth]} ${viewYear}`;
+                              const dayHeaders = isEn ? MINI_CAL_DAYS_EN : MINI_CAL_DAYS_ES;
+
+                              return (
+                                <div
+                                  role="dialog"
+                                  aria-label={isEn ? 'Select week mini calendar' : 'Minicalendario de semana'}
+                                  className="absolute top-full mt-2 left-0 sm:right-0 sm:left-auto z-40 w-[252px] sm:w-[268px] rounded-2xl bg-white border-[1.5px] border-black shadow-lg p-3 animate-fade-in select-none"
+                                >
+                                  {/* Month Navigation */}
+                                  <div className="flex items-center justify-between gap-2 mb-2.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setMiniCalMonth(new Date(viewYear, viewMonth - 1, 1))}
+                                      className="w-6 h-6 rounded-full border border-black/25 hover:border-black hover:bg-amber-400 text-black flex items-center justify-center transition-colors cursor-pointer"
+                                      aria-label={isEn ? 'Previous month' : 'Mes anterior'}
+                                    >
+                                      <ChevronLeft className="w-3.5 h-3.5 stroke-[2.3]" />
+                                    </button>
+                                    <span className="text-xs font-bold text-neutral-900 font-sans tracking-tight">
+                                      {monthLabel}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setMiniCalMonth(new Date(viewYear, viewMonth + 1, 1))}
+                                      className="w-6 h-6 rounded-full border border-black/25 hover:border-black hover:bg-amber-400 text-black flex items-center justify-center transition-colors cursor-pointer"
+                                      aria-label={isEn ? 'Next month' : 'Mes siguiente'}
+                                    >
+                                      <ChevronRight className="w-3.5 h-3.5 stroke-[2.3]" />
+                                    </button>
+                                  </div>
+
+                                  {/* Weekday Header (Mon–Sun) */}
+                                  <div className="grid grid-cols-7 mb-1">
+                                    {dayHeaders.map((lbl, i) => (
+                                      <span
+                                        key={`${lbl}-${i}`}
+                                        className="text-center text-[10px] font-bold text-neutral-500 py-0.5"
+                                      >
+                                        {lbl}
+                                      </span>
+                                    ))}
+                                  </div>
+
+                                  {/* 6x7 Calendar Days Grid with highlighted active week range */}
+                                  <div className="grid grid-cols-7 gap-y-0.5">
+                                    {days.map((d, i) => {
+                                      const dayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+                                      const inCurrentMonth = d.getMonth() === viewMonth;
+                                      const isInSelectedWeek = dayMs >= selStartMs && dayMs <= selEndMs;
+                                      const isWeekStart = dayMs === selStartMs;
+                                      const isWeekEnd = dayMs === selEndMs;
+                                      const isTodayCell = dayMs === todayMs;
+                                      const dayDow = d.getDay();
+                                      const diffMon = dayDow === 0 ? -6 : 1 - dayDow;
+                                      const rowMondayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate() + diffMon).getTime();
+                                      const targetOffset = Math.round((rowMondayMs - baseMondayMs) / (7 * 24 * 60 * 60 * 1000));
+                                      const isSelectable = targetOffset >= 0;
+
+                                      return (
+                                        <button
+                                          key={`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${i}`}
+                                          type="button"
+                                          disabled={!isSelectable}
+                                          onClick={() => {
+                                            if (!isSelectable) return;
+                                            handleChangeStudentWeek(targetOffset);
+                                          }}
+                                          className={`h-7 w-full text-[11px] font-sans tabular-nums flex items-center justify-center transition-colors ${
+                                            isInSelectedWeek
+                                              ? isWeekStart
+                                                ? 'bg-amber-400 text-black font-bold rounded-l-full'
+                                                : isWeekEnd
+                                                  ? 'bg-amber-400 text-black font-bold rounded-r-full'
+                                                  : 'bg-[#F8ECC0] text-black font-semibold'
+                                              : isSelectable
+                                                ? inCurrentMonth
+                                                  ? 'text-neutral-900 hover:bg-neutral-100 rounded-full cursor-pointer'
+                                                  : 'text-neutral-400 hover:bg-neutral-100 rounded-full cursor-pointer'
+                                                : 'text-neutral-300 cursor-not-allowed'
+                                          } ${isTodayCell && !isInSelectedWeek ? 'ring-1 ring-inset ring-black font-bold' : ''}`}
+                                        >
+                                          {d.getDate()}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+
+                                  {/* Selected Week Footer */}
+                                  <div className="mt-2 pt-2 border-t border-neutral-200 flex items-center justify-between gap-2 text-[11px] text-neutral-700">
+                                    <span className="font-semibold text-neutral-900 tabular-nums">
+                                      {currentWeekPeriod.label}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setIsMiniCalendarOpen(false)}
+                                      className="text-[11px] font-semibold text-neutral-700 hover:text-black underline underline-offset-2 cursor-pointer"
+                                    >
+                                      {isEn ? 'Close' : 'Cerrar'}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                          </div>
+
+                          {scheduleMetrics.overGoalWarningEs ? (
+                            <p
+                              role="alert"
+                              className="text-[10.5pt] font-medium not-italic text-red-700 font-sans leading-snug text-left"
+                            >
+                              {scheduleMetrics.overGoalWarningEs}
+                            </p>
+                          ) : scheduleMetrics.remainingMinutes > 0 ? (
+                            <p className="text-[10.5pt] font-normal not-italic text-neutral-600 font-sans leading-snug text-left">
+                              Faltan {formatHoursSpanishPhrase(scheduleMetrics.remainingMinutes)} para alcanzar tu meta semanal.
+                            </p>
+                          ) : (
+                            <p className="text-[10.5pt] font-medium not-italic text-neutral-800 font-sans leading-snug text-left">
+                              Has cubierto tu meta semanal de estudio.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-2">
@@ -1124,6 +1333,13 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
 
                       if (scheduleOnly) {
                         const isThisRowEditing = isEditingStudentAvail && editingRowDay === dayOfWeek;
+                        const durationMins = calculateWindowDurationMinutes(
+                          row.startTime,
+                          row.endTime,
+                          row.enabled
+                        );
+                        const durationLabel = formatDurationShort(durationMins);
+
                         return (
                           <div
                             key={dayOfWeek}
@@ -1148,7 +1364,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                 ? (isEn ? 'Click row to edit time range' : 'Haz clic en la fila para editar horario')
                                 : undefined
                             }
-                            className={`grid grid-cols-[minmax(100px,1fr)_minmax(102px,auto)_minmax(122px,auto)] sm:grid-cols-[1fr_132px_144px] items-center gap-2 sm:gap-3 px-2.5 py-2.5 text-[11pt] ring-[1.5px] ring-inset ring-transparent hover:ring-black transition-shadow cursor-pointer ${
+                            className={`grid grid-cols-[minmax(92px,1fr)_minmax(96px,1fr)_minmax(118px,1fr)_minmax(56px,0.65fr)] items-center gap-2 sm:gap-3 px-2.5 py-2.5 text-[11pt] ring-[1.5px] ring-inset ring-transparent hover:ring-black transition-shadow cursor-pointer ${
                               idx % 2 === 0 ? 'bg-neutral-100' : 'bg-white'
                             }`}
                           >
@@ -1240,7 +1456,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                     value={row.startTime}
                                     onChange={(e) => updateDayRow(dayOfWeek, { startTime: e.target.value })}
                                     aria-label={isEn ? `${en} start time` : `Hora de inicio ${es}`}
-                                    className="appearance-none bg-transparent border-0 border-b border-amber-500 focus:border-amber-600 focus:outline-none px-0.5 py-0 font-semibold text-amber-600 cursor-pointer tabular-nums leading-normal text-center"
+                                    className="appearance-none bg-transparent border-0 focus:outline-none px-0.5 py-0 font-bold text-amber-600 cursor-pointer tabular-nums leading-normal text-center"
                                   >
                                     {startOptions.map((t) => (
                                       <option key={t} value={t} className="text-neutral-900">
@@ -1248,12 +1464,12 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                       </option>
                                     ))}
                                   </select>
-                                  <span className="text-amber-500 leading-none">–</span>
+                                  <span className="text-amber-600 font-bold leading-none">–</span>
                                   <select
                                     value={row.endTime}
                                     onChange={(e) => updateDayRow(dayOfWeek, { endTime: e.target.value })}
                                     aria-label={isEn ? `${en} end time` : `Hora de fin ${es}`}
-                                    className="appearance-none bg-transparent border-0 border-b border-amber-500 focus:border-amber-600 focus:outline-none px-0.5 py-0 font-semibold text-amber-600 cursor-pointer tabular-nums leading-normal text-center"
+                                    className="appearance-none bg-transparent border-0 focus:outline-none px-0.5 py-0 font-bold text-amber-600 cursor-pointer tabular-nums leading-normal text-center"
                                   >
                                     {endOptions.map((t) => (
                                       <option key={t} value={t} className="text-neutral-900">
@@ -1270,6 +1486,26 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                   <span>{row.endTime}</span>
                                 </div>
                               )
+                            ) : (
+                              <div aria-hidden="true" />
+                            )}
+
+                            {/* Column 4: Duration of available window */}
+                            {row.enabled ? (
+                              <span
+                                className={`justify-self-end text-right tabular-nums whitespace-nowrap leading-none ${
+                                  isThisRowEditing
+                                    ? 'font-bold text-amber-600'
+                                    : 'font-medium text-neutral-700'
+                                }`}
+                                title={
+                                  isEn
+                                    ? `Total available time: ${durationLabel}`
+                                    : `Tiempo disponible total: ${durationLabel}`
+                                }
+                              >
+                                {durationLabel}
+                              </span>
                             ) : (
                               <div aria-hidden="true" />
                             )}
@@ -1356,6 +1592,38 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                         </div>
                       );
                     })}
+                    {scheduleOnly && (() => {
+                      const parsedInputHours = parseInt(studyHoursInput, 10);
+                      const effectiveTargetHours = Math.max(
+                        1,
+                        Math.min(
+                          40,
+                          !Number.isNaN(parsedInputHours) && parsedInputHours > 0
+                            ? parsedInputHours
+                            : (weeklyStudyHours ?? 5)
+                        )
+                      );
+                      const footerMetrics = computeWeeklyScheduleMetrics(
+                        activeScheduleList,
+                        effectiveTargetHours
+                      );
+                      const totalLabel = formatDurationShort(footerMetrics.scheduledMinutes);
+                      return (
+                        <div className="grid grid-cols-[minmax(92px,1fr)_minmax(96px,1fr)_minmax(118px,1fr)_minmax(56px,0.65fr)] items-center gap-2 sm:gap-3 px-2.5 py-2.5 text-[11pt] border-t border-neutral-300 bg-neutral-50">
+                          <span className="col-span-3 font-bold uppercase tracking-wide text-[10.5pt] text-neutral-900 leading-none">
+                            TOTAL SEMANAL
+                          </span>
+                          <span
+                            className={`justify-self-end text-right font-bold tabular-nums whitespace-nowrap leading-none ${
+                              footerMetrics.isOverGoal ? 'text-red-600' : 'text-neutral-900'
+                            }`}
+                            title={`Total semanal programado: ${totalLabel}`}
+                          >
+                            {totalLabel}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })()}

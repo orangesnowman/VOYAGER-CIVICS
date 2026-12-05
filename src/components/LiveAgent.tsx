@@ -7,6 +7,11 @@ import { saveUserProfile, saveOnboardingToFirestore, syncOrMigrateUserOnAuth, sa
 import { conversationMemory } from '../domain/ConversationMemory';
 import { learningProfile } from '../domain/LearningProfile';
 import { parseAndRenderEmojis } from './VoyagerEmoji';
+import {
+  VOYAGER_ASSISTANT_NAVIGATE_EVENT,
+  VOYAGER_ASSISTANT_START_LESSON_EVENT,
+  VoiceAssistantSection,
+} from '../domain/VoyagerVoiceAssistant';
 
 import { ProgressDashboard } from './ProgressDashboard';
 import { RoadmapPanel } from './RoadmapPanel';
@@ -35,14 +40,18 @@ import {
   isNonBillablePrompt,
   buildDiscoverVoyagerWalkthroughPrompt,
 } from '../services/voyagerAccessTracker';
+import { UnifiedLessonDetailCard } from './UnifiedLessonDetailCard';
 import {
   buildVoyagerLiveSystemSnapshot,
+  computeLessonCircleMetrics,
   getMembershipPlanSpec,
   getStoredStudentAccount,
+  normalizeMembershipPlan,
+  NormalizedPlanId,
   VOYAGER_ECOSYSTEM_EVENT,
   VoyagerEcosystemEventDetail,
 } from '../services/voyagerSystemContext';
-import { updateUnifiedAssignmentStatus, UnifiedAssignment, DEMO_ASSIGNMENTS } from '../services/teacherStudentService';
+import { fetchUnifiedStudentAssignments, updateUnifiedAssignmentStatus, UnifiedAssignment, DEMO_ASSIGNMENTS } from '../services/teacherStudentService';
 import { getMasterLessons } from '../data/masterLessonsData';
 import { LessonClassIcon, getLessonIllustrationUrl } from './LessonClassIcon';
 import { AuthModal } from './AuthModal';
@@ -58,7 +67,8 @@ import {
 } from '../domain/LessonGradingSystem';
 import voyagerRobot from '../assets/images/voyager_robot_1783082204380.png';
 import { PointingHandIcon } from './PointingHandIcon';
-import { Mic, MicOff, Plus, Compass, MapPin, Languages, Sparkles, Star, ArrowLeft, ArrowRight, Headphones, AudioLines, MessageSquare, User, Settings, Sliders, ShoppingBag, Globe, Apple, Home, Pause, Play, Square, Info, Shield, ShieldCheck, FileText, Copyright, Bot, Eye, EyeOff, ShoppingCart, Briefcase, BookOpen, Luggage, Rocket, Check, UserCheck, Presentation, MessageSquareText, Plane, Sprout, Flower, TreeDeciduous, GraduationCap, Award, Mail, Menu, X, Power, Clock, Timer, AlarmClock, Trophy, PartyPopper, Target, Volume2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, CheckCircle2, HelpCircle, Send, RotateCw, RotateCcw, ThumbsUp, ThumbsDown, Moon, Sun, Copy, VolumeX, MessageSquarePlus, SendHorizontal, Bookmark, BookmarkCheck, Trash2, Maximize, Minimize, Zap, Activity, Keyboard, LogOut, LogIn, TrendingUp, UserPlus, FolderOpen, Pencil, AlertTriangle } from 'lucide-react';
+import { Mic, MicOff, Plus, Compass, MapPin, Languages, Sparkles, Star, ArrowLeft, ArrowRight, Headphones, AudioLines, MessageSquare, User, Settings, Sliders, ShoppingBag, Globe, Apple, Home, Pause, Play, Square, Info, Shield, ShieldCheck, FileText, Copyright, Bot, Eye, EyeOff, ShoppingCart, Briefcase, BookOpen, Luggage, Rocket, Check, UserCheck, Presentation, MessageSquareText, Plane, Sprout, Flower, TreeDeciduous, GraduationCap, Award, Mail, Menu, X, Power, Clock, Timer, AlarmClock, Trophy, PartyPopper, Target, Volume2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, CheckCircle2, HelpCircle, Send, RotateCw, RotateCcw, ThumbsUp, ThumbsDown, Moon, Sun, Copy, VolumeX, MessageSquarePlus, SendHorizontal, Bookmark, BookmarkCheck, Trash2, Maximize, Minimize, Zap, Activity, Keyboard, LogOut, LogIn, TrendingUp, UserPlus, Folder, FolderOpen, Pencil, CircleDollarSign, FileBadge, PieChart, Calendar, LayoutGrid } from 'lucide-react';
+import { WarningExclamationIcon } from './WarningExclamationIcon';
 
 import { ChatMessage, Lead, TravelDestination, PronunciationFeedbackEvent, ConversationEvent } from './LiveAgentTypes';
 import { TRAVEL_PRESETS } from './TravelPresets';
@@ -1625,8 +1635,25 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
    const handleProfileUpdate = () => {
      setProfileUpdateTrigger(prev => prev + 1);
    };
+   const handleEcosystemChange = (event: Event) => {
+     const detail = (event as CustomEvent<VoyagerEcosystemEventDetail>).detail;
+     if (!detail || detail.kind === 'plan_changed' || detail.kind === 'profile_updated') {
+       setProfileUpdateTrigger(prev => prev + 1);
+     }
+   };
+   const handleStorageChange = (event: StorageEvent) => {
+     if (!event.key || event.key === 'voyager_user_account') {
+       setProfileUpdateTrigger(prev => prev + 1);
+     }
+   };
    window.addEventListener('voyager_profile_updated', handleProfileUpdate);
-   return () => window.removeEventListener('voyager_profile_updated', handleProfileUpdate);
+   window.addEventListener(VOYAGER_ECOSYSTEM_EVENT, handleEcosystemChange);
+   window.addEventListener('storage', handleStorageChange);
+   return () => {
+     window.removeEventListener('voyager_profile_updated', handleProfileUpdate);
+     window.removeEventListener(VOYAGER_ECOSYSTEM_EVENT, handleEcosystemChange);
+     window.removeEventListener('storage', handleStorageChange);
+   };
  }, []);
 
  const [isDarkMode, setIsDarkMode] = useState(true);
@@ -1637,6 +1664,17 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
  const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
  const [isPassportModeMenuOpen, setIsPassportModeMenuOpen] = useState(false);
  const [isConversationalMenuOpen, setIsConversationalMenuOpen] = useState(false);
+ const [myLessonsMenuFilter, setMyLessonsMenuFilter] = useState<'all' | 'teacher' | 'voyager' | 'student'>('all');
+ const [myLessonsMenuAssignments, setMyLessonsMenuAssignments] = useState<UnifiedAssignment[]>(DEMO_ASSIGNMENTS);
+ const [myLessonsMenuActiveSaved, setMyLessonsMenuActiveSaved] = useState<any[]>(() => {
+   if (typeof window === 'undefined') return [];
+   try {
+     const saved = localStorage.getItem('voyager_active_lessons');
+     return saved ? JSON.parse(saved) : [];
+   } catch {
+     return [];
+   }
+ });
  const [isInputActionsMenuOpen, setIsInputActionsMenuOpen] = useState(false);
  const [activeScenarioId, setActiveScenarioId] = useState<string | null>('open');
  const [lastUserVoiceTranscription, setLastUserVoiceTranscription] = useState<string>('');
@@ -1769,6 +1807,95 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
     } catch (e) {}
     return null;
   });
+
+  const [isViewingClassDescription, setIsViewingClassDescription] = useState<boolean>(false);
+
+  const readLessonProgressMap = useCallback((): Record<string, { accumulatedActiveSeconds: number; progressPercentage: number; updatedAt: string }> => {
+    try {
+      const raw = localStorage.getItem('voyager_lesson_progress_map');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (e) {}
+    return {};
+  }, []);
+
+  const persistPerLessonProgress = useCallback((lessonId: string, elapsedSecs: number, progressPct: number) => {
+    if (!lessonId) return;
+    const safeSecs = Math.max(0, Math.round(elapsedSecs));
+    const safePct = Math.max(0, Math.min(100, Math.round(progressPct)));
+    try {
+      const map = readLessonProgressMap();
+      const prevEntry = map[lessonId];
+      map[lessonId] = {
+        accumulatedActiveSeconds: safeSecs,
+        progressPercentage: safePct,
+        updatedAt: new Date().toISOString()
+      };
+      localStorage.setItem('voyager_lesson_progress_map', JSON.stringify(map));
+
+      const currentStored = localStorage.getItem('voyager_current_guided_lesson');
+      if (currentStored) {
+        const parsed = JSON.parse(currentStored);
+        if (parsed && parsed.id === lessonId) {
+          parsed.accumulatedActiveSeconds = safeSecs;
+          parsed.progressPercentage = safePct;
+          localStorage.setItem('voyager_current_guided_lesson', JSON.stringify(parsed));
+        }
+      }
+
+      const activeRaw = localStorage.getItem('voyager_active_lessons');
+      if (activeRaw) {
+        const activeList = JSON.parse(activeRaw);
+        if (Array.isArray(activeList)) {
+          let pctChanged = false;
+          const updatedList = activeList.map((item: any) => {
+            if (item && (item.lessonId === lessonId || item.id === lessonId || item.id === `active-${lessonId}`)) {
+              if ((item.progressPercentage || 0) !== safePct) pctChanged = true;
+              return {
+                ...item,
+                accumulatedActiveSeconds: safeSecs,
+                progressPercentage: safePct,
+                status: safePct >= 100 ? 'completed' : 'in_progress'
+              };
+            }
+            return item;
+          });
+          localStorage.setItem('voyager_active_lessons', JSON.stringify(updatedList));
+          if (pctChanged || (prevEntry?.progressPercentage ?? -1) !== safePct) {
+            window.dispatchEvent(new Event('voyager_active_lessons_updated'));
+          }
+        }
+      }
+    } catch (e) {}
+  }, [readLessonProgressMap]);
+
+  const [lessonElapsedSeconds, setLessonElapsedSeconds] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('voyager_current_guided_lesson');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && parsed.id) {
+          const totalSecs = Math.max(60, (parsed.estimatedMinutes || 60) * 60);
+          const mapRaw = localStorage.getItem('voyager_lesson_progress_map');
+          if (mapRaw) {
+            const map = JSON.parse(mapRaw);
+            if (map && map[parsed.id] && typeof map[parsed.id].accumulatedActiveSeconds === 'number') {
+              return Math.min(totalSecs, Math.max(0, map[parsed.id].accumulatedActiveSeconds));
+            }
+          }
+          const pct = Math.max(0, Math.min(100, Number(parsed.progressPercentage) || 0));
+          return pct > 0 ? Math.round((pct / 100) * totalSecs) : 0;
+        }
+      }
+    } catch (e) {}
+    return 0;
+  });
+
+  useEffect(() => {
+    setIsViewingClassDescription(false);
+  }, [activeGuidedLesson?.id, rightPanelTab]);
 
   const [inputText, setInputText] = useState<string>('');
   const [isTtsSpeaking, setIsTtsSpeaking] = useState<boolean>(false);
@@ -2549,12 +2676,18 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
     const guestName = selectedLang === 'EN' ? 'Guest' : 'Invitado';
     setUserName(guestName);
     setUserEmail('');
-    saveUserProfile(auth.currentUser?.uid || '', {
+    const guestProfile = {
       name: guestName,
       email: '',
       provider: 'Guest',
+      plan: 'FREE' as const,
       onboardingCompleted: true
-    });
+    };
+    saveUserProfile(auth.currentUser?.uid || '', guestProfile);
+    try {
+      localStorage.setItem('voyager_user_account', JSON.stringify(guestProfile));
+      window.dispatchEvent(new Event('voyager_profile_updated'));
+    } catch (e) {}
     setAuthModalMode(null);
     setOnboardingStep(0);
     setRightPanelTab('roadmap');
@@ -2918,31 +3051,26 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
       lesson.id,
       lesson.title,
       messages,
-      secondsElapsed,
-      lesson.estimatedMinutes || 20
+      lessonElapsedSeconds,
+      lesson.estimatedMinutes || 60
     );
-    if (progression.progressPercentage !== lesson.progressPercentage) {
-      setActiveGuidedLesson(prev => prev ? { 
+    const totalSecs = Math.max(60, (lesson.estimatedMinutes || 60) * 60);
+    const timePct = Math.min(100, Math.round((lessonElapsedSeconds / totalSecs) * 100));
+    const nextProgressPct = Math.min(100, Math.max(lesson.progressPercentage || 0, progression.progressPercentage, timePct));
+    if (nextProgressPct !== lesson.progressPercentage) {
+      setActiveGuidedLesson(prev => prev && prev.id === lesson.id ? { 
         ...prev, 
-        progressPercentage: progression.progressPercentage,
-        accumulatedActiveSeconds: secondsElapsed
+        progressPercentage: nextProgressPct,
+        accumulatedActiveSeconds: lessonElapsedSeconds
       } : prev);
-      try {
-        const stored = localStorage.getItem('voyager_current_guided_lesson');
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          parsed.progressPercentage = progression.progressPercentage;
-          parsed.accumulatedActiveSeconds = secondsElapsed;
-          localStorage.setItem('voyager_current_guided_lesson', JSON.stringify(parsed));
-        }
-      } catch (e) {}
+      persistPerLessonProgress(lesson.id, lessonElapsedSeconds, nextProgressPct);
 
       // Keep assignment progress percentage in sync
-      if (lesson.rawAssignment && progression.progressPercentage > (lesson.rawAssignment.progressPercentage || 0)) {
+      if (lesson.rawAssignment && nextProgressPct > (lesson.rawAssignment.progressPercentage || 0)) {
         updateUnifiedAssignmentStatus(
           lesson.rawAssignment,
-          progression.progressPercentage >= 100 ? 'COMPLETED' : 'IN_PROGRESS',
-          progression.progressPercentage
+          nextProgressPct >= 100 ? 'COMPLETED' : 'IN_PROGRESS',
+          nextProgressPct
         ).catch(() => {});
       }
     }
@@ -2950,7 +3078,7 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
     if (progression.isReadyForEvaluation) {
       triggerAutomaticLessonEvaluation(lesson, messages);
     }
-  }, [secondsElapsed, triggerAutomaticLessonEvaluation]);
+  }, [lessonElapsedSeconds, persistPerLessonProgress, triggerAutomaticLessonEvaluation]);
 
   // Automatically track progression and trigger natural lesson evaluation
   useEffect(() => {
@@ -2958,25 +3086,24 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
     checkAndTriggerProgression(activeGuidedLesson, chatMessages);
   }, [activeGuidedLesson, chatMessages, checkAndTriggerProgression]);
 
-  // Periodically persist active learning seconds to prevent data loss on refresh/disconnect
+  // Independent per-lesson 1-second timer (only ticks while actively studying THIS lesson in chat)
   useEffect(() => {
-    if (!activeGuidedLesson || secondsElapsed <= 0) return;
-    try {
-      const stored = localStorage.getItem('voyager_current_guided_lesson');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        parsed.accumulatedActiveSeconds = secondsElapsed;
-        localStorage.setItem('voyager_current_guided_lesson', JSON.stringify(parsed));
-      }
-    } catch (e) {}
-  }, [activeGuidedLesson, secondsElapsed]);
+    if (!hasClickedConnect || isPaused || rightPanelTab !== 'chat' || !activeGuidedLesson?.id) return;
+    const totalSecs = Math.max(60, (activeGuidedLesson.estimatedMinutes || 60) * 60);
+    const intervalId = window.setInterval(() => {
+      setLessonElapsedSeconds(prev => (prev < totalSecs ? prev + 1 : totalSecs));
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [hasClickedConnect, isPaused, rightPanelTab, activeGuidedLesson?.id, activeGuidedLesson?.estimatedMinutes]);
 
-  // Restore accumulated active seconds across refreshes and disconnections
+  // Persist per-lesson elapsed seconds & progress without polluting other lessons
   useEffect(() => {
-    if (activeGuidedLesson?.accumulatedActiveSeconds && activeGuidedLesson.accumulatedActiveSeconds > 0 && secondsElapsed === 0) {
-      setSecondsElapsed(activeGuidedLesson.accumulatedActiveSeconds);
-    }
-  }, [activeGuidedLesson, setSecondsElapsed, secondsElapsed]);
+    if (!activeGuidedLesson?.id) return;
+    const totalSecs = Math.max(60, (activeGuidedLesson.estimatedMinutes || 60) * 60);
+    const timePct = Math.min(100, Math.round((lessonElapsedSeconds / totalSecs) * 100));
+    const combinedPct = Math.min(100, Math.max(0, activeGuidedLesson.progressPercentage || 0, timePct));
+    persistPerLessonProgress(activeGuidedLesson.id, lessonElapsedSeconds, combinedPct);
+  }, [activeGuidedLesson?.id, activeGuidedLesson?.estimatedMinutes, activeGuidedLesson?.progressPercentage, lessonElapsedSeconds, persistPerLessonProgress]);
 
   const handleRepeatLesson = useCallback((lessonId: string) => {
     setLastEvaluatedLessonKey(null);
@@ -2992,14 +3119,16 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
         timeMs: Date.now()
       }
     ]);
-    setSecondsElapsed(0);
+    setLessonElapsedSeconds(0);
+    setActiveGuidedLesson(prev => prev ? { ...prev, progressPercentage: 0, accumulatedActiveSeconds: 0 } : prev);
+    persistPerLessonProgress(lessonId, 0, 0);
 
     voyagerVoice.speak(shortIntro, {
       isConnected,
       sendLiveText: sendText,
       lang: selectedLang
     });
-  }, [selectedLang, setChatMessages, setSecondsElapsed]);
+  }, [selectedLang, setChatMessages, persistPerLessonProgress, isConnected, sendText]);
 
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(() => auth.currentUser);
 
@@ -3023,6 +3152,49 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
       setAdminImgError(false);
     }
   }, [adminPhotoUrl]);
+
+  // Keep Passport "Mis Lecciones" popover synced with Teacher, Voyager, and Student lessons
+  useEffect(() => {
+    let cancelled = false;
+    const syncMyLessonsMenu = async () => {
+      try {
+        const storedProfile = getLocalProfileCache() as any;
+        const studentId = storedProfile?.studentId || authUser?.uid || 'STU-001';
+        const studentEmail = authUser?.email || userEmail || 'theorangesnowman@gmail.com';
+        const res = await fetchUnifiedStudentAssignments(studentId, studentEmail);
+        if (!cancelled) {
+          setMyLessonsMenuAssignments(
+            res.assignments && res.assignments.length > 0 ? res.assignments : DEMO_ASSIGNMENTS
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setMyLessonsMenuAssignments(DEMO_ASSIGNMENTS);
+        }
+      }
+      if (typeof window !== 'undefined' && !cancelled) {
+        try {
+          const saved = localStorage.getItem('voyager_active_lessons');
+          setMyLessonsMenuActiveSaved(saved ? JSON.parse(saved) : []);
+        } catch {
+          setMyLessonsMenuActiveSaved([]);
+        }
+      }
+    };
+
+    syncMyLessonsMenu();
+    window.addEventListener('voyager_assignments_updated', syncMyLessonsMenu);
+    window.addEventListener('voyager_active_lessons_updated', syncMyLessonsMenu);
+    window.addEventListener(VOYAGER_ECOSYSTEM_EVENT, syncMyLessonsMenu);
+    window.addEventListener('storage', syncMyLessonsMenu);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('voyager_assignments_updated', syncMyLessonsMenu);
+      window.removeEventListener('voyager_active_lessons_updated', syncMyLessonsMenu);
+      window.removeEventListener(VOYAGER_ECOSYSTEM_EVENT, syncMyLessonsMenu);
+      window.removeEventListener('storage', syncMyLessonsMenu);
+    };
+  }, [authUser?.uid, authUser?.email, userEmail, isConversationalMenuOpen]);
 
   const isLoggedIn = useMemo(() => {
     return Boolean(authUser || auth.currentUser);
@@ -3227,7 +3399,7 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
       return selectedLang === 'EN' ? 'SCENARIOS' : 'ESCENARIOS';
     }
     if (rightPanelTab === 'chat') {
-      return selectedLang === 'EN' ? 'CONVERSATION' : 'CONVERSACIÓN';
+      return selectedLang === 'EN' ? 'CHATS' : 'CHARLAS';
     }
     if (rightPanelTab === 'home' || activeScenarioId === 'open' || activeScenarioId === 'charla') {
       return 'CHARLAS';
@@ -3910,13 +4082,54 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
     setIsNonBillableSession(isNonBillableLessonId(lessonId));
     stopPlayback();
 
+    // Save outgoing lesson's own progress before switching to another lesson
+    if (activeGuidedLesson?.id && activeGuidedLesson.id !== lessonId) {
+      const outgoingTotalSecs = Math.max(60, (activeGuidedLesson.estimatedMinutes || 60) * 60);
+      const outgoingTimePct = Math.min(100, Math.round((lessonElapsedSeconds / outgoingTotalSecs) * 100));
+      const outgoingPct = Math.min(100, Math.max(0, activeGuidedLesson.progressPercentage || 0, outgoingTimePct));
+      persistPerLessonProgress(activeGuidedLesson.id, lessonElapsedSeconds, outgoingPct);
+    }
+
     const lessonTitle = lesson.title || (selectedLang === 'EN' ? 'Job Interview Simulation — STAR Method' : 'Simulación de entrevista de trabajo — Método STAR');
     const category = lesson.category || (selectedLang === 'EN' ? 'Career & Business' : 'Negocios y Carrera');
     const level = lesson.level || 'B2';
     const estimatedMinutes = Math.max(60, lesson.estimatedMinutes || 60);
+    const totalLessonSecs = estimatedMinutes * 60;
     const objective = lesson.objective || lesson.instructions || '';
-    // Genuinely new lessons start at 0% unless verified prior assignment completion exists
-    const initialProgress = assignment?.status === 'COMPLETED' ? 100 : (assignment?.progressPercentage && assignment.progressPercentage > 0 ? assignment.progressPercentage : 0);
+
+    // Restore THIS particular lesson's own progress and elapsed seconds (never inherit another lesson's or global session's time)
+    const progressMap = readLessonProgressMap();
+    const savedMapEntry = progressMap[lessonId];
+    let savedActiveEntry: any = null;
+    try {
+      const activeRaw = localStorage.getItem('voyager_active_lessons');
+      const parsedActive = activeRaw ? JSON.parse(activeRaw) : [];
+      if (Array.isArray(parsedActive)) {
+        savedActiveEntry = parsedActive.find((l: any) => l && (l.lessonId === lessonId || l.id === lessonId || l.id === `active-${lessonId}`));
+      }
+    } catch (e) {}
+
+    const assignmentProgress = assignment?.status === 'COMPLETED'
+      ? 100
+      : (assignment?.progressPercentage && assignment.progressPercentage > 0 ? assignment.progressPercentage : 0);
+    const lessonPropProgress = typeof lesson.progressPercentage === 'number' && lesson.progressPercentage > 0
+      ? lesson.progressPercentage
+      : 0;
+    const initialProgress = Math.min(
+      100,
+      Math.max(
+        0,
+        savedMapEntry?.progressPercentage || 0,
+        savedActiveEntry?.progressPercentage || 0,
+        assignmentProgress,
+        lessonPropProgress
+      )
+    );
+    const initialElapsedSeconds = typeof savedMapEntry?.accumulatedActiveSeconds === 'number'
+      ? Math.min(totalLessonSecs, Math.max(0, savedMapEntry.accumulatedActiveSeconds))
+      : (typeof savedActiveEntry?.accumulatedActiveSeconds === 'number' && savedActiveEntry.accumulatedActiveSeconds > 0
+          ? Math.min(totalLessonSecs, Math.max(0, savedActiveEntry.accumulatedActiveSeconds))
+          : (initialProgress > 0 ? Math.round((initialProgress / 100) * totalLessonSecs) : 0));
 
     const isStarInterview = lessonId === 'cat-job-interview' || lessonTitle.toLowerCase().includes('star');
     const displayLessonTitle = isStarInterview
@@ -3969,17 +4182,19 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
       assignedBy: resolvedAssignedBy,
       origin: resolvedOrigin,
       progressPercentage: initialProgress,
+      accumulatedActiveSeconds: initialElapsedSeconds,
       assignmentId: assignment?.id,
       rawAssignment: assignment,
       startedAt: new Date().toISOString()
     };
 
+    setLessonElapsedSeconds(initialElapsedSeconds);
     setActiveGuidedLesson(guidedState);
     try {
       localStorage.setItem('voyager_current_guided_lesson', JSON.stringify(guidedState));
     } catch (e) {}
 
-    // Update active lessons in localStorage without injecting artificial progress
+    // Update active lessons in localStorage preserving this lesson's own progress & elapsed seconds
     try {
       const activeRaw = localStorage.getItem('voyager_active_lessons');
       const currentActive = activeRaw ? JSON.parse(activeRaw) : [];
@@ -3994,13 +4209,15 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
           estimatedMinutes,
           objective: effectiveObjective,
           scenario: category,
-          status: 'in_progress',
+          status: initialProgress >= 100 ? 'completed' : 'in_progress',
           progressPercentage: initialProgress,
+          accumulatedActiveSeconds: initialElapsedSeconds,
           startedAt: new Date().toISOString()
         },
-        ...currentActive.filter((l: any) => l.lessonId !== lessonId && l.id !== lessonId)
+        ...currentActive.filter((l: any) => l.lessonId !== lessonId && l.id !== lessonId && l.id !== `active-${lessonId}`)
       ];
       localStorage.setItem('voyager_active_lessons', JSON.stringify(updated));
+      persistPerLessonProgress(lessonId, initialElapsedSeconds, initialProgress);
       window.dispatchEvent(new Event('voyager_active_lessons_updated'));
     } catch (e) {}
 
@@ -4042,13 +4259,14 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
     // Ensure any stray browser audio is silenced; Gemini Live Puck voice handles spoken lesson audio
     voyagerVoice.silenceAll();
 
-    // Notify connected Gemini Live session of the active lesson instructions
-    if (isConnected) {
-      sendText(`[LESSON_CONTEXT: Selected lesson is "${displayLessonTitle}". Level: ${level}. Objective: ${effectiveObjective}. Act as an expert American English tutor conducting this lesson and guide the student through the required exercises.]`);
+    // Notify connected (and active/unpaused) Gemini Live session with full strict lesson instructions
+    if (isConnected && !isPaused) {
+      const strictLessonPrompt = ConversationModePolicy.getLessonSystemInstructions(guidedState, selectedLang);
+      sendText(`${strictLessonPrompt}\n\n[IMMEDIATE ACTION: The student just entered "${displayLessonTitle}". Do NOT engage in casual small talk. Immediately lead the class by speaking this focused opening question or an equivalent direct exercise prompt for "${displayLessonTitle}": "${shortIntroduction}"]`);
     }
 
     triggerToast(selectedLang === 'EN' ? `📖 Lesson Loaded: "${displayLessonTitle}"` : `📖 Lección Cargada: "${displayLessonTitle}"`);
-  }, [selectedLang, isConnected, sendText, setChatMessages]);
+  }, [selectedLang, isConnected, isPaused, sendText, setChatMessages, activeGuidedLesson, lessonElapsedSeconds, persistPerLessonProgress, readLessonProgressMap]);
 
   const handleExitGuidedLesson = useCallback(() => {
     setActiveGuidedLesson(null);
@@ -4372,24 +4590,26 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
  let animationFrameId: number;
  let time = 0;
 
- // Initialize 1400 ring particles concentrated in a band (yellow cab)
- const numParticles = 1400;
- const particles: { angle: number; r: number; speed: number; pulsePhase: number; size: number }[] = [];
+ // Initialize 2200 golden dust particles with area-uniform disc coordinates for complete filled circular field
+ const numParticles = 2200;
+ const particles: { angle: number; r: number; discFrac: number; speed: number; pulsePhase: number; size: number }[] = [];
 
  for (let i = 0; i < numParticles; i++) {
  particles.push({
  angle: Math.random() * 2 * Math.PI,
- // Bell-curve concentration around radius 64 (100 * 1.15)
+ // Bell-curve concentration around radius 64 (100 * 1.15) for non-passport canvases
  r: 86 + Math.random() * 34 + (Math.random() - 0.5) * 14,
+ // Area-uniform radial coordinate [0..1] filling the entire circle including center behind the eagle
+ discFrac: Math.sqrt(Math.random()),
  speed: (Math.random() * 0.004 + 0.001) * (Math.random() < 0.5 ? 1 : -1),
  pulsePhase: Math.random() * 2 * Math.PI,
  size: (0.6 + Math.random() * 1.4) * 1.25
  });
  }
 
- // Initialize orbiting circles (moons) rotating around the oval
- const numOrbiters = 8;
- const orbiters: { angle: number; speed: number; rx: number; ry: number; size: number; alpha: number }[] = [];
+ // Initialize orbiting circles (moons / golden bokeh flares) distributed across the full circular area
+ const numOrbiters = 10;
+ const orbiters: { angle: number; speed: number; rx: number; ry: number; discFrac: number; size: number; alpha: number }[] = [];
  for (let i = 0; i < numOrbiters; i++) {
  let rxFactor = 1.1 + (i % 3) * 0.08;
  let ryFactor = 1.1 + (i % 3) * 0.08;
@@ -4398,6 +4618,7 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
  speed: (0.007 + (i % 3) * 0.005) * (i % 2 === 0 ? 1 : -1),
  rx: 103 * rxFactor,
  ry: 103 * ryFactor,
+ discFrac: Math.sqrt((i + 0.35) / numOrbiters) * 0.88,
  size: (1.8 + (i % 4) * 0.6) * 1.25,
  alpha: 0.55 + (i % 3) * 0.12
  });
@@ -4434,27 +4655,26 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
  ctx.shadowColor = 'transparent';
 
  if (isPassportCircle) {
-   // Thick, unbroken 360-degree circular golden sparkle halo expanded to fit the larger eagle
+   // Complete, filled 360-degree circular golden particle field behind the foreground Voyager eagle emblem
    const minDim = Math.min(width, height);
-   const rBase = minDim * 0.36;
    const circleCy = centerY;
    const volBoost = Math.min(currentVolume, 80) * 0.12 * scale;
 
-   // Soft ring-shaped ambient golden aura fading completely to transparent before canvas edges (zero hard edge)
-   const ringOuter = Math.min(minDim * 0.495, rBase + 54 * scale + volBoost);
-   const ringInner = Math.max(10, rBase - 62 * scale);
-   const ringGrad = ctx.createRadialGradient(centerX, circleCy, ringInner, centerX, circleCy, ringOuter);
-   ringGrad.addColorStop(0, 'rgba(255, 200, 45, 0)');
-   ringGrad.addColorStop(0.32, paused ? 'rgba(245, 180, 28, 0.14)' : 'rgba(255, 198, 42, 0.24)');
-   ringGrad.addColorStop(0.56, paused ? 'rgba(245, 180, 28, 0.12)' : 'rgba(255, 196, 38, 0.22)');
-   ringGrad.addColorStop(0.82, paused ? 'rgba(245, 180, 28, 0.04)' : 'rgba(255, 190, 32, 0.08)');
-   ringGrad.addColorStop(1, 'rgba(255, 190, 32, 0)');
-   ctx.fillStyle = ringGrad;
+   // Full circular ambient golden glow extending smoothly from center behind the eagle to transparent outer edge
+   const fieldOuter = Math.min(minDim * 0.495, minDim * 0.475 + volBoost);
+   const discGrad = ctx.createRadialGradient(centerX, circleCy, 0, centerX, circleCy, fieldOuter);
+   discGrad.addColorStop(0, paused ? 'rgba(245, 184, 30, 0.22)' : 'rgba(255, 202, 46, 0.30)');
+   discGrad.addColorStop(0.45, paused ? 'rgba(245, 182, 28, 0.17)' : 'rgba(255, 198, 42, 0.24)');
+   discGrad.addColorStop(0.74, paused ? 'rgba(245, 180, 28, 0.09)' : 'rgba(255, 194, 36, 0.14)');
+   discGrad.addColorStop(0.91, paused ? 'rgba(245, 180, 28, 0.03)' : 'rgba(255, 190, 32, 0.045)');
+   discGrad.addColorStop(1, 'rgba(255, 190, 32, 0)');
+   ctx.fillStyle = discGrad;
    ctx.beginPath();
-   ctx.arc(centerX, circleCy, ringOuter, 0, 2 * Math.PI);
+   ctx.arc(centerX, circleCy, fieldOuter, 0, 2 * Math.PI);
    ctx.fill();
 
-   // Thick circular band of sparkling gold & white-gold dust particles around the eagle
+   // Filled circular field of sparkling gold & white-gold dust particles across the entire disc
+   const maxFieldR = minDim * 0.478;
    for (let i = 0; i < numParticles; i++) {
      const p = particles[i];
      if (!paused) {
@@ -4463,20 +4683,18 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
        p.pulsePhase += 0.025;
      }
 
-     // Wide radial band (~2x thicker circle framing the full eagle cleanly)
-     const bandOffset = (p.r - 103) * 1.65;
-     const radialJitter = !paused ? Math.sin(p.pulsePhase + time * 0.045) * (1.8 + currentVolume * 0.08) : 0;
-     const volumeJitter = !paused ? (Math.random() - 0.5) * (currentVolume * 0.45) : 0;
-     const rawR = rBase + (bandOffset + radialJitter + volumeJitter) * scale;
-     const clampedR = Math.min(minDim * 0.48, Math.max(minDim * 0.23, rawR));
+     const baseR = p.discFrac * maxFieldR;
+     const radialJitter = !paused ? Math.sin(p.pulsePhase + time * 0.045) * (1.8 + currentVolume * 0.08) * scale : 0;
+     const volumeJitter = !paused ? (Math.random() - 0.5) * (currentVolume * 0.4) * scale : 0;
+     const finalR = Math.min(minDim * 0.485, Math.max(0, baseR + radialJitter + volumeJitter));
 
-     const px = centerX + Math.cos(p.angle) * clampedR;
-     const py = circleCy + Math.sin(p.angle) * clampedR;
+     const px = centerX + Math.cos(p.angle) * finalR;
+     const py = circleCy + Math.sin(p.angle) * finalR;
 
-     // Smooth density falloff near outer edge of the thick band
-     const edgeFade = clampedR > minDim * 0.435 ? Math.max(0.15, (minDim * 0.485 - clampedR) / (minDim * 0.05)) : 1;
-     const twinkle = 0.42 + Math.sin(p.pulsePhase + i * 1.3) * 0.30 + Math.random() * 0.28;
-     const opacity = (paused ? 0.45 : Math.min(1, twinkle)) * edgeFade;
+     // Smooth feathered density falloff near outer circular boundary
+     const edgeFade = finalR > minDim * 0.415 ? Math.max(0.12, (minDim * 0.488 - finalR) / (minDim * 0.073)) : 1;
+     const twinkle = 0.44 + Math.sin(p.pulsePhase + i * 1.3) * 0.30 + Math.random() * 0.28;
+     const opacity = (paused ? 0.54 : Math.min(1, twinkle)) * edgeFade;
      const isWhiteGold = i % 6 === 0;
      const dotR = p.size * 0.66 * scale;
 
@@ -4485,30 +4703,6 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
      ctx.fillStyle = isWhiteGold
        ? `rgba(255, 250, 215, ${opacity})`
        : `rgba(255, 206, 48, ${opacity})`;
-     ctx.fill();
-   }
-
-   // Bright golden bokeh stars glinting around the thick circular band
-   for (let i = 0; i < numOrbiters; i++) {
-     const orb = orbiters[i];
-     if (!paused) {
-       const speedMultiplier = 0.75 + currentVolume * 0.06;
-       orb.angle += orb.speed * speedMultiplier;
-     }
-
-     const radialJitter = !paused ? (Math.random() - 0.5) * (currentVolume * 0.25) * scale : 0;
-     const offsetFactor = 0.88 + (i % 3) * 0.11;
-     const ox = centerX + Math.cos(orb.angle) * (rBase * offsetFactor + radialJitter);
-     const oy = circleCy + Math.sin(orb.angle) * (rBase * offsetFactor + radialJitter);
-     const flareR = orb.size * 1.05 * scale;
-
-     const flareGrad = ctx.createRadialGradient(ox, oy, 0, ox, oy, flareR * 3.2);
-     flareGrad.addColorStop(0, `rgba(255, 252, 230, ${paused ? 0.65 : 0.95})`);
-     flareGrad.addColorStop(0.35, `rgba(255, 210, 60, ${paused ? 0.38 : 0.65})`);
-     flareGrad.addColorStop(1, 'rgba(255, 190, 20, 0)');
-     ctx.fillStyle = flareGrad;
-     ctx.beginPath();
-     ctx.arc(ox, oy, flareR * 3.2, 0, 2 * Math.PI);
      ctx.fill();
    }
  } else {
@@ -4859,14 +5053,18 @@ Acción inmediata: Saluda al estudiante en voz alta con tu voz natural de Voyage
  // Restore active conversation mode prompt
  const activeMode = isAdaptiveMode ? 'ADAPTIVE' : isEnglishOnlyMode ? 'AMERICAN_ENGLISH' : isSpanishOnlyMode ? 'SPANISH' : isBilingualMode ? 'BILINGUAL' : isTranslateMode ? 'LIVE_TRANSLATOR' : isListenOnly ? 'LISTEN_ONLY' : 'ADAPTIVE';
  const restorePrompt = ConversationModePolicy.getDynamicModeSwitchPrompt(activeMode);
- if (restorePrompt) {
- sendText(restorePrompt);
+ if (rightPanelTab === 'chat' && activeGuidedLesson) {
+   const lessonLockPrompt = ConversationModePolicy.getLessonSystemInstructions(activeGuidedLesson, selectedLang);
+   sendText(`${restorePrompt ? `${restorePrompt}\n\n` : ''}${lessonLockPrompt}`);
+ } else {
+   if (restorePrompt) {
+     sendText(restorePrompt);
+   }
+   // Speak transition welcome only for general conversations (never overwrite an active guided lesson)
+   setTimeout(() => {
+     sendText(`[SYSTEM INSTRUCTION: Please speak aloud the following message in your natural voice. Do not write any text in the transcript or chat, just speak this message: "${speech}"]`);
+   }, 1000);
  }
- 
- // Speak transition welcome
- setTimeout(() => {
- sendText(`[SYSTEM INSTRUCTION: Please speak aloud the following message in your natural voice. Do not write any text in the transcript or chat, just speak this message: "${speech}"]`);
- }, 1000);
  }
  } else if (rightPanelTab === 'shopping' && lastVisitedTabRef.current !== 'shopping') {
  if (!hasVisitedShopping) {
@@ -5669,127 +5867,309 @@ ${greetingPrompt}`;
  ? "w-9 h-9 rounded-full border-[1.5pt] border-red-600 text-red-600 hover:bg-red-600 hover:text-white flex items-center justify-center transition-all duration-300 cursor-pointer active:scale-95 bg-transparent"
  : "w-9 h-9 rounded-full border-[1.5pt] border-black/40 text-black/40 hover:bg-red-600 hover:text-white hover:border-red-600 flex items-center justify-center transition-all duration-300 cursor-pointer active:scale-95 bg-transparent";
 
-  const renderConversationalMenuContent = () => (
-    <div className="w-72 sm:w-80 bg-[#08152E]/95 backdrop-blur-xl border border-slate-600/60 rounded-2xl p-3 shadow-2xl animate-fade-in flex flex-col text-white text-left z-50">
-      {/* Header Title */}
-      <div className="px-2 py-1 mb-2 flex items-center justify-between border-b border-white/10 pb-2">
-        <span className="text-[15px] font-semibold text-white tracking-wide">
-          {selectedLang === 'EN' ? 'Conversational Menu' : 'Menú Conversacional'}
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            setIsConversationalMenuOpen(false);
-            setIsPassportModeMenuOpen(false);
-            setIsInputActionsMenuOpen(false);
-          }}
-          className="text-white/60 hover:text-white transition-colors cursor-pointer p-1 rounded-full hover:bg-white/10"
+  const handleToggleMyLessonsOverlay = useCallback(() => {
+    setIsConversationalMenuOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        stopPlayback();
+        voyagerVoice.silenceAll();
+        if (isConnected && !isPaused) {
+          pause();
+        }
+      }
+      return next;
+    });
+  }, [stopPlayback, isConnected, isPaused, pause]);
+
+  const renderConversationalMenuContent = (isFullScreenMode = false) => {
+    type MenuLessonOrigin = 'teacher' | 'voyager' | 'student';
+    interface MenuLessonEntry {
+      id: string;
+      lessonId: string;
+      origin: MenuLessonOrigin;
+      title: string;
+      category: string;
+      level: string;
+      estimatedMinutes: number;
+      objective: string;
+      instructions: string;
+      progressPercentage: number;
+      isCompleted: boolean;
+      teacherName?: string;
+      rawAssignment?: UnifiedAssignment;
+      rawLesson?: any;
+    }
+
+    const masterCatalog = getMasterLessons(selectedLang as any);
+    const seenLessonKeys = new Set<string>();
+    const allMenuLessons: MenuLessonEntry[] = [];
+
+    // 1. Unified lessons assigned by Teacher (Profe), Voyager, or created by Student
+    myLessonsMenuAssignments.forEach((assign) => {
+      const origin: MenuLessonOrigin =
+        assign.origin === 'voyager'
+          ? 'voyager'
+          : assign.origin === 'student'
+            ? 'student'
+            : 'teacher';
+      const isCompleted =
+        assign.status === 'COMPLETED' ||
+        assign.status === 'GRADED' ||
+        (typeof assign.progressPercentage === 'number' && assign.progressPercentage >= 100);
+      const progressPercentage = isCompleted
+        ? 100
+        : assign.status === 'IN_PROGRESS'
+          ? (assign.progressPercentage || 35)
+          : (assign.progressPercentage || 0);
+      const key = assign.lessonId || assign.id;
+      seenLessonKeys.add(assign.id);
+      if (assign.lessonId) seenLessonKeys.add(assign.lessonId);
+      allMenuLessons.push({
+        id: assign.id,
+        lessonId: key,
+        origin,
+        title: assign.title,
+        category: assign.category || 'General',
+        level: assign.level || 'B1',
+        estimatedMinutes: assign.estimatedMinutes || 15,
+        objective: assign.objective || assign.instructions || '',
+        instructions: assign.instructions || assign.objective || '',
+        progressPercentage,
+        isCompleted,
+        teacherName: assign.teacherName,
+        rawAssignment: assign,
+      });
+    });
+
+    // 2. Selective lessons started or saved by the student on their own (not already in assignments)
+    myLessonsMenuActiveSaved.forEach((saved: any) => {
+      const lessonId = saved?.lessonId || saved?.id;
+      if (!lessonId || seenLessonKeys.has(lessonId) || seenLessonKeys.has(saved?.id)) return;
+      seenLessonKeys.add(lessonId);
+      const masterMatch = masterCatalog.find((l) => l.id === lessonId);
+      const isCompleted =
+        saved.status === 'completed' ||
+        (typeof saved.progressPercentage === 'number' && saved.progressPercentage >= 100);
+      allMenuLessons.push({
+        id: saved.id || lessonId,
+        lessonId,
+        origin: 'student',
+        title: saved.title || masterMatch?.title || lessonId,
+        category: saved.category || masterMatch?.category || 'General',
+        level: saved.level || masterMatch?.level || 'B1',
+        estimatedMinutes: saved.estimatedMinutes || masterMatch?.estimatedMinutes || 15,
+        objective: saved.objective || masterMatch?.objective || '',
+        instructions: masterMatch?.instructions || saved.objective || '',
+        progressPercentage: isCompleted ? 100 : (saved.progressPercentage || 0),
+        isCompleted,
+        rawLesson: masterMatch || saved,
+      });
+    });
+
+    const teacherLessons = allMenuLessons.filter((l) => l.origin === 'teacher');
+    const voyagerLessons = allMenuLessons.filter((l) => l.origin === 'voyager');
+    const studentLessons = allMenuLessons.filter((l) => l.origin === 'student');
+
+    const sections: Array<{
+      origin: MenuLessonOrigin;
+      label: string;
+      icon: React.ReactNode;
+      items: MenuLessonEntry[];
+    }> = [
+      {
+        origin: 'teacher',
+        label: selectedLang === 'EN' ? 'Assigned by Teacher' : 'Asignadas por Profe',
+        icon: <GraduationCap className="w-3.5 h-3.5 shrink-0" />,
+        items: teacherLessons,
+      },
+      {
+        origin: 'voyager',
+        label: selectedLang === 'EN' ? 'Assigned by Voyager' : 'Asignadas por Voyager',
+        icon: <Bot className="w-3.5 h-3.5 shrink-0" />,
+        items: voyagerLessons,
+      },
+      {
+        origin: 'student',
+        label: selectedLang === 'EN' ? 'My Selective Lessons' : 'Creadas por Estudiante',
+        icon: <User className="w-3.5 h-3.5 shrink-0" />,
+        items: studentLessons,
+      },
+    ];
+
+    const visibleSections =
+      myLessonsMenuFilter === 'all'
+        ? sections
+        : sections.filter((s) => s.origin === myLessonsMenuFilter);
+
+    const filterOptions: Array<{
+      id: 'all' | MenuLessonOrigin;
+      label: string;
+      count: number;
+    }> = [
+      { id: 'all', label: selectedLang === 'EN' ? 'All' : 'Todas', count: allMenuLessons.length },
+      { id: 'teacher', label: selectedLang === 'EN' ? 'Teacher' : 'Profe', count: teacherLessons.length },
+      { id: 'voyager', label: 'Voyager', count: voyagerLessons.length },
+      { id: 'student', label: selectedLang === 'EN' ? 'Student' : 'Estudiante', count: studentLessons.length },
+    ];
+
+    const handleLaunchMenuLesson = (entry: MenuLessonEntry) => {
+      const lessonPayload = entry.rawLesson || {
+        id: entry.lessonId,
+        lessonId: entry.lessonId,
+        title: entry.title,
+        category: entry.category,
+        level: entry.level,
+        estimatedMinutes: entry.estimatedMinutes,
+        objective: entry.objective,
+        instructions: entry.instructions,
+        origin: entry.origin,
+        teacherName: entry.teacherName,
+      };
+      handleStartLessonInChat(lessonPayload, entry.rawAssignment);
+      setIsConversationalMenuOpen(false);
+      setIsPassportModeMenuOpen(false);
+      setIsInputActionsMenuOpen(false);
+    };
+
+    return (
+      <div
+        className="absolute inset-0 z-[60] w-full h-full bg-[var(--passport-bg)] p-[var(--voyager-panel-gutter)] flex flex-col text-white text-left animate-fade-in overflow-hidden transition-colors duration-300"
+        style={passportCoverSurfaceStyle}
+      >
+        <div
+          className={`flex flex-col w-full h-full min-h-0 ${
+            isFullScreenMode ? 'max-w-2xl mx-auto pt-2 sm:pt-4' : ''
+          }`}
         >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-
-      <div className="flex flex-col gap-1 max-h-[22rem] overflow-y-auto pr-0.5 custom-scrollbar">
-        {/* Chat Management Quick Actions */}
-        <div className="px-1 py-1 flex flex-col gap-1 border-b border-white/10 mb-1.5 pb-2">
-          <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider px-2 py-0.5">
-            {selectedLang === 'EN' ? 'Chat Actions' : 'Acciones de Chat'}
-          </span>
-
-          {/* New Chat Button */}
-          <button
-            type="button"
-            onClick={handleCreateNewChat}
-            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:text-white hover:bg-amber-400/10 transition-colors cursor-pointer group"
-          >
-            <div className="w-6 h-6 rounded-lg bg-amber-400/20 text-amber-400 flex items-center justify-center group-hover:bg-amber-400 group-hover:text-slate-950 transition-colors">
-              <MessageSquarePlus className="w-3.5 h-3.5" />
-            </div>
-            <span>{selectedLang === 'EN' ? 'Start New Chat' : 'Nueva Conversación'}</span>
-          </button>
-
-          {/* Save Chat Button */}
-          <button
-            type="button"
-            onClick={() => {
-              handleBookmarkChat();
-              setIsConversationalMenuOpen(false);
-            }}
-            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:text-white hover:bg-white/5 transition-colors cursor-pointer group"
-          >
-            <div className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors ${
-              currentBookmarkedChatId ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-amber-400 group-hover:bg-amber-400/20'
-            }`}>
-              {currentBookmarkedChatId ? <BookmarkCheck className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
-            </div>
-            <span>
-              {currentBookmarkedChatId
-                ? (selectedLang === 'EN' ? 'Chat Saved 🔖' : 'Conversación Guardada 🔖')
-                : (selectedLang === 'EN' ? 'Save Current Chat' : 'Guardar Conversación Actual')}
-            </span>
-          </button>
-
-          {/* Saved Conversations & Lessons Trigger */}
-          <button
-            type="button"
-            onClick={() => {
-              setRightPanelTab('conversations');
-              setIsConversationalMenuOpen(false);
-            }}
-            className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-slate-200 hover:text-white hover:bg-white/5 transition-colors cursor-pointer group"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-6 h-6 rounded-lg bg-slate-800 text-slate-300 flex items-center justify-center group-hover:bg-slate-700 group-hover:text-white transition-colors">
-                <FolderOpen className="w-3.5 h-3.5" />
-              </div>
-              <span>{selectedLang === 'EN' ? 'Conversations & Lessons' : 'Conversaciones y Lecciones'}</span>
-            </div>
-            {savedChats.length > 0 && (
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
-                {savedChats.length}
+          {/* Header Title aligned to Passport top bar */}
+          <div className="h-[26px] sm:h-[32px] md:h-[36px] mb-3 pb-2.5 flex items-center justify-between border-b border-white/15 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Folder className="w-4 h-4 sm:w-5 sm:h-5 text-[#E8B931] shrink-0" />
+              <span className="text-[16px] sm:text-[17px] font-semibold text-white tracking-wide truncate">
+                {selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}
               </span>
-            )}
-          </button>
-        </div>
-
-        {/* Practice Scenarios Section */}
-        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-2 py-0.5 mt-0.5">
-          {selectedLang === 'EN' ? 'Practice Scenarios' : 'Escenarios de Práctica'}
-        </span>
-
-        {PRACTICE_SCENARIOS.map((scenario) => {
-          const IconComp = scenario.icon;
-          const name = selectedLang === 'EN' ? scenario.nameEn : scenario.nameEs;
-          const isSelected = activeScenarioId === scenario.id;
-
-          return (
+            </div>
             <button
-              key={scenario.id}
               type="button"
               onClick={() => {
-                handleSelectScenario(scenario.id);
                 setIsConversationalMenuOpen(false);
                 setIsPassportModeMenuOpen(false);
                 setIsInputActionsMenuOpen(false);
               }}
-              className={`w-full flex items-center px-2.5 py-2 rounded-xl text-left transition-colors duration-150 cursor-pointer group bg-transparent ${
-                isSelected
-                  ? 'text-[#EAB308] font-bold bg-white/5'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
-              }`}
+              aria-label={selectedLang === 'EN' ? 'Close My Lessons' : 'Cerrar Mis Lecciones'}
+              className="text-white/70 hover:text-white transition-colors cursor-pointer p-1.5 rounded-full hover:bg-white/10 outline-none focus:outline-none"
             >
-              <div className="flex items-center gap-3 min-w-0 w-full">
-                <IconComp className={`w-5 h-5 shrink-0 transition-colors ${isSelected ? 'text-[#EAB308]' : 'text-slate-300 group-hover:text-white'}`} />
-                <span className={`text-[13px] leading-snug truncate ${isSelected ? 'text-[#EAB308] font-bold' : 'text-slate-200 group-hover:text-white font-medium'}`}>
-                  {name}
-                </span>
-              </div>
+              <X className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
-          );
-        })}
+          </div>
+
+          {/* Origin Filter Bar: All / Teacher / Voyager / Student */}
+          <div className="flex items-center gap-1.5 mb-3 pb-3 border-b border-white/15 shrink-0">
+            {filterOptions.map((opt) => {
+              const isActive = myLessonsMenuFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setMyLessonsMenuFilter(opt.id)}
+                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer outline-none focus:outline-none ${
+                    isActive
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-300 hover:text-blue-400 hover:bg-white/5'
+                  }`}
+                >
+                  <span className="truncate">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Full-Height Lessons List grouped by Origin */}
+          <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto pr-1 custom-scrollbar">
+            {visibleSections.map((section) => (
+              <div key={section.origin} className="flex flex-col gap-1">
+                <div className="flex items-center justify-between px-2 py-1 text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider">
+                  <span className="inline-flex items-center gap-1.5">
+                    {section.icon}
+                    <span>{section.label}</span>
+                  </span>
+                  <span className="text-[10.5px] font-normal text-slate-400">{section.items.length}</span>
+                </div>
+
+                {section.items.length === 0 ? (
+                  <p className="px-2.5 py-2 text-[12px] text-slate-400">
+                    {selectedLang === 'EN' ? 'No lessons in this group yet.' : 'Aún no hay lecciones en esta sección.'}
+                  </p>
+                ) : (
+                  section.items.map((entry) => {
+                    const isCurrentLesson =
+                      activeGuidedLesson &&
+                      (activeGuidedLesson.id === entry.lessonId ||
+                        activeGuidedLesson.assignmentId === entry.id);
+
+                    return (
+                      <button
+                        key={`${entry.origin}-${entry.id}`}
+                        type="button"
+                        onClick={() => handleLaunchMenuLesson(entry)}
+                        className={`w-full flex items-start gap-3 px-2.5 py-2.5 rounded-xl text-left transition-colors duration-150 cursor-pointer group outline-none focus:outline-none ${
+                          isCurrentLesson
+                            ? 'bg-blue-600/25 text-blue-300'
+                            : 'bg-transparent text-slate-200 hover:bg-white/5'
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 shrink-0 transition-colors ${
+                            entry.isCompleted
+                              ? 'text-emerald-400'
+                              : isCurrentLesson
+                                ? 'text-blue-400'
+                                : 'text-slate-400 group-hover:text-blue-400'
+                          }`}
+                        >
+                          {entry.isCompleted ? (
+                            <CheckCircle2 className="w-4 h-4" />
+                          ) : entry.origin === 'teacher' ? (
+                            <GraduationCap className="w-4 h-4" />
+                          ) : entry.origin === 'voyager' ? (
+                            <Bot className="w-4 h-4" />
+                          ) : (
+                            <User className="w-4 h-4" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`text-[13px] leading-snug truncate transition-colors ${
+                              isCurrentLesson
+                                ? 'text-blue-300 font-semibold'
+                                : 'text-slate-100 group-hover:text-blue-400 font-medium'
+                            }`}
+                          >
+                            {entry.title}
+                          </div>
+                          <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400">
+                            <span>{entry.level}</span>
+                            <span>·</span>
+                            <span>{entry.progressPercentage}%</span>
+                            {entry.origin === 'teacher' && entry.teacherName && (
+                              <>
+                                <span>·</span>
+                                <span className="truncate">{entry.teacherName}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const renderVoiceControlCenterIcon = () => (
     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
@@ -5844,15 +6224,169 @@ ${greetingPrompt}`;
   );
 
   const isMiPerfilPassport = rightPanelTab === 'roadmap';
-  const passportStudentId = (getLocalProfileCache() as any)?.studentId || 'STU-001';
+  const localProfileCacheForPassport = getLocalProfileCache() as any;
+  const passportStudentId = localProfileCacheForPassport?.studentId || 'STU-001';
+  const passportSurname = (() => {
+    if (rightPanelTab === 'chat') return dynamicStudentFullName;
+    if (rightPanelTab !== 'roadmap') return '';
+    const extractSurname = (full?: string | null) => {
+      if (!full || !full.trim()) return '';
+      const cleaned = full.trim().replace(/\(Admin\)/gi, '').trim();
+      const parts = cleaned.split(/\s+/).filter(Boolean);
+      return parts.length > 1 ? parts.slice(1).join(' ') : '';
+    };
+    let surname =
+      (localProfileCacheForPassport?.lastName && String(localProfileCacheForPassport.lastName).trim()) ||
+      extractSurname(localProfileCacheForPassport?.name) ||
+      extractSurname(authUser?.displayName) ||
+      extractSurname(auth.currentUser?.displayName) ||
+      extractSurname(visitorFullName) ||
+      (userName && userName !== 'Estudiante' && userName !== 'Learner' ? extractSurname(userName) : '');
+    if (!surname) {
+      try {
+        const saved = localStorage.getItem('voyager_user_account');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed.lastName && String(parsed.lastName).trim()) {
+            surname = String(parsed.lastName).trim().replace(/\(Admin\)/gi, '').trim();
+          } else if (parsed.name && parsed.name !== 'Estudiante' && parsed.name !== 'Learner') {
+            surname = extractSurname(parsed.name);
+          }
+        }
+      } catch (e) {}
+    }
+    if (!surname && dynamicPassportTitle === 'FEDERICO') {
+      surname = 'SANDOVAL';
+    }
+    return surname ? surname.toUpperCase() : '';
+  })();
+  const [roadmapMessagingUnreadCount, setRoadmapMessagingUnreadCount] = useState<number>(5);
 
-  // Real matte US Passport buckram/bookcloth cover surface (deep dark saturated navy, uniform edge-to-edge)
+  useEffect(() => {
+    const handleUnreadChange = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail;
+      if (typeof detail === 'number') {
+        setRoadmapMessagingUnreadCount(detail);
+      }
+    };
+    window.addEventListener('voyager_messaging_unread_change', handleUnreadChange);
+    return () => window.removeEventListener('voyager_messaging_unread_change', handleUnreadChange);
+  }, []);
+
+  const scrollToProfileSection = useCallback((sectionId: string) => {
+    if (roadmapSubTab !== 'welcome') {
+      setRoadmapSubTab('welcome');
+    }
+    setTimeout(() => {
+      const el = document.getElementById(sectionId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el.classList.add('ring-2', 'ring-amber-400', 'transition-all');
+        setTimeout(() => {
+          el.classList.remove('ring-2', 'ring-amber-400');
+        }, 1500);
+      }
+    }, 60);
+  }, [roadmapSubTab]);
+
+  // App-wide Voyager Voice Personal Assistant: section navigation & instant custom lesson launch
+  useEffect(() => {
+    const handleVoiceNavigate = (event: Event) => {
+      const section = (event as CustomEvent<{ section?: VoiceAssistantSection }>).detail?.section;
+      if (!section) return;
+
+      if (section === 'chat') {
+        setRightPanelTab('chat');
+        return;
+      }
+      if (section === 'conversations') {
+        setRightPanelTab('conversations');
+        return;
+      }
+
+      if (section === 'personal' || section === 'interests' || section === 'time' || section === 'availability') {
+        try {
+          sessionStorage.setItem('voyager_pending_profile_tab', section);
+        } catch {
+          // ignore
+        }
+        setRightPanelTab('roadmap');
+        setRoadmapSubTab('welcome');
+        return;
+      }
+
+      const sectionDomIdMap: Partial<Record<VoiceAssistantSection, string>> = {
+        payments: 'voyager-payments-index-card',
+        certificates: 'voyager-certificates-section',
+        analysis: 'voyager-analysis-progress-section',
+        lessons: 'voyager-lessons-section',
+        messaging: 'voyager-messaging-section',
+        calendar: 'voyager-activity-calendar-section',
+      };
+      const targetId = sectionDomIdMap[section];
+      if (targetId) {
+        setRightPanelTab('roadmap');
+        setRoadmapSubTab('welcome');
+        setTimeout(() => {
+          scrollToProfileSection(targetId);
+        }, 90);
+      }
+    };
+
+    const handleVoiceStartLesson = (event: Event) => {
+      const detail = (event as CustomEvent<{ lesson?: any; assignment?: UnifiedAssignment }>).detail;
+      if (detail?.lesson) {
+        void handleStartLessonInChat(detail.lesson, detail.assignment);
+      }
+    };
+
+    window.addEventListener(VOYAGER_ASSISTANT_NAVIGATE_EVENT, handleVoiceNavigate);
+    window.addEventListener(VOYAGER_ASSISTANT_START_LESSON_EVENT, handleVoiceStartLesson);
+    return () => {
+      window.removeEventListener(VOYAGER_ASSISTANT_NAVIGATE_EVENT, handleVoiceNavigate);
+      window.removeEventListener(VOYAGER_ASSISTANT_START_LESSON_EVENT, handleVoiceStartLesson);
+    };
+  }, [scrollToProfileSection, handleStartLessonInChat]);
+
+  // Single source of truth for Passport color tier driven directly by the user's live membership plan:
+  // FREE -> TOURIST (Ultra-Dark Burgundy), BASIC -> RESIDENT (Ultra-Dark Hunter Green), PRO -> CITIZEN (Existing Navy Blue)
+  const activePassportPlan: NormalizedPlanId = useMemo(() => {
+    try {
+      const saved = typeof window !== 'undefined' ? localStorage.getItem('voyager_user_account') : null;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.plan && String(parsed.plan).trim()) {
+            return normalizeMembershipPlan(parsed.plan);
+          }
+          const isStoredAdmin = Boolean(
+            parsed.isAdmin ||
+            String(parsed.email || '').toLowerCase() === 'theorangesnowman@gmail.com'
+          );
+          return isStoredAdmin ? 'PRO' : 'FREE';
+        }
+      }
+    } catch (e) {}
+    if (isCurrentUserAdmin) {
+      return 'PRO';
+    }
+    return 'FREE';
+  }, [profileUpdateTrigger, authUser, isCurrentUserAdmin]);
+
+  // Keep document root data-passport-tier in sync so single passport cover & portaled menus inherit CSS variables immediately
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.passportTier = activePassportPlan;
+    }
+  }, [activePassportPlan]);
+
+  // Real matte US Passport buckram/bookcloth cover surface driven dynamically by --passport-bg & --passport-glow
   const passportCoverSurfaceStyle: React.CSSProperties = {
-    backgroundColor: '#0D1E4A',
+    backgroundColor: 'var(--passport-bg)',
     backgroundImage: [
       'repeating-linear-gradient(45deg, rgba(255,255,255,0.02) 0px, rgba(255,255,255,0.02) 1px, transparent 1px, transparent 3px)',
       'repeating-linear-gradient(-45deg, rgba(4,10,28,0.08) 0px, rgba(4,10,28,0.08) 1px, transparent 1px, transparent 3px)',
-      'radial-gradient(ellipse at 50% 42%, rgba(24,52,120,0.2) 0%, rgba(13,30,74,0) 72%)',
+      'radial-gradient(ellipse at 50% 42%, var(--passport-glow) 0%, transparent 72%)',
     ].join(', '),
   };
 
@@ -5863,7 +6397,7 @@ ${greetingPrompt}`;
 
   // Eagle seal with illustration-matched 3D embossed metallic gold "VOYAGER" locked inside the shield's top rectangle
   const renderPassportEagleSeal = (idPrefix = 'passport-eagle') => (
-    <div className="relative z-10 w-[62%] aspect-[1323/1189] flex items-center justify-center pointer-events-none select-none transition-transform duration-300 group-hover:scale-[1.03]">
+    <div className="relative z-20 w-[62%] aspect-[1323/1189] flex items-center justify-center pointer-events-none select-none transition-transform duration-300 group-hover:scale-[1.03]">
       <img
         src="/assets/aistudio/image_8be911d1.png"
         alt="Voyager Great Seal"
@@ -5948,18 +6482,18 @@ ${greetingPrompt}`;
     </div>
   );
 
-  // Clean flat passport gold voice microphone icon (turns into pause icon on eagle seal or mic rollover)
+  // Clean flat passport voice microphone icon (passport gold #E8B931 by default and on hover)
   const renderPassportGoldMicIcon = (_idPrefix = 'passport-mic', sizeClass = 'w-7 h-7 sm:w-8 sm:h-8') => (
-    <div className="flex items-center justify-center select-none">
+    <div className="flex items-center justify-center select-none transition-colors duration-200 text-[#E8B931]">
       {isPaused ? (
         <svg
           viewBox="0 0 24 24"
           fill="none"
-          stroke="#E8B931"
+          stroke="currentColor"
           strokeWidth="1.9"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className={`${sizeClass} ${isPassportSealHovered ? 'opacity-100 scale-105' : 'opacity-75 group-hover/mic:opacity-100 group-hover/mic:scale-105'} transition-all duration-200`}
+          className={`${sizeClass} ${isPassportSealHovered ? 'opacity-100 scale-105' : 'opacity-85 group-hover/mic:opacity-100 group-hover/mic:scale-105'} transition-all duration-200`}
           aria-hidden="true"
         >
           <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
@@ -5972,7 +6506,7 @@ ${greetingPrompt}`;
           <svg
             viewBox="0 0 24 24"
             fill="none"
-            stroke="#E8B931"
+            stroke="currentColor"
             strokeWidth="1.9"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -5987,7 +6521,7 @@ ${greetingPrompt}`;
           <svg
             viewBox="0 0 24 24"
             fill="none"
-            stroke="#E8B931"
+            stroke="currentColor"
             strokeWidth="2.4"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -6008,18 +6542,19 @@ ${greetingPrompt}`;
 
  return (
  <div 
- className="relative min-h-[100dvh] h-[100dvh] md:h-screen w-full bg-[#B2B9C3] flex items-center justify-center p-0 md:px-2 md:py-0.5 overflow-hidden select-none"
+ className="relative min-h-[100dvh] h-[100dvh] md:h-screen w-full bg-[#4A4E54] flex items-center justify-center p-0 md:px-2 md:py-0.5 overflow-hidden select-none"
  style={{
- backgroundImage: 'radial-gradient(circle at 1px 1px, rgba(0,0,0,0.045) 1px, transparent 0)',
+ backgroundImage: 'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.04) 1px, transparent 0)',
  backgroundSize: '24px 24px'
  }}
  >
  {/* Layout Grid with Exact Image 1 Proportions (1.587 : 1 aspect ratio, 2fr : 3fr) */}
  <div className="grid grid-cols-1 md:grid-cols-[2fr_3fr] gap-0 w-full max-w-7xl md:aspect-[1.587/1] max-h-[min(96dvh,840px)] items-stretch justify-center mx-auto">
  
- {/* Left Side (Column 1): The Passport (Unified Real Matte Bookcloth US Passport Cover across all variations) */}
+ {/* Left Side (Column 1): The Passport (Unified Real Matte Bookcloth US Passport Cover across all membership tiers) */}
   <div
-    className="hidden md:flex md:col-span-1 rounded-[16px] sm:rounded-[24px] md:rounded-[32px] px-1.5 pt-1.5 pb-2 sm:px-3 sm:pt-2 sm:pb-3 md:px-5 md:pt-2.5 md:pb-4 flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-full min-h-[380px] sm:min-h-[420px] md:min-h-0 bg-[#0D1E4A] border border-[#091538]"
+    data-passport-tier={activePassportPlan}
+    className="hidden md:flex md:col-span-1 rounded-[16px] sm:rounded-[24px] md:rounded-[32px] p-[var(--voyager-panel-gutter)] flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-full min-h-[380px] sm:min-h-[420px] md:min-h-0 bg-[var(--passport-bg)] border border-[var(--passport-border)] transition-colors duration-500 ease-out"
     style={passportCoverSurfaceStyle}
   >
   {/* Matte Pebbled Bookcloth Leather Texture Overlay */}
@@ -6033,45 +6568,37 @@ ${greetingPrompt}`;
     <rect width="100%" height="100%" filter="url(#voyager-passport-leather-grain)" />
   </svg>
   {/* Top Logo */}
-    {/* Top-Left + Button & Top-Right Maximize Button in Passport */}
+    {/* Top-Left File Button & Top-Right Maximize Button aligned to master panel gutter and header horizontal axis */}
     {rightPanelTab !== 'home' && (
       <>
-        <div className="absolute top-3 left-3 z-30">
+        <div className="absolute top-[var(--voyager-panel-gutter)] left-[var(--voyager-panel-gutter)] z-30">
           <button
             type="button"
-            onClick={() => setIsConversationalMenuOpen(prev => !prev)}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center transition-all cursor-pointer active:scale-95 bg-transparent hover:bg-white/5 text-[#E8B931] hover:text-[#F5C842] border-0 shadow-none"
-            title={selectedLang === 'EN' ? 'Conversational Menu' : 'Menú Conversacional'}
-            aria-label={selectedLang === 'EN' ? 'Conversational Menu' : 'Menú Conversacional'}
+            onClick={handleToggleMyLessonsOverlay}
+            className={`h-[26px] sm:h-[32px] md:h-[36px] min-w-[20px] flex items-center justify-start transition-colors cursor-pointer active:scale-95 bg-transparent hover:bg-transparent border-0 shadow-none ${
+              isConversationalMenuOpen ? 'text-[#E8B931]' : 'text-[#9CA3AF] hover:text-[#E8B931]'
+            }`}
+            title={selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}
+            aria-label={selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}
           >
-            <Plus className={`w-5 h-5 transition-transform duration-200 text-[#E8B931] ${isConversationalMenuOpen ? 'rotate-45' : ''}`} />
+            <Folder className="w-4 h-4 sm:w-5 sm:h-5 transition-colors duration-200 text-current" />
           </button>
-
-          {isConversationalMenuOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-40 bg-transparent"
-                onClick={() => setIsConversationalMenuOpen(false)}
-              />
-              <div className="absolute top-full left-0 mt-2 z-50">
-                {renderConversationalMenuContent()}
-              </div>
-            </>
-          )}
         </div>
 
         <button
           type="button"
           onClick={() => setIsLiveFullScreen(true)}
-          className="absolute top-3 right-3 z-30 w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center transition-all cursor-pointer active:scale-95 bg-transparent hover:bg-white/5 text-[#E8B931] hover:text-[#F5C842] border-0 shadow-none"
+          className="absolute top-[var(--voyager-panel-gutter)] right-[var(--voyager-panel-gutter)] z-30 h-[26px] sm:h-[32px] md:h-[36px] min-w-[20px] flex items-center justify-end transition-colors cursor-pointer active:scale-95 bg-transparent hover:bg-transparent text-[#9CA3AF] hover:text-[#E8B931] border-0 shadow-none"
           title={selectedLang === 'EN' ? 'Maximize View' : 'Maximizar Vista'}
         >
-          <Maximize className="w-4 h-4 sm:w-5 sm:h-5 text-[#E8B931]" />
+          <Maximize className="w-4 h-4 sm:w-5 sm:h-5 text-current transition-colors duration-200" />
         </button>
+
+        {isConversationalMenuOpen && renderConversationalMenuContent(false)}
       </>
     )}
 
-    <div className="pt-6 sm:pt-8 md:pt-9 flex flex-col items-center justify-center text-center select-none z-20 w-full max-w-full px-2">
+    <div className={`${rightPanelTab === 'home' ? 'pt-2 sm:pt-3 md:pt-3 px-2' : 'pt-0 px-8 sm:px-9'} flex flex-col items-center justify-center text-center select-none z-20 w-full max-w-full`}>
       {rightPanelTab === 'home' ? (
         /* HOMEPAGE GOLD US PASSPORT COVER HEADER */
         <div className="flex flex-col items-center justify-center text-center animate-fade-in select-none max-w-full">
@@ -6113,16 +6640,30 @@ ${greetingPrompt}`;
           >
             {dynamicPassportTitle}
           </h1>
+          {passportSurname && (
+            <span
+              style={{
+                fontFamily: '"Cinzel", Georgia, serif',
+                letterSpacing: passportSurname.length > 14 ? '0.14em' : '0.22em',
+                ...passportFlatGoldStyle,
+              }}
+              className={`text-[14pt] font-semibold uppercase block leading-none ${
+                passportSurname.length > 14 ? 'pl-[0.14em]' : 'pl-[0.22em]'
+              } mt-1.5 truncate max-w-full`}
+            >
+              {passportSurname}
+            </span>
+          )}
           <PassportPerforatedId
             value={passportStudentId}
-            className="h-[27px] sm:h-[33px] w-auto select-none mt-2.5 sm:mt-3"
+            className="h-[38px] sm:h-[44px] w-auto max-w-full select-none mt-5 sm:mt-6"
           />
         </>
       )}
     </div>
 
- {/* Unified Embossed Great Seal Eagle & Thick 360° Golden Sparkle Ring */}
- <div className="relative flex-grow flex-shrink min-h-0 w-full flex flex-col items-center justify-center pt-0 pb-1 z-20">
+ {/* Unified Embossed Great Seal Eagle & Filled 360° Golden Sparkle Field */}
+ <div className="relative flex-grow flex-shrink min-h-0 w-full flex flex-col items-center justify-center py-1 z-20">
    <div
      onClick={handleSoundWaveClick}
      onMouseEnter={() => setIsPassportSealHovered(true)}
@@ -6131,7 +6672,7 @@ ${greetingPrompt}`;
      className={`relative aspect-square w-full ${
        rightPanelTab === 'home'
          ? 'max-w-[290px] sm:max-w-[325px] md:max-w-[355px] max-h-[72%]'
-         : 'max-w-[320px] sm:max-w-[356px] md:max-w-[390px] max-h-[75%]'
+         : 'max-w-[320px] sm:max-w-[356px] md:max-w-[390px] max-h-full'
      } flex items-center justify-center cursor-pointer group transition-all duration-300 hover:scale-[1.02] active:scale-95`}
    >
      <canvas
@@ -6139,27 +6680,29 @@ ${greetingPrompt}`;
        data-mode="passport-circle"
        width={800}
        height={800}
-       className="absolute inset-0 z-10 w-full h-full object-contain pointer-events-none"
+       className="absolute inset-0 z-[5] w-full h-full object-contain pointer-events-none"
      />
      {renderPassportEagleSeal('passport-sidebar-eagle')}
    </div>
 
-   {/* Flat Gold Microphone centered vertically between particle ring and bottom controls */}
-   <div className={`flex flex-col items-center justify-center z-20 ${rightPanelTab === 'home' ? 'mt-3 sm:mt-4' : 'mt-7 sm:mt-8 -mb-4'}`}>
-     <button
-       type="button"
-       onClick={handleSoundWaveClick}
-       aria-label={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
-       title={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
-       className="group/mic cursor-pointer focus:outline-none active:scale-95 transition-transform p-0.5"
-     >
-       {renderPassportGoldMicIcon('passport-sidebar-mic', 'w-7 h-7 sm:w-8 sm:h-8')}
-     </button>
-   </div>
+   {/* Voice Microphone centered below eagle on Homepage Passport */}
+   {rightPanelTab === 'home' && (
+     <div className="flex flex-col items-center justify-center z-20 mt-3 sm:mt-4">
+       <button
+         type="button"
+         onClick={handleSoundWaveClick}
+         aria-label={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
+         title={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
+         className="group/mic cursor-pointer focus:outline-none active:scale-95 transition-transform p-0.5"
+       >
+         {renderPassportGoldMicIcon('passport-sidebar-mic', 'w-7 h-7 sm:w-8 sm:h-8')}
+       </button>
+     </div>
+   )}
  </div>
 
   {/* Bottom Button Panel */}
-  <div className="pb-2 md:pb-3 w-full relative z-40 flex flex-col items-center justify-center gap-2.5">
+  <div className="pb-0 w-full relative z-40 flex flex-col items-center justify-center gap-2.5">
     {rightPanelTab === 'home' && (
       /* Name and Avatar at the bottom for Homepage (adapted to Passport Gold & Silver borders) */
       <div className="flex flex-col items-center justify-center text-center animate-fade-in mb-1.5 z-50 pointer-events-auto">
@@ -6182,7 +6725,7 @@ ${greetingPrompt}`;
               </svg>
             </div>
           ) : (
-            <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-[70px] md:h-[70px] rounded-full overflow-hidden relative bg-[#0B1940] flex items-center justify-center transition-all duration-300 border-2 border-[#CBD4E6]/70 group-hover:scale-105 group-hover:border-[#E8B931] active:scale-95 p-0">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-[70px] md:h-[70px] rounded-full overflow-hidden relative bg-[var(--passport-surface)] flex items-center justify-center transition-all duration-300 border-2 border-[#CBD4E6]/70 group-hover:scale-105 group-hover:border-[#E8B931] active:scale-95 p-0">
               {(authUser?.photoURL || adminPhotoUrl) && !adminImgError ? (
                 <img 
                   src={authUser?.photoURL || adminPhotoUrl} 
@@ -6192,7 +6735,7 @@ ${greetingPrompt}`;
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <div className="w-full h-full bg-[#0B1940] flex items-center justify-center rounded-full transition-colors">
+                <div className="w-full h-full bg-[var(--passport-surface)] flex items-center justify-center rounded-full transition-colors">
                   <User className="w-7 h-7 sm:w-8 sm:h-8 text-[#CBD4E6] group-hover:text-[#E8B931] transition-colors" strokeWidth={1.8} />
                 </div>
               )}
@@ -6226,10 +6769,21 @@ ${greetingPrompt}`;
 
     {/* Passport Bottom Chat Input Controls (Mode Pull-Down + Silver-Bordered Input Field + Mic) */}
     {rightPanelTab !== 'home' && (
-      <div className="w-full px-2 sm:px-3 z-30 flex flex-col items-center mt-0 pt-0">
+      <div className="w-full px-0 z-30 flex flex-col items-center mt-0 pt-0">
         <ChatInputBox
           isDarkMode={true}
           variant="passportGold"
+          aboveModeContent={
+            <button
+              type="button"
+              onClick={handleSoundWaveClick}
+              aria-label={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
+              title={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
+              className="group/mic cursor-pointer focus:outline-none active:scale-95 transition-transform p-0.5"
+            >
+              {renderPassportGoldMicIcon('passport-sidebar-mic', 'w-7 h-7 sm:w-8 sm:h-8')}
+            </button>
+          }
           placeholderText={selectedLang === 'EN' ? 'Type your message...' : 'Escribe tu mensaje...'}
           selectedLang={selectedLang}
           isConnected={isConnected}
@@ -6291,7 +6845,7 @@ ${greetingPrompt}`;
   </div>
 
  {/* Column 2 (Right Panel): The Cover Page (White layout) */}
- <div className={`md:col-span-1 ${isDarkMode && rightPanelTab === 'chat' ? 'bg-[#0F172A]' : hasClickedConnect ? 'bg-[#0D224A]' : 'bg-white'} rounded-none md:rounded-[32px] flex flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-[100dvh] md:h-full min-h-0 transition-colors duration-300`}>
+ <div className={`md:col-span-1 ${!hasClickedConnect ? 'bg-white' : rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#D1D5DB]') : 'bg-[#0D224A]'} rounded-none md:rounded-[32px] flex flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-[100dvh] md:h-full min-h-0 transition-colors duration-300`}>
  {!hasClickedConnect ? (
  /* Disconnected Landing Screen inside the Cover */
  <>
@@ -6369,10 +6923,10 @@ ${greetingPrompt}`;
  /* Connected Workspace Area inside the Cover */
  <div className="w-full h-full flex flex-col overflow-hidden bg-transparent relative">
  {/* Header / Tabs */}
- {/* Top Header with Hamburger Button */}
-  <div className={`w-full ${rightPanelTab === "lessons" ? "bg-black text-white border-b border-zinc-800/80" : (isDarkMode && rightPanelTab === "chat" ? "bg-[#0A1628] text-white" : "bg-white text-black")} ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? `pt-7 sm:pt-9 pb-4 sm:pb-5 border-b ${isDarkMode ? "border-white/10" : "border-slate-200/80"}` : `pt-4 sm:pt-5 ${rightPanelTab === "civics" ? "pb-3 sm:pb-4" : "pb-1 sm:pb-1.5"}`} pl-4 sm:pl-6 pr-4 sm:pr-6 flex ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? "items-start" : "items-center"} justify-between gap-3 sm:gap-4 sticky top-0 z-50 flex-shrink-0 relative transition-colors duration-300`}>
+ {/* Top Header with Hamburger Button — aligned to shared --voyager-panel-gutter and Passport upper horizontal axis */}
+  <div className={`w-full ${rightPanelTab === "lessons" ? "bg-black text-white border-b border-zinc-800/80" : (rightPanelTab === "chat" ? (isDarkMode ? "bg-[#0F172A] text-white" : "bg-[#D1D5DB] text-black") : "bg-white text-black")} ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? `pt-[var(--voyager-panel-gutter)] pb-4 sm:pb-5` : `pt-[var(--voyager-panel-gutter)] ${rightPanelTab === "civics" ? "pb-3 sm:pb-4" : "pb-2 sm:pb-2.5"}`} px-[var(--voyager-panel-gutter)] flex ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? "items-start" : "items-center"} justify-between gap-3 sm:gap-4 sticky top-0 z-50 flex-shrink-0 relative transition-colors duration-300`}>
     {/* Left: Hamburger Toggle Button */}
-    <div className="flex items-center gap-2 sm:gap-2.5 z-20 shrink-0">
+    <div className="flex items-center gap-2 sm:gap-2.5 z-20 shrink-0 h-[26px] sm:h-[32px] md:h-[36px]">
       <button
         onClick={() => {
           if (isNavMenuOpen) {
@@ -6387,7 +6941,7 @@ ${greetingPrompt}`;
         onMouseLeave={() => setIsHamburgerHovered(false)}
         title={selectedLang === 'EN' ? 'Menu' : 'Menú'}
         aria-label={selectedLang === 'EN' ? 'Menu' : 'Menú'}
-        className={`hamburger-hover-growth group relative transition-transform duration-300 ease-out cursor-pointer flex items-center justify-center hover:scale-[1.10] active:scale-95 outline-none ${rightPanelTab === "lessons" ? "p-1 text-white hover:text-amber-400 bg-transparent border-none rounded-xl" : (isDarkMode && rightPanelTab === "chat" ? "w-10 h-10 rounded-full bg-[#0B1528]/90 hover:bg-slate-800 text-white hover:text-blue-400 shadow-lg" : "p-1 text-slate-900 hover:text-blue-600 bg-transparent border-none rounded-xl")}`}
+        className={`hamburger-hover-growth group relative transition-transform duration-300 ease-out cursor-pointer flex items-center justify-start hover:scale-[1.10] active:scale-95 outline-none ${rightPanelTab === "lessons" ? "h-full p-0 text-white hover:text-blue-400 bg-transparent border-none rounded-xl" : (isDarkMode && rightPanelTab === "chat" ? "w-10 h-10 rounded-full bg-[#0B1528]/90 hover:bg-slate-800 text-white hover:text-blue-400 shadow-lg justify-center" : "h-full p-0 text-slate-900 hover:text-blue-600 bg-transparent border-none rounded-xl")}`}
       >
         <svg
           viewBox="0 0 24 24"
@@ -6420,7 +6974,7 @@ ${greetingPrompt}`;
     {rightPanelTab === 'chat' ? (
       !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? (() => {
         const totalLessonSeconds = Math.max(60, (activeClassHeaderMeta.estimatedMinutes || 60) * 60);
-        const elapsedLessonSeconds = hasClickedConnect ? secondsElapsed : 0;
+        const elapsedLessonSeconds = Math.min(totalLessonSeconds, Math.max(0, lessonElapsedSeconds));
         const remainingLessonSeconds = Math.max(0, totalLessonSeconds - elapsedLessonSeconds);
         const timeProgressPct = totalLessonSeconds > 0
           ? Math.min(100, Math.round((elapsedLessonSeconds / totalLessonSeconds) * 100))
@@ -6431,72 +6985,31 @@ ${greetingPrompt}`;
         );
         return (
           <>
-            {/* Class Header: Square Class Illustration aligned to top of hamburger icon + Title + Progress Bar & Countdown Chronometer + Description */}
-            <div className={`flex-1 min-w-0 flex items-start gap-4 sm:gap-5 text-left select-none z-20 ${
-              isDarkMode ? 'pt-[13px]' : 'pt-[9px]'
-            }`}>
-              <div className={`w-[130px] h-[130px] sm:w-[158px] sm:h-[158px] rounded-2xl overflow-hidden shrink-0 ${
-                isDarkMode ? 'border border-white/15 bg-slate-900' : 'border border-slate-200 bg-slate-100'
-              }`}>
-                <LessonClassIcon
-                  lessonId={activeGuidedLesson.id}
-                  title={activeClassHeaderMeta.title}
-                  category={activeClassHeaderMeta.category}
-                  className="w-full h-full object-cover"
-                />
-              </div>
-
+            {/* Class Header: Clickable Title Link + Progress Bar & Countdown Chronometer */}
+            <div className="flex-1 min-w-0 flex items-start text-left select-none z-20 pt-0.5">
               <div className="flex-1 min-w-0 w-full">
-                {/* Top Eyebrow Row: Category · CEFR Level on left, Saved Conversations folder on right */}
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-                    <span className={`text-[10px] font-semibold uppercase tracking-[0.08em] leading-none truncate ${
-                      isDarkMode ? 'text-[#F5C518]' : 'text-[#1B2A4A]/75'
-                    }`}>
-                      {activeClassHeaderMeta.category}
-                    </span>
-                    <span className={`text-[10px] leading-none ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>·</span>
-                    <span className={`text-[10px] font-semibold leading-none ${isDarkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-                      {activeClassHeaderMeta.level}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRightPanelTab('conversations');
-                      setIsNavMenuOpen(false);
-                    }}
-                    className={`flex items-center gap-1 p-1 -mr-1 rounded-md hover:bg-slate-500/10 transition-all cursor-pointer active:scale-95 shrink-0 ${
-                      isDarkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                    title={selectedLang === 'EN' ? 'My Conversations' : 'Mis conversaciones'}
-                    aria-label={selectedLang === 'EN' ? 'My Conversations' : 'Mis conversaciones'}
-                  >
-                    <FolderOpen className={`w-4 h-4 transition-colors ${isDarkMode ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-900"}`} />
-                    {uniqueDeliberateChatsCount > 0 && (
-                      <span className={`text-xs font-bold font-mono leading-none ${isDarkMode ? "text-white" : "text-slate-900"}`}>
-                        {uniqueDeliberateChatsCount > 9 ? '9+' : uniqueDeliberateChatsCount}
-                      </span>
-                    )}
-                  </button>
-                </div>
-
-                <h2
+                <button
+                  type="button"
+                  onClick={() => setIsViewingClassDescription((prev) => !prev)}
+                  title={
+                    isViewingClassDescription
+                      ? (selectedLang === 'EN' ? 'Back to Conversation' : 'Volver a la Charla')
+                      : (selectedLang === 'EN' ? 'View Class Description' : 'Ver Descripción de la Clase')
+                  }
                   style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 600 }}
-                  className={`w-full text-[15.5px] sm:text-[17.5px] leading-snug antialiased line-clamp-2 ${
-                    isDarkMode ? 'text-white' : 'text-slate-900'
+                  className={`w-full text-left text-[19.5px] sm:text-[22px] leading-snug antialiased line-clamp-2 cursor-pointer transition-colors outline-none focus:outline-none ${
+                    isDarkMode
+                      ? (isViewingClassDescription ? 'text-blue-400' : 'text-white hover:text-blue-400')
+                      : (isViewingClassDescription ? 'text-blue-600' : 'text-slate-900 hover:text-blue-600')
                   }`}
                 >
                   {activeClassHeaderMeta.title}
-                </h2>
+                </button>
 
                 {/* Progress Bar + Percentage + Countdown Chronometer directly under Title */}
                 <div className="flex items-center gap-2.5 mt-2 w-full">
                   <div
-                    className={`flex-1 max-w-[230px] sm:max-w-[280px] h-1.5 sm:h-2 rounded-full overflow-hidden border ${
-                      isDarkMode ? 'bg-white/15 border-white/20' : 'bg-slate-200 border-slate-300'
-                    }`}
+                    className="flex-1 max-w-[230px] sm:max-w-[280px] h-1.5 sm:h-2 rounded-full overflow-hidden border-0 bg-[#9CA3AF]"
                     role="progressbar"
                     aria-valuenow={displayProgressPct}
                     aria-valuemin={0}
@@ -6517,32 +7030,24 @@ ${greetingPrompt}`;
                       ? ((activeGuidedLesson.lastScore || 0) >= 70
                           ? (isDarkMode ? 'text-emerald-400' : 'text-emerald-700')
                           : (isDarkMode ? 'text-rose-400' : 'text-rose-600'))
-                      : (isDarkMode ? 'text-slate-200' : 'text-slate-800')
+                      : (isDarkMode ? 'text-slate-200' : 'text-slate-900')
                   }`}>
                     {activeGuidedLesson.lastGrade
                       ? `${activeGuidedLesson.lastGrade} (${activeGuidedLesson.lastScore}%)`
                       : `${displayProgressPct}%`}
                   </span>
-                  <span className={`text-[10px] leading-none shrink-0 ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>·</span>
+                  <span className={`text-[10px] leading-none shrink-0 ${isDarkMode ? 'text-slate-500' : 'text-slate-600'}`}>·</span>
                   <span
                     title={selectedLang === "EN" ? "Time remaining" : "Tiempo restante"}
                     className={`font-mono text-xs sm:text-[13px] font-bold tabular-nums shrink-0 transition-colors ${
                       remainingLessonSeconds === 0
                         ? (isDarkMode ? "text-emerald-400" : "text-emerald-700")
-                        : (isDarkMode ? "text-slate-200" : "text-slate-700")
+                        : (isDarkMode ? "text-slate-200" : "text-slate-800")
                     }`}
                   >
                     {formatChronometer(remainingLessonSeconds)}
                   </span>
                 </div>
-
-                {activeClassHeaderMeta.description && (
-                  <p className={`w-full text-[11.5px] sm:text-xs font-normal font-sans leading-snug mt-2 ${
-                    isDarkMode ? 'text-slate-300' : 'text-slate-600'
-                  }`}>
-                    {activeClassHeaderMeta.description}
-                  </p>
-                )}
               </div>
             </div>
           </>
@@ -6561,29 +7066,41 @@ ${greetingPrompt}`;
             >
               <span>{formatChronometer(hasClickedConnect ? secondsElapsed : 0)}</span>
             </div>
-
-            {/* Saved Conversations Button -> Opens Conversations Page */}
-            <button
-              type="button"
-              onClick={() => {
-                setRightPanelTab('conversations');
-                setIsNavMenuOpen(false);
-              }}
-              className="flex items-center gap-1 p-1 rounded-md hover:bg-slate-500/10 transition-all cursor-pointer active:scale-95"
-              title={selectedLang === 'EN' ? 'My Conversations' : 'Mis conversaciones'}
-              aria-label={selectedLang === 'EN' ? 'My Conversations' : 'Mis conversaciones'}
-            >
-              <FolderOpen className={`w-4 h-4 transition-colors ${isDarkMode ? "text-slate-300 hover:text-white" : "text-slate-600 hover:text-slate-900"}`} />
-              {uniqueDeliberateChatsCount > 0 && (
-                <span className={`text-xs font-bold font-mono leading-none ${isDarkMode ? "text-white" : "text-slate-900"}`}>
-                  {uniqueDeliberateChatsCount > 9 ? '9+' : uniqueDeliberateChatsCount}
-                </span>
-              )}
-            </button>
           </div>
         </div>
       )
     ) : null}
+
+    {/* Right: Dark / Light Mode Toggle for Chat View */}
+    {rightPanelTab === 'chat' && !isLiveVoiceActive && (
+      <div className="flex items-center z-20 shrink-0 h-[26px] sm:h-[32px] md:h-[36px]">
+        <button
+          type="button"
+          onClick={() => setIsDarkMode((prev) => !prev)}
+          title={
+            isDarkMode
+              ? (selectedLang === 'EN' ? 'Switch to Light Mode' : 'Cambiar a Modo Claro')
+              : (selectedLang === 'EN' ? 'Switch to Dark Mode' : 'Cambiar a Modo Oscuro')
+          }
+          aria-label={
+            isDarkMode
+              ? (selectedLang === 'EN' ? 'Switch to Light Mode' : 'Cambiar a Modo Claro')
+              : (selectedLang === 'EN' ? 'Switch to Dark Mode' : 'Cambiar a Modo Oscuro')
+          }
+          className={`p-1.5 rounded-full transition-colors cursor-pointer active:scale-95 outline-none focus:outline-none ${
+            isDarkMode
+              ? 'text-white hover:text-blue-400'
+              : 'text-slate-900 hover:text-blue-600'
+          }`}
+        >
+          {isDarkMode ? (
+            <Sun className="w-[23px] h-[23px] stroke-[2]" />
+          ) : (
+            <Moon className="w-[23px] h-[23px] stroke-[2]" />
+          )}
+        </button>
+      </div>
+    )}
 
 
     {/* Center: Citizenship Submenu Navigation */}
@@ -6663,6 +7180,94 @@ ${greetingPrompt}`;
         <MessageSquare className="w-3.5 h-3.5 text-slate-700" />
         <span>{selectedLang === 'EN' ? 'Open Chat' : 'Abrir Chat'}</span>
       </button>
+    )}
+
+    {/* Center: Quick-Jump Profile Icons in Top Nav Bar (Mi Perfil / Roadmap) */}
+    {rightPanelTab === 'roadmap' && (
+      <div className="flex-1 flex items-center justify-center pr-6 z-20 min-w-0 h-[30px] sm:h-[36px] md:h-[40px]">
+        <div className="flex items-center justify-center gap-[8px] sm:gap-[10px] flex-nowrap">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              scrollToProfileSection('voyager-payments-index-card');
+            }}
+            className="w-[38px] h-[38px] rounded-full bg-transparent text-black hover:bg-blue-600 hover:text-white flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 outline-none focus:outline-none"
+            title={selectedLang === 'EN' ? 'Payments' : 'Pagos'}
+            aria-label={selectedLang === 'EN' ? 'Payments' : 'Pagos'}
+          >
+            <CircleDollarSign className="w-[22px] h-[22px] text-current stroke-[2.2] group-hover:scale-110 transition-all" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              scrollToProfileSection('voyager-certificates-section');
+            }}
+            className="w-[38px] h-[38px] rounded-full bg-transparent text-black hover:bg-blue-600 hover:text-white flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 outline-none focus:outline-none"
+            title={selectedLang === 'EN' ? 'Certificates' : 'Certificados'}
+            aria-label={selectedLang === 'EN' ? 'Certificates' : 'Certificados'}
+          >
+            <FileBadge className="w-[22px] h-[22px] text-current stroke-[2.2] group-hover:scale-110 transition-all" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              scrollToProfileSection('voyager-analysis-progress-section');
+            }}
+            className="w-[38px] h-[38px] rounded-full bg-transparent text-black hover:bg-blue-600 hover:text-white flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 outline-none focus:outline-none"
+            title={selectedLang === 'EN' ? 'Analysis & Lesson Progress' : 'Análisis y Progreso de Lecciones'}
+            aria-label={selectedLang === 'EN' ? 'Analysis & Lesson Progress' : 'Análisis y Progreso de Lecciones'}
+          >
+            <PieChart className="w-[22px] h-[22px] text-current stroke-[2.2] group-hover:scale-110 transition-all" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              scrollToProfileSection('voyager-lessons-section');
+            }}
+            className="w-[38px] h-[38px] rounded-full bg-transparent text-black hover:bg-blue-600 hover:text-white flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 outline-none focus:outline-none"
+            title={selectedLang === 'EN' ? 'Lessons & Scenarios Catalog' : 'Catálogo de Lecciones y Escenarios'}
+            aria-label={selectedLang === 'EN' ? 'Lessons & Scenarios Catalog' : 'Catálogo de Lecciones y Escenarios'}
+          >
+            <BookOpen className="w-[22px] h-[22px] text-current stroke-[2.2] group-hover:scale-110 transition-all" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              scrollToProfileSection('voyager-messaging-section');
+            }}
+            className="w-[38px] h-[38px] rounded-full bg-transparent text-black hover:bg-blue-600 hover:text-white flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 relative outline-none focus:outline-none"
+            title={selectedLang === 'EN' ? 'Voyager Messaging (below calendar)' : 'Mensajería Voyager (debajo del calendario)'}
+            aria-label={selectedLang === 'EN' ? 'Voyager Messaging' : 'Mensajería Voyager'}
+          >
+            <Mail className="w-[22px] h-[22px] text-current stroke-[2.2] group-hover:scale-110 transition-all" />
+            {roadmapMessagingUnreadCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 w-[11px] h-[11px] rounded-full bg-[#FF0000]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              scrollToProfileSection('voyager-activity-calendar-section');
+            }}
+            className="w-[38px] h-[38px] rounded-full bg-transparent text-black hover:bg-blue-600 hover:text-white flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 outline-none focus:outline-none"
+            title={selectedLang === 'EN' ? 'Activity Calendar' : 'Calendario de Actividades'}
+            aria-label={selectedLang === 'EN' ? 'Activity Calendar' : 'Calendario de Actividades'}
+          >
+            <Calendar className="w-[22px] h-[22px] text-current stroke-[2.2] group-hover:scale-110 transition-all" />
+          </button>
+        </div>
+      </div>
     )}
 
   {/* Minimalist Page-Based Navigation Area */}
@@ -6771,8 +7376,8 @@ ${greetingPrompt}`;
  </div>
  ) : (
  <div className={`flex-grow h-full w-full flex flex-col overflow-hidden ${
-   rightPanelTab === 'chat' ? 'pt-1 px-2.5 sm:px-4 md:px-5 pb-1' : rightPanelTab === 'lessons' ? 'p-0' : 'pt-1 px-3 sm:px-5 pb-1.5 md:pt-1 md:px-6 md:pb-2'
- } min-h-0 ${rightPanelTab === 'lessons' ? 'bg-[#000000]' : (isDarkMode && rightPanelTab === 'chat' ? 'bg-[#0F172A]' : 'bg-white')} transition-colors duration-300`}>
+   rightPanelTab === 'lessons' ? 'p-0' : 'pt-1 px-[var(--voyager-panel-gutter)] pb-[var(--voyager-panel-gutter)]'
+ } min-h-0 ${rightPanelTab === 'lessons' ? 'bg-[#000000]' : (rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#D1D5DB]') : 'bg-white')} transition-colors duration-300`}>
  {/* Old sub-header bar has been removed */}
           {(!hasInteracted && hasClickedConnect && rightPanelTab === 'home' && onboardingStep > 0) ? (
  <div className="flex-grow flex flex-col justify-center items-center overflow-y-auto p-4 md:p-6 tab-content-area h-full select-none">
@@ -7689,7 +8294,7 @@ ${greetingPrompt}`;
           </div>
           
    ) : rightPanelTab === 'chat' ? (
- <div className={`flex-grow flex flex-col overflow-hidden h-full ${isDarkMode ? 'bg-[#0F172A]' : 'bg-transparent'} transition-colors duration-300`}>
+ <div className={`flex-grow flex flex-col overflow-hidden h-full ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#D1D5DB]'} transition-colors duration-300`}>
 
   {/* Loaded Bookmarked Free-Chat Header (non-lesson chats only) */}
   {!isLiveVoiceActive && !activeGuidedLesson && currentBookmarkedChatId && (
@@ -7738,7 +8343,7 @@ ${greetingPrompt}`;
   )}
 
   <div 
-    className={`flex-1 px-1 sm:px-2 pt-1 pb-2 tab-content-area overflow-y-auto min-h-0 ${isDarkMode ? 'bg-[#0F172A]' : ''}`}
+    className={`flex-1 px-1 sm:px-2 pt-1 pb-2 tab-content-area overflow-y-auto min-h-0 transition-colors duration-300 ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#D1D5DB]'}`}
     style={!isLiveVoiceActive ? {
       WebkitMaskImage: 'linear-gradient(to bottom, transparent 0px, black 16px, black calc(100% - 16px), transparent 100%)',
       maskImage: 'linear-gradient(to bottom, transparent 0px, black 16px, black calc(100% - 16px), transparent 100%)'
@@ -7746,7 +8351,8 @@ ${greetingPrompt}`;
   >
   {isLiveVoiceActive ? (
     <div
-      className="fixed inset-0 z-50 w-screen h-[100dvh] bg-[#0D1E4A] rounded-none border-none shadow-none pt-5 sm:pt-6 md:pt-8 px-3 sm:px-4 md:px-8 lg:px-10 pb-4 sm:pb-5 md:pb-6 lg:pb-8 flex flex-col items-center justify-between text-center overflow-hidden animate-fade-in"
+      data-passport-tier={activePassportPlan}
+      className="fixed inset-0 z-50 w-screen h-[100dvh] bg-[var(--passport-bg)] rounded-none border-none shadow-none pt-5 sm:pt-6 md:pt-8 px-3 sm:px-4 md:px-8 lg:px-10 pb-4 sm:pb-5 md:pb-6 lg:pb-8 flex flex-col items-center justify-between text-center overflow-hidden animate-fade-in transition-colors duration-500 ease-out"
       style={passportCoverSurfaceStyle}
     >
       {/* Matte Pebbled Bookcloth Leather Texture Overlay */}
@@ -7764,28 +8370,18 @@ ${greetingPrompt}`;
      <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-30">
        <button
          type="button"
-         onClick={() => setIsConversationalMenuOpen(prev => !prev)}
-         className={`w-10 h-10 rounded-full text-[#E8B931] hover:text-[#F5C842] hover:bg-white/5 bg-transparent border-0 shadow-none transition-all duration-200 cursor-pointer flex items-center justify-center active:scale-95 group ${
-           isConversationalMenuOpen ? 'rotate-45' : ''
+         onClick={handleToggleMyLessonsOverlay}
+         className={`w-10 h-10 bg-transparent hover:bg-transparent border-0 shadow-none transition-colors duration-200 cursor-pointer flex items-center justify-center active:scale-95 group ${
+           isConversationalMenuOpen ? 'text-[#E8B931]' : 'text-[#9CA3AF] hover:text-[#E8B931]'
          }`}
-         title={selectedLang === 'EN' ? 'Conversational Menu' : 'Menú Conversacional'}
-         aria-label={selectedLang === 'EN' ? 'Conversational Menu' : 'Menú Conversacional'}
+         title={selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}
+         aria-label={selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}
        >
-         <Plus className="w-5 h-5 sm:w-6 sm:h-6 text-[#E8B931] group-hover:text-[#F5C842] transition-colors" />
+         <Folder className="w-5 h-5 sm:w-6 sm:h-6 text-current transition-colors" />
        </button>
-
-       {isConversationalMenuOpen && (
-         <>
-           <div
-             className="fixed inset-0 z-40 bg-transparent"
-             onClick={() => setIsConversationalMenuOpen(false)}
-           />
-           <div className="absolute top-full left-0 mt-2 z-50">
-             {renderConversationalMenuContent()}
-           </div>
-         </>
-       )}
      </div>
+
+     {isConversationalMenuOpen && renderConversationalMenuContent(false)}
 
 
      {/* Top Center Gold US Passport Title + Perforated Student ID */}
@@ -7806,9 +8402,23 @@ ${greetingPrompt}`;
        >
          {dynamicPassportTitle}
        </h1>
+       {passportSurname && (
+         <span
+           style={{
+             fontFamily: '"Cinzel", Georgia, serif',
+             letterSpacing: passportSurname.length > 14 ? '0.14em' : '0.22em',
+             ...passportFlatGoldStyle,
+           }}
+           className={`text-[14pt] font-semibold uppercase block leading-none ${
+             passportSurname.length > 14 ? 'pl-[0.14em]' : 'pl-[0.22em]'
+           } mt-1.5 truncate max-w-full`}
+         >
+           {passportSurname}
+         </span>
+       )}
        <PassportPerforatedId
          value={passportStudentId}
-         className="h-[26px] sm:h-[32px] w-auto select-none mt-2.5"
+         className="h-[36px] sm:h-[41px] w-auto max-w-full select-none mt-5"
        />
      </div>
 
@@ -7826,7 +8436,7 @@ ${greetingPrompt}`;
            data-mode="passport-circle"
            width={800}
            height={800}
-           className="absolute inset-0 z-10 w-full h-full object-contain pointer-events-none"
+           className="absolute inset-0 z-[5] w-full h-full object-contain pointer-events-none"
          />
          {renderPassportEagleSeal('passport-mobile-eagle')}
        </div>
@@ -7851,17 +8461,19 @@ ${greetingPrompt}`;
           <button
             type="button"
             onClick={() => setIsModeMenuOpen(prev => !prev)}
-            className="flex flex-col items-center justify-center text-[#E8B931] hover:text-[#F5C842] transition-colors cursor-pointer outline-none select-none group"
+            className={`flex flex-col items-center justify-center transition-colors cursor-pointer outline-none select-none group ${
+              isModeMenuOpen ? 'text-[#F5C842]' : 'text-[#E8B931] hover:text-[#F5C842]'
+            }`}
           >
             <span
               style={{ fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.16em' }}
-              className="text-xs sm:text-sm font-semibold uppercase"
+              className="text-xs sm:text-sm font-semibold uppercase text-current"
             >
               {selectedLang === 'EN' ? currentModeObj.nameEn : currentModeObj.nameEs}
             </span>
             <ChevronDown
               strokeWidth={2.75}
-              className={`w-4 h-4 -mt-0.5 text-[#E8B931] group-hover:text-[#F5C842] transition-transform ${isModeMenuOpen ? 'rotate-180' : ''}`}
+              className={`w-4 h-4 -mt-0.5 text-current transition-transform ${isModeMenuOpen ? 'rotate-180' : ''}`}
             />
           </button>
 
@@ -7872,7 +8484,7 @@ ${greetingPrompt}`;
                 className="fixed inset-0 z-40 bg-transparent"
                 onClick={() => setIsModeMenuOpen(false)}
               />
-              <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1.5 z-50 w-48 bg-[#0B1940] border border-[#8C6D1F]/80 rounded-xl py-1.5 shadow-lg animate-fade-in flex flex-col text-left">
+              <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1.5 z-50 w-48 bg-[var(--passport-surface)] border border-[#8C6D1F]/80 rounded-xl py-1.5 shadow-lg animate-fade-in flex flex-col text-left transition-colors duration-300">
                 <div className="flex flex-col max-h-60 overflow-y-auto">
                   {modeDetails.map((mode) => {
                     const name = selectedLang === 'EN' ? mode.nameEn : mode.nameEs;
@@ -7964,7 +8576,7 @@ ${greetingPrompt}`;
           className={`w-[46px] h-[46px] sm:w-[48px] sm:h-[48px] shrink-0 rounded-full bg-transparent flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer ${
             isDictationActive
               ? 'text-red-400 border-2 border-red-500/80 bg-red-950/60 animate-pulse'
-              : 'text-[#E8B931] border-2 border-[#CBD4E6]/70 hover:text-[#F5C842] hover:border-[#CBD4E6]/90'
+              : 'text-[#9CA3AF] border-2 border-[#CBD4E6]/70 hover:text-[#E8B931] hover:border-[#CBD4E6]/90'
           }`}
         >
           <Mic className="w-[19px] h-[19px]" strokeWidth={2.4} />
@@ -7978,13 +8590,66 @@ ${greetingPrompt}`;
             setIsLiveVoiceActive(false);
           }}
           aria-label="Exit Live"
-          className="w-[46px] h-[46px] sm:w-[48px] sm:h-[48px] shrink-0 rounded-full bg-transparent text-[#E8B931] hover:text-[#F5C842] border-2 border-[#CBD4E6]/70 hover:border-[#CBD4E6]/90 flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          className="w-[46px] h-[46px] sm:w-[48px] sm:h-[48px] shrink-0 rounded-full bg-transparent text-[#9CA3AF] hover:text-[#E8B931] border-2 border-[#CBD4E6]/70 hover:border-[#CBD4E6]/90 flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer"
         >
           <X className="w-[19px] h-[19px]" strokeWidth={2.4} />
         </button>
       </div>
      </div>
- ) : (
+ ) : isViewingClassDescription && activeGuidedLesson && activeClassHeaderMeta ? (() => {
+    const metrics = computeLessonCircleMetrics({
+      title: activeClassHeaderMeta.title,
+      category: activeClassHeaderMeta.category,
+      lessonId: activeGuidedLesson.id,
+      selectedLang,
+    });
+    const planSpec = getMembershipPlanSpec(getStoredStudentAccount()?.plan);
+    const planUsageSummary = selectedLang === 'EN'
+      ? `${planSpec.monthlyVoyagerHours}h/mo Voyager access`
+      : `${planSpec.monthlyVoyagerHours}h/mes de acceso con Voyager`;
+    return (
+      <div className="py-3 px-1 sm:px-2">
+        <UnifiedLessonDetailCard
+          selectedLang={selectedLang}
+          variant={isDarkMode ? 'dark' : 'cream'}
+          backLabel={selectedLang === 'EN' ? 'Back to Conversation' : 'Volver a la Charla'}
+          onBack={() => setIsViewingClassDescription(false)}
+          lessonId={activeGuidedLesson.id}
+          title={activeClassHeaderMeta.title}
+          level={activeClassHeaderMeta.level}
+          category={activeClassHeaderMeta.category}
+          estimatedMinutes={activeClassHeaderMeta.estimatedMinutes}
+          description={activeClassHeaderMeta.description}
+          objective={activeGuidedLesson.objective || activeClassHeaderMeta.description}
+          whyHeading={metrics.whyHeading}
+          whyText={metrics.whyText}
+          circleGraphs={metrics.circleGraphs}
+          planSpec={planSpec}
+          planUsageSummary={planUsageSummary}
+          teacherName={
+            activeGuidedLesson.rawAssignment?.teacherName ||
+            (activeClassHeaderMeta.origin === 'teacher' ? activeClassHeaderMeta.assignedBy : undefined)
+          }
+          dueDate={activeGuidedLesson.rawAssignment?.dueDate}
+          teacherInstructions={activeGuidedLesson.instructions || activeGuidedLesson.rawAssignment?.instructions}
+          teacherFeedback={activeGuidedLesson.rawAssignment?.feedback}
+          onStopAudio={stopPlayback}
+          onAskVoyager={handleAskVoyager}
+          actions={
+            <div className="flex items-center gap-3 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setIsViewingClassDescription(false)}
+                className="h-9 px-5 rounded-full bg-yellow-400 hover:bg-amber-400 text-black font-bold text-xs uppercase tracking-wide transition-all active:scale-95 cursor-pointer"
+              >
+                {selectedLang === 'EN' ? 'Return to Class' : 'Volver a la Clase'}
+              </button>
+            </div>
+          }
+        />
+      </div>
+    );
+  })() : (
  <div className="min-h-full flex flex-col justify-start space-y-4 pt-1 sm:pt-2 md:pt-2">
   {(activeScenarioId === 'assessment' || currentModeObj.id === 'ENGLISH_ASSESSMENT') && (
     <EnglishAssessment
@@ -8011,7 +8676,7 @@ ${greetingPrompt}`;
   )}
   {error && (
     <div className="mx-2 my-2.5 p-3.5 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs sm:text-sm flex items-start gap-3 shadow-lg backdrop-blur-md animate-fade-in z-30 relative">
-      <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+      <WarningExclamationIcon className="w-5 h-5 shrink-0 mt-0.5" />
       <div className="flex-1 space-y-1">
         <div className="font-bold text-amber-300">
           {selectedLang === 'EN' ? 'Voice Connection & API Quota Notice' : 'Aviso de Conexión y Cuota de API'}
@@ -8078,7 +8743,7 @@ ${greetingPrompt}`;
            tokens.push(
              <em 
                key={`${keyPrefix}-i-${match.index}`} 
-               className={isDark ? "italic text-slate-200" : "italic text-slate-700"}
+               className={isDark ? (isUserMsg ? "italic text-white" : "italic text-slate-200") : "italic text-slate-700"}
              >
                {parseAndRenderEmojis(inner)}
              </em>
@@ -8138,30 +8803,57 @@ ${greetingPrompt}`;
      return true;
    });
 
-   return visibleMsgs.map((msg, index) => {
+   const groupedMsgs: Array<ChatMessage & { mergedIds: string[] }> = [];
+   for (const msg of visibleMsgs) {
+     const isUserMsg = msg.sender === 'user';
+     const isSystemMsg = msg.sender === 'system';
+     const prev = groupedMsgs[groupedMsgs.length - 1];
+     const canMergeIntoPrev =
+       !isUserMsg &&
+       !isSystemMsg &&
+       !msg.isEvaluation &&
+       Boolean(prev) &&
+       prev.sender !== 'user' &&
+       prev.sender !== 'system' &&
+       !prev.isEvaluation;
+
+     if (canMergeIntoPrev && prev) {
+       const prevText = (prev.text || '').trim();
+       const nextText = (msg.text || '').trim();
+       if (nextText && !prevText.includes(nextText)) {
+         prev.text = prevText ? `${prevText}\n\n${nextText}` : nextText;
+       }
+       prev.mergedIds.push(msg.id);
+       if (msg.feedback && !prev.feedback) prev.feedback = msg.feedback;
+     } else {
+       groupedMsgs.push({ ...msg, mergedIds: [msg.id] });
+     }
+   }
+
+   return groupedMsgs.map((msg, index) => {
      const isUser = msg.sender === 'user';
-     const isLatest = index === visibleMsgs.length - 1;
+     const isLatest = index === groupedMsgs.length - 1;
       return (
         <div key={`${msg.id || 'msg'}-${index}`} className={`flex items-start ${isUser ? "justify-end" : "justify-start"} gap-2.5 animate-fade-in my-1.5`}>
-          <div className={`w-full max-w-[98%] sm:max-w-[88%] flex flex-col space-y-1 ${isUser ? "items-end" : "items-start"}`}>
+          <div className={`${isUser ? "w-full pl-[42px] sm:pl-[48px] items-end" : "w-full max-w-[98%] sm:max-w-[88%] items-start"} flex flex-col space-y-1`}>
             <div className={`flex ${isUser ? "items-start justify-end" : "items-start justify-start"} gap-2.5 w-full`}>
               {!isUser && (
                 <div 
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#EAB308] flex items-center justify-center shrink-0 shadow-xs mt-0.5"
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-yellow-200 flex items-center justify-center shrink-0 shadow-xs mt-0.5"
                   title="USA Voyager"
                 >
                   <Bot className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-black stroke-[2.2]" />
                 </div>
               )}
-              <div className={`w-full text-[10pt] leading-snug transition-all ${
+              <div className={`w-full text-[11pt] leading-snug transition-all ${
                 isUser 
                   ? (isDarkMode 
-                      ? "rounded-[22px] p-3.5 sm:p-4 bg-[#14264A] text-slate-300 border border-blue-500/20 shadow-md" 
-                      : "rounded-[22px] p-3.5 sm:p-4 bg-slate-100 text-slate-700 border border-slate-200 shadow-sm")
-                  : "bg-transparent border-0 shadow-none p-1 sm:p-1.5 text-slate-300"
+                      ? "rounded-[22px] p-3.5 sm:p-4 bg-[#14264A] text-white border border-blue-500/20 shadow-md" 
+                      : "rounded-[22px] p-3.5 sm:p-4 bg-slate-100 text-slate-900 border border-slate-200 shadow-sm")
+                  : `bg-transparent border-0 shadow-none p-1 sm:p-1.5 ${isDarkMode ? "text-slate-300" : "text-slate-800"}`
               }`}>
 
-              <div className={`chat-message-text whitespace-pre-line tracking-wider leading-snug text-[10pt] ${isUser ? "text-right" : "text-left"}`}>
+              <div className={`chat-message-text whitespace-pre-line tracking-wider leading-snug text-[11pt] ${isUser ? "text-right" : "text-left"}`}>
                 {(() => {
                   const rawText = getTranslatedMessageText(msg, selectedLang);
                   const cleanedText = rawText
@@ -8174,10 +8866,10 @@ ${greetingPrompt}`;
                     if (parts.length >= 2) {
                       return (
                         <>
-                          <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '10pt' }} className="text-slate-300 font-normal text-[10pt] leading-snug">
+                          <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '11pt' }} className={`${isDarkMode ? "text-slate-300" : "text-slate-800"} font-normal text-[11pt] leading-snug`}>
                             {renderChatMarkdown(parts[0], isDarkMode, isUser)}
                           </div>
-                          <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '10pt' }} className="chat-message-english font-normal text-[10pt] leading-snug mt-2 text-slate-400 font-normal">
+                          <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '11pt' }} className={`chat-message-english font-normal text-[11pt] leading-snug mt-2 ${isDarkMode ? "text-slate-400" : "text-slate-600"} font-normal`}>
                             {renderChatMarkdown(parts.slice(1).join(" / "), isDarkMode, isUser)}
                           </div>
                         </>
@@ -8185,7 +8877,7 @@ ${greetingPrompt}`;
                     }
                   }
                   return (
-                    <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '10pt' }} className="text-slate-300 font-normal text-[10pt] leading-snug">
+                    <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '11pt' }} className={`${isUser ? (isDarkMode ? "text-white" : "text-slate-900") : (isDarkMode ? "text-slate-300" : "text-slate-800")} font-normal text-[11pt] leading-snug`}>
                       {renderChatMarkdown(cleanedText, isDarkMode, isUser)}
                     </div>
                   );
@@ -8303,7 +8995,7 @@ ${greetingPrompt}`;
                   <button
                     type="button"
                     onClick={() => {
-                      setChatMessages(prev => prev.filter(m => m.id !== msg.id));
+                      setChatMessages(prev => prev.filter(m => !msg.mergedIds.includes(m.id)));
                     }}
                     title={selectedLang === "EN" ? "Delete message" : "Eliminar mensaje"}
                     className="hover:text-rose-500 transition-colors cursor-pointer"
@@ -8652,10 +9344,10 @@ ${greetingPrompt}`;
 </div>
 {isUser && (
   <div 
-    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#059669] flex items-center justify-center shrink-0 shadow-xs mt-0.5"
+    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-blue-300 flex items-center justify-center shrink-0 shadow-xs mt-0.5"
     title={visitorFullName || userName || (selectedLang === 'EN' ? 'Student' : 'Estudiante')}
   >
-    <User className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-white stroke-[2.2]" />
+    <User className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-black stroke-[2.2]" />
   </div>
 )}
 </div>
@@ -8752,6 +9444,8 @@ Pregunta del usuario: "${text}"]`;
  onStartLesson={handleStartLessonInChat}
  onStopVoyagerAudio={stopPlayback}
  onOpenPlacementTest={() => handleSelectScenario('assessment')}
+ isAuthenticated={isLoggedIn}
+ onGoogleLogin={handleGoogleLogin}
  />
 
  ) : rightPanelTab === 'teachers' ? (
@@ -9085,6 +9779,8 @@ Pregunta del usuario: "${text}"]`;
                 onStartLesson={handleStartLessonInChat}
                 onStopVoyagerAudio={stopPlayback}
                 onOpenPlacementTest={() => handleSelectScenario('assessment')}
+                isAuthenticated={isLoggedIn}
+                onGoogleLogin={handleGoogleLogin}
               />
             )}
 
@@ -9167,6 +9863,7 @@ Pregunta del usuario: "${text}"]`;
  } catch (e) {}
  }
  localStorage.setItem('voyager_user_account', JSON.stringify(u));
+ window.dispatchEvent(new Event('voyager_profile_updated'));
  setRightPanelTab('roadmap');
  }}
  chatMessages={chatMessages}
@@ -9475,10 +10172,11 @@ Pregunta del usuario: "${text}"]`;
     onGuestLogin={handleGuestLogin}
   />
 
-  {/* Full Screen Live Section Overlay (Unified US Passport Cover across all variations) */}
+  {/* Full Screen Live Section Overlay (Unified US Passport Cover across all membership tiers) */}
   {isLiveFullScreen && (
     <div
-      className="fixed inset-0 z-[100] flex flex-col justify-between items-center text-center p-4 sm:p-6 select-none overflow-hidden animate-fade-in text-white bg-[#0D1E4A]"
+      data-passport-tier={activePassportPlan}
+      className="fixed inset-0 z-[100] flex flex-col justify-between items-center text-center p-4 sm:p-6 select-none overflow-hidden animate-fade-in text-white bg-[var(--passport-bg)] transition-colors duration-500 ease-out"
       style={passportCoverSurfaceStyle}
     >
       <svg aria-hidden="true" className="absolute inset-0 w-full h-full pointer-events-none opacity-[0.14] mix-blend-soft-light z-0">
@@ -9490,33 +10188,22 @@ Pregunta del usuario: "${text}"]`;
         </defs>
         <rect width="100%" height="100%" filter="url(#voyager-passport-leather-grain-fs)" />
       </svg>
+      {isConversationalMenuOpen && renderConversationalMenuContent(true)}
       {/* Top Header Bar */}
       <div className="w-full max-w-5xl flex items-center justify-between z-20 px-2 pt-3 sm:pt-5">
         {/* Top-Left Plus (+) Icon Button */}
         <div className="relative z-30">
           <button
             type="button"
-            onClick={() => {
-              setIsConversationalMenuOpen(prev => !prev);
-            }}
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-transparent hover:bg-white/5 text-[#E8B931] hover:text-[#F5C842] border-0 shadow-none transition-all cursor-pointer active:scale-95 flex items-center justify-center"
-            title={selectedLang === 'EN' ? 'Conversational Menu' : 'Menú Conversacional'}
-            aria-label={selectedLang === 'EN' ? 'Conversational Menu' : 'Menú Conversacional'}
+            onClick={handleToggleMyLessonsOverlay}
+            className={`w-10 h-10 sm:w-11 sm:h-11 bg-transparent hover:bg-transparent border-0 shadow-none transition-colors cursor-pointer active:scale-95 flex items-center justify-center ${
+              isConversationalMenuOpen ? 'text-[#E8B931]' : 'text-[#9CA3AF] hover:text-[#E8B931]'
+            }`}
+            title={selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}
+            aria-label={selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}
           >
-            <Plus className={`w-5 h-5 sm:w-6 sm:h-6 text-[#E8B931] transition-transform duration-200 ${isConversationalMenuOpen ? 'rotate-45' : ''}`} />
+            <Folder className="w-5 h-5 sm:w-6 sm:h-6 text-current transition-colors duration-200" />
           </button>
-
-          {isConversationalMenuOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-40 bg-transparent"
-                onClick={() => setIsConversationalMenuOpen(false)}
-              />
-              <div className="absolute top-full left-0 mt-2 z-50">
-                {renderConversationalMenuContent()}
-              </div>
-            </>
-          )}
         </div>
 
         {/* Top-Center Unified Gold US Passport Title + Perforated Student ID */}
@@ -9537,9 +10224,23 @@ Pregunta del usuario: "${text}"]`;
           >
             {dynamicPassportTitle}
           </h1>
+          {passportSurname && (
+            <span
+              style={{
+                fontFamily: '"Cinzel", Georgia, serif',
+                letterSpacing: passportSurname.length > 14 ? '0.14em' : '0.22em',
+                ...passportFlatGoldStyle,
+              }}
+              className={`text-[14pt] font-semibold uppercase block leading-none ${
+                passportSurname.length > 14 ? 'pl-[0.14em]' : 'pl-[0.22em]'
+              } mt-1.5 truncate max-w-full`}
+            >
+              {passportSurname}
+            </span>
+          )}
           <PassportPerforatedId
             value={passportStudentId}
-            className="h-[33px] sm:h-[39px] w-auto select-none mt-2.5 sm:mt-3"
+            className="h-[45px] sm:h-[53px] w-auto max-w-full select-none mt-5 sm:mt-6"
           />
         </div>
 
@@ -9547,11 +10248,11 @@ Pregunta del usuario: "${text}"]`;
         <button
           type="button"
           onClick={() => setIsLiveFullScreen(false)}
-          className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-transparent hover:bg-white/5 text-[#E8B931] hover:text-[#F5C842] border-0 shadow-none transition-all cursor-pointer active:scale-95 flex items-center justify-center"
+          className="w-10 h-10 sm:w-11 sm:h-11 bg-transparent hover:bg-transparent text-[#9CA3AF] hover:text-[#E8B931] border-0 shadow-none transition-colors cursor-pointer active:scale-95 flex items-center justify-center"
           title={selectedLang === 'EN' ? 'Minimize View' : 'Minimizar Vista'}
           aria-label={selectedLang === 'EN' ? 'Minimize View' : 'Minimizar Vista'}
         >
-          <Minimize className="w-5 h-5 sm:w-6 sm:h-6 text-[#E8B931]" />
+          <Minimize className="w-5 h-5 sm:w-6 sm:h-6 text-current transition-colors duration-200" />
         </button>
       </div>
 
@@ -9569,30 +10270,29 @@ Pregunta del usuario: "${text}"]`;
             data-mode="passport-circle"
             width={800}
             height={800}
-            className="absolute inset-0 z-10 w-full h-full object-contain pointer-events-none"
+            className="absolute inset-0 z-[5] w-full h-full object-contain pointer-events-none"
           />
           {renderPassportEagleSeal('passport-fullscreen-eagle')}
-        </div>
-
-        <div className="flex flex-col items-center justify-center mt-7 sm:mt-8 -mb-4 z-20">
-          <button
-            type="button"
-            onClick={handleSoundWaveClick}
-            aria-label={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
-            title={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
-            className="group/mic cursor-pointer focus:outline-none active:scale-95 transition-transform p-0.5"
-          >
-            {renderPassportGoldMicIcon('passport-fullscreen-mic', 'w-8 h-8 sm:w-9 sm:h-9')}
-          </button>
         </div>
       </div>
 
       {/* Bottom Control Bar */}
-      <div className="w-full max-w-2xl flex items-center justify-center gap-2 sm:gap-3 z-20 pb-4 px-3">
+      <div className="w-full max-w-md flex items-center justify-center gap-2 sm:gap-3 z-20 pb-[var(--voyager-panel-gutter)] px-[var(--voyager-panel-gutter)]">
         <div className="flex-1">
           <ChatInputBox
             isDarkMode={true}
             variant="passportGold"
+            aboveModeContent={
+              <button
+                type="button"
+                onClick={handleSoundWaveClick}
+                aria-label={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
+                title={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
+                className="group/mic cursor-pointer focus:outline-none active:scale-95 transition-transform p-0.5"
+              >
+                {renderPassportGoldMicIcon('passport-fullscreen-mic', 'w-8 h-8 sm:w-9 sm:h-9')}
+              </button>
+            }
             placeholderText={selectedLang === 'EN' ? 'Type your message...' : 'Escribe tu mensaje...'}
             selectedLang={selectedLang}
             isConnected={isConnected}

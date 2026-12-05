@@ -12,13 +12,13 @@ import {
   User, 
   Sparkles, 
   ChevronRight, 
-  AlertTriangle, 
   GraduationCap, 
   MessageSquare,
   Volume2,
   X,
   ArrowRight
 } from 'lucide-react';
+import { WarningExclamationIcon } from './WarningExclamationIcon';
 import { 
   simulationScenariosEngine, 
   RealWorldScenario, 
@@ -467,7 +467,7 @@ export const SimulationScenariosWorkspace: React.FC<SimulationScenariosWorkspace
             {/* Mandatory Regulatory Disclaimer */}
             <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-1 text-xs">
               <div className="flex items-center gap-1.5 font-bold text-amber-300 font-mono text-[11px] uppercase tracking-wider">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                <WarningExclamationIcon className="w-3.5 h-3.5" />
                 <span>{isEn ? 'CEFR Practice Assessment Notice' : 'Aviso sobre Exámenes de Práctica CEFR'}</span>
               </div>
               <p className="text-zinc-300 text-[11px] leading-relaxed">

@@ -1233,7 +1233,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                 ? 'Click to hear Voyager explain this section'
                 : 'Haz clic para escuchar la explicación de Voyager'
             }
-            className="inline-block pt-2 pb-1 text-base sm:text-lg font-bold tracking-normal leading-relaxed text-neutral-900 uppercase cursor-pointer hover:text-amber-600 hover:underline underline-offset-4 transition-colors overflow-visible"
+            className="inline-block pt-2 pb-1 text-base sm:text-lg font-bold tracking-normal leading-relaxed text-neutral-900 uppercase cursor-pointer hover:text-blue-600 outline-none focus:outline-none transition-colors overflow-visible"
           >
             {selectedLang === 'EN' ? 'Lesson Catalog' : 'Catálogo de Lecciones'}
           </button>
@@ -1276,8 +1276,8 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                   idx === 0 ? 'border-[#000000] ' : ''
                 }${
                   isActive
-                    ? 'bg-[#F8ECC0] text-[#F8ECC0] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[\'\'] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[#F8ECC0] after:z-30'
-                    : 'bg-[#EADBB3] hover:bg-[#E0CF9E] text-[#EADBB3] hover:text-[#E0CF9E] rounded-t-[14px] sm:rounded-t-[18px] z-10'
+                    ? 'bg-[var(--index-card-bg)] text-[var(--index-card-bg)] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[\'\'] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[var(--index-card-bg)] after:z-30'
+                    : 'bg-[var(--index-card-tab-inactive)] hover:bg-[var(--index-card-tab-hover)] text-[var(--index-card-tab-inactive)] hover:text-[var(--index-card-tab-hover)] rounded-t-[14px] sm:rounded-t-[18px] z-10'
                 }`}
               >
                 {/* Left Concave Flare / Inverted Fillet (Vintage filing index-card tab) */}
@@ -1330,7 +1330,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       {/* ───────────────────────────────────────────────────────────────────── */}
       {/* FOLDER CONTENT CARD BODY (Visually connected to active index tab)     */}
       {/* ───────────────────────────────────────────────────────────────────── */}
-      <div className={`bg-[#F8ECC0] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 flex flex-col w-full relative z-0 shadow-xs ${hideHeader ? 'mb-0' : 'mb-8'}`}>
+      <div className={`bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 flex flex-col w-full relative z-0 shadow-xs transition-colors duration-500 ease-out ${hideHeader ? 'mb-0' : 'mb-8'}`}>
         {detailedItemIndex !== null && filteredTabItems[detailedItemIndex] ? (() => {
           const item = filteredTabItems[detailedItemIndex];
           const lang: 'EN' | 'ES' = selectedLang === 'EN' ? 'EN' : 'ES';
@@ -1445,9 +1445,9 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     <button
                       type="button"
                       onClick={(e) => handleItemActionClick(e, item)}
-                      className="h-9 px-5 rounded-full bg-yellow-400 hover:bg-amber-400 text-black text-xs font-bold uppercase tracking-wide transition-all active:scale-95 cursor-pointer inline-flex items-center gap-1.5"
+                      className="h-9 px-5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wide transition-all active:scale-95 cursor-pointer inline-flex items-center gap-1.5"
                     >
-                      <Play className="w-3.5 h-3.5 fill-black" />
+                      <Play className="w-3.5 h-3.5 fill-current" />
                       <span>{lang === 'EN' ? 'Practice with Voyager' : 'Practicar con Voyager'}</span>
                     </button>
 
@@ -1465,7 +1465,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       <button
                         type="button"
                         onClick={onOpenMembershipPlans}
-                        className="text-xs font-semibold text-neutral-700 hover:text-amber-600 underline underline-offset-2 transition-colors cursor-pointer ml-1"
+                        className="text-xs font-semibold text-neutral-700 hover:text-blue-600 outline-none focus:outline-none transition-colors cursor-pointer ml-1"
                       >
                         {lang === 'EN' ? 'Manage Plan' : 'Cambiar plan'}
                       </button>
@@ -1587,8 +1587,8 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       <span
                         className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 transition-colors duration-200 ${
                           isSelected
-                            ? 'bg-yellow-400 text-black'
-                            : 'bg-white text-[#1F1A14] group-hover/origin:bg-yellow-400 group-hover/origin:text-black'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white text-[#1F1A14] group-hover/origin:bg-blue-600 group-hover/origin:text-white'
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 stroke-[2]" />
@@ -1630,7 +1630,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                         setOriginFilter('all');
                         setCatalogPage(1);
                       }}
-                      className="text-xs sm:text-sm font-semibold text-[#1F1A14] underline underline-offset-4 hover:text-amber-600 transition-colors cursor-pointer"
+                      className="text-xs sm:text-sm font-semibold text-[#1F1A14] hover:text-blue-600 outline-none focus:outline-none transition-colors cursor-pointer"
                     >
                       {selectedLang === 'EN' ? 'Show all lessons' : 'Ver todas las lecciones'}
                     </button>
@@ -1733,7 +1733,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       aria-label={selectedLang === 'EN' ? `Practice ${item.title} in Chat` : `Practicar ${item.title} en el Chat`}
                       className="group/title block text-left cursor-pointer border-0 outline-hidden ring-0 w-full"
                     >
-                      <h5 className="text-[10pt] sm:text-[11.5pt] font-semibold text-neutral-900 font-sans tracking-tight leading-snug group-hover:text-amber-600 transition-colors line-clamp-2 text-left">
+                      <h5 className="text-[10pt] sm:text-[11.5pt] font-semibold text-neutral-900 font-sans tracking-tight leading-snug group-hover:text-blue-600 transition-colors line-clamp-2 text-left">
                         {item.title}
                       </h5>
                     </button>
@@ -1762,47 +1762,47 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       onClick={() => setCatalogPage(p => Math.max(1, Math.min(p, totalPages) - 1))}
                       aria-label={selectedLang === 'EN' ? 'Previous lessons' : 'Lecciones anteriores'}
                       title={selectedLang === 'EN' ? 'Previous lessons' : 'Lecciones anteriores'}
-                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
-                    >
-                      <ChevronLeft className="w-4 h-4 stroke-[2]" />
-                    </button>
-                  )}
-                  {currentCatalogPage < totalPages && (
-                    <button
-                      type="button"
-                      onClick={() => setCatalogPage(p => Math.min(totalPages, Math.min(p, totalPages) + 1))}
-                      aria-label={selectedLang === 'EN' ? 'Next lessons' : 'Lecciones siguientes'}
-                      title={selectedLang === 'EN' ? 'Next lessons' : 'Lecciones siguientes'}
-                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
-                    >
-                      <ChevronRight className="w-4 h-4 stroke-[2]" />
-                    </button>
-                  )}
-                </div>
-
-                <div
-                  className="flex items-center justify-center gap-2 justify-self-center"
-                  role="tablist"
-                  aria-label={selectedLang === 'EN' ? 'Lesson pages' : 'Páginas de lecciones'}
-                >
-                  {Array.from({ length: totalPages }, (_, idx) => {
-                    const pageNum = idx + 1;
-                    const isActivePage = pageNum === currentCatalogPage;
-                    return (
+                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-4 h-4 stroke-[2]" />
+                      </button>
+                    )}
+                    {currentCatalogPage < totalPages && (
                       <button
-                        key={pageNum}
                         type="button"
-                        onClick={() => setCatalogPage(pageNum)}
-                        aria-label={selectedLang === 'EN' ? `Go to page ${pageNum}` : `Ir a la página ${pageNum}`}
-                        aria-current={isActivePage ? 'page' : undefined}
-                        className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
-                          isActivePage
-                            ? 'bg-amber-400'
-                            : 'bg-white hover:bg-amber-400/50'
-                        }`}
-                      />
-                    );
-                  })}
+                        onClick={() => setCatalogPage(p => Math.min(totalPages, Math.min(p, totalPages) + 1))}
+                        aria-label={selectedLang === 'EN' ? 'Next lessons' : 'Lecciones siguientes'}
+                        title={selectedLang === 'EN' ? 'Next lessons' : 'Lecciones siguientes'}
+                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                      >
+                        <ChevronRight className="w-4 h-4 stroke-[2]" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div
+                    className="flex items-center justify-center gap-2 justify-self-center"
+                    role="tablist"
+                    aria-label={selectedLang === 'EN' ? 'Lesson pages' : 'Páginas de lecciones'}
+                  >
+                    {Array.from({ length: totalPages }, (_, idx) => {
+                      const pageNum = idx + 1;
+                      const isActivePage = pageNum === currentCatalogPage;
+                      return (
+                        <button
+                          key={pageNum}
+                          type="button"
+                          onClick={() => setCatalogPage(pageNum)}
+                          aria-label={selectedLang === 'EN' ? `Go to page ${pageNum}` : `Ir a la página ${pageNum}`}
+                          aria-current={isActivePage ? 'page' : undefined}
+                          className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
+                            isActivePage
+                              ? 'bg-blue-600'
+                              : 'bg-white hover:bg-blue-600/40'
+                          }`}
+                        />
+                      );
+                    })}
                 </div>
 
                 <div aria-hidden="true" />

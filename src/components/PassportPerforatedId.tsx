@@ -363,12 +363,12 @@ export const PassportPerforatedId: React.FC<PassportPerforatedIdProps> = ({
   const normalized = (value || 'STU-001').toUpperCase().trim();
   const chars = Array.from(normalized);
 
-  const dotStepX = 4.2;
-  const dotStepY = 5.0;
-  const dotRadius = 1.68;
+  const dotStepX = 5.4;
+  const dotStepY = 4.8;
+  const dotRadius = 1.6;
   const charCols = 5;
   const charRows = 7;
-  const charGapCols = 2.0;
+  const charGapCols = 2.2;
   const padX = 3;
   const padY = 3;
 
@@ -405,12 +405,13 @@ export const PassportPerforatedId: React.FC<PassportPerforatedIdProps> = ({
       aria-label={`Student ID ${normalized}`}
     >
       {dots.map((d) => (
-        <g key={d.key}>
-          {/* Subtle recessed dark puncture rim */}
-          <circle cx={d.cx} cy={d.cy} r={dotRadius + 0.36} fill="#0B1736" opacity="0.82" />
-          {/* Perforated pinhole showing crisp light silver-parchment paper tone */}
-          <circle cx={d.cx + 0.12} cy={d.cy + 0.14} r={dotRadius * 0.9} fill="#CBD4E6" opacity="0.96" />
-        </g>
+        <circle
+          key={d.key}
+          cx={d.cx}
+          cy={d.cy}
+          r={dotRadius}
+          fill="#52525B"
+        />
       ))}
     </svg>
   );

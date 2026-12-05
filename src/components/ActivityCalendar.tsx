@@ -5,6 +5,8 @@ import { SavedChatSession } from './SavedChatsModal';
 import { UnifiedAssignment, fetchUnifiedStudentAssignments, updateUnifiedAssignmentStatus, parseDateToKey, assignHomeworkToStudent } from '../services/teacherStudentService';
 import { emitVoyagerEcosystemEvent, VOYAGER_ECOSYSTEM_EVENT } from '../services/voyagerSystemContext';
 import { getMasterLessons } from '../data/masterLessonsData';
+import { WarningExclamationIcon } from './WarningExclamationIcon';
+import { VOYAGER_PERSONAL_TASKS_UPDATED_EVENT } from '../domain/VoyagerVoiceAssistant';
 
 const CalendarPlusInsideIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg
@@ -23,35 +25,6 @@ const CalendarPlusInsideIcon: React.FC<{ className?: string }> = ({ className = 
     <path d="M3 10h18" />
     <path d="M12 13.5v5" />
     <path d="M9.5 16h5" />
-  </svg>
-);
-
-const WarningExclamationIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    className={className}
-    aria-hidden="true"
-  >
-    <path
-      d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"
-      fill="#000000"
-    />
-    <line
-      x1="12"
-      y1="9"
-      x2="12"
-      y2="13.8"
-      stroke="#FFFFFF"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-    />
-    <circle
-      cx="12"
-      cy="17.2"
-      r="1.2"
-      fill="#FFFFFF"
-    />
   </svg>
 );
 
@@ -219,8 +192,23 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
   useEffect(() => {
     loadCalendarAssignments();
 
+    const reloadPersonalTasks = () => {
+      try {
+        const raw = localStorage.getItem('voyager_student_personal_tasks');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            setPersonalTasks(parsed);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+
     const handleUpdate = () => {
       loadCalendarAssignments();
+      reloadPersonalTasks();
     };
 
     window.addEventListener('voyager_assignments_updated', handleUpdate);
@@ -228,12 +216,14 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     window.addEventListener('voyager_profile_updated', handleUpdate);
     window.addEventListener('voyager_active_lessons_updated', handleUpdate);
     window.addEventListener('voyager_private_requests_updated', handleUpdate);
+    window.addEventListener(VOYAGER_PERSONAL_TASKS_UPDATED_EVENT, reloadPersonalTasks);
     return () => {
       window.removeEventListener('voyager_assignments_updated', handleUpdate);
       window.removeEventListener(VOYAGER_ECOSYSTEM_EVENT, handleUpdate);
       window.removeEventListener('voyager_profile_updated', handleUpdate);
       window.removeEventListener('voyager_active_lessons_updated', handleUpdate);
       window.removeEventListener('voyager_private_requests_updated', handleUpdate);
+      window.removeEventListener(VOYAGER_PERSONAL_TASKS_UPDATED_EVENT, reloadPersonalTasks);
     };
   }, [loadCalendarAssignments]);
 
@@ -326,6 +316,20 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     }
     setIsAddingTask(false);
     setViewMode('month');
+  };
+
+  const formatShortDateLabel = (rawDate?: string) => {
+    if (!rawDate) return '';
+    const trimmed = rawDate.trim();
+    const dmy4 = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (dmy4) {
+      return `${dmy4[1].padStart(2, '0')}/${dmy4[2].padStart(2, '0')}/${dmy4[3].slice(-2)}`;
+    }
+    const ymd = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (ymd) {
+      return `${ymd[3].padStart(2, '0')}/${ymd[2].padStart(2, '0')}/${ymd[1].slice(-2)}`;
+    }
+    return trimmed;
   };
 
   // Index assignments by standardized YYYY-MM-DD date key
@@ -884,12 +888,12 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
           ? (selectedLang === 'EN' ? 'Exit full page' : 'Salir de pantalla completa')
           : (selectedLang === 'EN' ? 'Open calendar full page' : 'Abrir calendario en página completa')
       }
-      className={`${sizeClass} rounded-full bg-white hover:bg-[#FBBF24] text-black flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0`}
+      className={`${sizeClass} rounded-full bg-white hover:bg-blue-600 text-black hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0 outline-none focus:outline-none`}
     >
       {isFullPage ? (
-        <Minimize className={`${iconClass} stroke-[2.2] text-black`} />
+        <Minimize className={`${iconClass} stroke-[2.2] text-current`} />
       ) : (
-        <Maximize className={`${iconClass} stroke-[2.2] text-black`} />
+        <Maximize className={`${iconClass} stroke-[2.2] text-current`} />
       )}
     </button>
   );
@@ -909,7 +913,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
               onClick={() => onChangePage(Math.max(1, currentPage - 1))}
               aria-label={selectedLang === 'EN' ? 'Previous tasks' : 'Tareas anteriores'}
               title={selectedLang === 'EN' ? 'Previous tasks' : 'Tareas anteriores'}
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
             >
               <ChevronLeft className="w-4 h-4 stroke-[2]" />
             </button>
@@ -920,7 +924,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
               onClick={() => onChangePage(Math.min(totalPages, currentPage + 1))}
               aria-label={selectedLang === 'EN' ? 'Next tasks' : 'Tareas siguientes'}
               title={selectedLang === 'EN' ? 'Next tasks' : 'Tareas siguientes'}
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
             >
               <ChevronRight className="w-4 h-4 stroke-[2]" />
             </button>
@@ -942,10 +946,10 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                 onClick={() => onChangePage(pageNum)}
                 aria-label={selectedLang === 'EN' ? `Go to page ${pageNum}` : `Ir a la página ${pageNum}`}
                 aria-current={isActivePage ? 'page' : undefined}
-                className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
                   isActivePage
-                    ? 'bg-amber-400'
-                    : 'bg-white hover:bg-amber-400/50'
+                    ? 'bg-blue-600'
+                    : 'bg-white hover:bg-blue-600/40'
                 }`}
               />
             );
@@ -972,8 +976,8 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                 onClick={() => setViewMode(tab.id)}
                 className={`group relative h-[54px] sm:h-[60px] px-1.5 sm:px-2.5 md:px-3.5 min-w-0 flex-1 sm:flex-initial sm:min-w-[78px] md:min-w-[88px] max-w-[132px] flex flex-col items-center pt-2 sm:pt-2.5 pb-1.5 sm:pb-2 justify-start cursor-pointer transition-colors ${
                   isActive
-                    ? 'bg-[#F8ECC0] text-[#F8ECC0] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[\'\'] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[#F8ECC0] after:z-30'
-                    : 'bg-[#EADBB3] hover:bg-[#E0CF9E] text-[#EADBB3] hover:text-[#E0CF9E] rounded-t-[14px] sm:rounded-t-[18px] z-10'
+                    ? 'bg-[var(--index-card-bg)] text-[var(--index-card-bg)] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[\'\'] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[var(--index-card-bg)] after:z-30'
+                    : 'bg-[var(--index-card-tab-inactive)] hover:bg-[var(--index-card-tab-hover)] text-[var(--index-card-tab-inactive)] hover:text-[var(--index-card-tab-hover)] rounded-t-[14px] sm:rounded-t-[18px] z-10'
                 }`}
               >
                 {/* Left Concave Flare / Inverted Fillet (Vintage filing index-card tab) */}
@@ -1013,8 +1017,8 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
         </div>
       </div>
 
-      {/* Main Calendar Panel: Matches #F8ECC0 color scheme from top section */}
-      <div className="bg-[#F8ECC0] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 shadow-xs relative z-0">
+      {/* Main Calendar Panel: Uses dynamic membership-tinted index-card palette */}
+      <div className="bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 shadow-xs relative z-0 transition-colors duration-500 ease-out">
         {/* VIEW 1: MONTH VIEW (Noviembre: contains monthly goal, progress bar, legend, and full month grid) */}
         {viewMode === 'month' && (
           <div className="w-full">
@@ -1248,17 +1252,17 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                 type="button"
                 onClick={handlePrevMonth}
                 aria-label={selectedLang === 'EN' ? 'Previous Month' : 'Mes Anterior'}
-                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] text-black flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 text-black hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
               >
-                <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-black" />
+                <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-current" />
               </button>
               <button
                 type="button"
                 onClick={handleNextMonth}
                 aria-label={selectedLang === 'EN' ? 'Next Month' : 'Mes Siguiente'}
-                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] text-black flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 text-black hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
               >
-                <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-black" />
+                <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-current" />
               </button>
             </div>
           </div>
@@ -1458,17 +1462,17 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                 type="button"
                 onClick={handlePrevWeek}
                 aria-label={selectedLang === 'EN' ? 'Previous Week' : 'Semana Anterior'}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white hover:bg-[#FBBF24] text-black flex items-center justify-center shadow-xs active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60"
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white hover:bg-blue-600 text-black hover:text-white flex items-center justify-center shadow-xs active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60 hover:border-blue-600 outline-none focus:outline-none"
               >
-                <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.4] text-black" />
+                <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.4] text-current" />
               </button>
               <button
                 type="button"
                 onClick={handleNextWeek}
                 aria-label={selectedLang === 'EN' ? 'Next Week' : 'Semana Siguiente'}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white hover:bg-[#FBBF24] text-black flex items-center justify-center shadow-xs active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60"
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white hover:bg-blue-600 text-black hover:text-white flex items-center justify-center shadow-xs active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60 hover:border-blue-600 outline-none focus:outline-none"
               >
-                <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.4] text-black" />
+                <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.4] text-current" />
               </button>
             </div>
           </div>
@@ -1505,16 +1509,16 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                           ? (selectedLang === 'EN' ? 'Cancel new task' : 'Cancelar nueva tarea')
                           : (selectedLang === 'EN' ? 'Add task' : 'Agregar tarea')
                       }
-                      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0 ${
+                      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0 outline-none focus:outline-none ${
                         isAddingTask
-                          ? 'bg-yellow-400 text-black'
-                          : 'bg-white hover:bg-[#FBBF24] text-black'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white hover:bg-blue-600 text-black hover:text-white'
                       }`}
                     >
                       {isAddingTask ? (
-                        <X className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-black" />
+                        <X className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-current" />
                       ) : (
-                        <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-black" />
+                        <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-current" />
                       )}
                     </button>
                     {renderFullPageToggleButton()}
@@ -1677,8 +1681,8 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                           {dayPersonalTasks.map((t, idx) => (
                             <div
                               key={t.id}
-                              className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between text-xs gap-3 border-[1pt] border-transparent hover:border-black transition-colors ${
-                                idx % 2 === 0 ? 'bg-white' : 'bg-[#FBF6E6]'
+                              className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between text-xs gap-3 transition-colors group/task ${
+                                idx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
                               }`}
                             >
                               <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -1696,7 +1700,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                 </button>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <span className={`font-semibold text-sm text-[#1A1816] truncate ${t.completed ? 'line-through text-[#7A736B]' : ''}`}>
+                                    <span className={`font-semibold text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight text-[#2A241C] truncate transition-colors duration-150 group-hover/task:text-blue-600 ${t.completed ? 'line-through text-[#7A736B]' : ''}`}>
                                       {t.title}
                                     </span>
                                     <span className="text-[10px] font-normal text-[#5C554E] px-2 py-0.5 rounded-full bg-[#F8ECC0]/50 border border-[#E0D19E]/50">
@@ -1732,9 +1736,9 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                     }}
                                     title={selectedLang === 'EN' ? 'Practice' : 'Practicar'}
                                     aria-label={selectedLang === 'EN' ? `Practice: ${t.title}` : `Practicar: ${t.title}`}
-                                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] border-[1pt] border-black text-[#1A1816] flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
+                                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 border-[1pt] border-black hover:border-blue-600 text-[#1A1816] hover:text-white flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0 outline-none focus:outline-none"
                                   >
-                                    <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#1A1816] stroke-[2]" />
+                                    <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-current stroke-[2]" />
                                   </button>
                                 )}
                                 <button
@@ -1754,7 +1758,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                     {/* Teacher-assigned Tasks (with "Add to Calendar" practice scheduler) */}
                     {(dayAssignments.length > 0 || (mockupTasks?.assigned && mockupTasks.assigned.length > 0)) && (
                       <div>
-                        <div className={`${assignedStartIdx % 2 === 0 ? 'bg-white' : 'bg-[#FBF6E6]'} px-3.5 sm:px-4 pt-3 pb-1 flex items-center justify-between gap-2`}>
+                        <div className={`${assignedStartIdx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'} px-3.5 sm:px-4 pt-3 pb-1 flex items-center justify-between gap-2`}>
                           <span className="text-xs font-semibold text-[#1A1816] block uppercase tracking-wide">
                             {selectedLang === 'EN' ? 'Classes & Assignments:' : 'Clases y Tareas:'}
                           </span>
@@ -1762,13 +1766,13 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                           {dayAssignments.map((assign, idx) => (
                             <div
                               key={assign.id}
-                              className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between text-xs gap-3 border-[1pt] border-transparent hover:border-black transition-colors ${
-                                (assignedStartIdx + idx) % 2 === 0 ? 'bg-white' : 'bg-[#FBF6E6]'
+                              className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between text-xs gap-3 transition-colors group/task ${
+                                (assignedStartIdx + idx) % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
                               }`}
                             >
                               <div className="space-y-1 min-w-0 flex-1">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="font-semibold text-[#1A1816] text-sm block truncate">{assign.title}</span>
+                                  <span className="font-semibold text-[#2A241C] text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight block truncate transition-colors duration-150 group-hover/task:text-blue-600">{assign.title}</span>
                                   <span className="inline-flex items-center gap-1 text-[10px] text-[#5C554E] px-2 py-0.5 rounded-full bg-white/80 border border-[#E0D19E]/50">
                                     {renderAssignmentCreatorIcon(assign.origin)}
                                     <span>{getAssignmentCreatorLabel(assign)}</span>
@@ -1788,11 +1792,11 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleViewTaskInCalendar(assign.dueDate || assign.assignedDate, activeDayKey)}
-                                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] border-[1pt] border-black text-[#1A1816] flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
+                                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 border-[1pt] border-black hover:border-blue-600 text-[#1A1816] hover:text-white flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0 outline-none focus:outline-none"
                                   title={selectedLang === 'EN' ? 'View in calendar' : 'Ver en el calendario'}
                                   aria-label={selectedLang === 'EN' ? 'View in calendar' : 'Ver en el calendario'}
                                 >
-                                  <CalendarPlusInsideIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#1A1816]" />
+                                  <CalendarPlusInsideIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-current" />
                                 </button>
 
                                 {(onStartLesson || onAskVoyager) && (
@@ -1814,9 +1818,9 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                     }}
                                     title={selectedLang === 'EN' ? 'Practice' : 'Practicar'}
                                     aria-label={selectedLang === 'EN' ? `Practice: ${assign.title}` : `Practicar: ${assign.title}`}
-                                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] border-[1pt] border-black text-[#1A1816] flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
+                                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 border-[1pt] border-black hover:border-blue-600 text-[#1A1816] hover:text-white flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0 outline-none focus:outline-none"
                                   >
-                                    <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#1A1816] stroke-[2]" />
+                                    <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-current stroke-[2]" />
                                   </button>
                                 )}
                               </div>
@@ -1826,13 +1830,13 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                           {dayAssignments.length === 0 && mockupTasks?.assigned?.map((task, idx) => (
                             <div
                               key={task.id}
-                              className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between text-xs gap-3 border-[1pt] border-transparent hover:border-black transition-colors ${
-                                (assignedStartIdx + idx) % 2 === 0 ? 'bg-white' : 'bg-[#FBF6E6]'
+                              className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between text-xs gap-3 transition-colors group/task ${
+                                (assignedStartIdx + idx) % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
                               }`}
                             >
                               <div className="space-y-0.5 min-w-0 flex-1">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="font-semibold text-[#1A1816] text-sm block truncate">{task.title}</span>
+                                  <span className="font-semibold text-[#2A241C] text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight block truncate transition-colors duration-150 group-hover/task:text-blue-600">{task.title}</span>
                                   <span className="text-[11px] font-normal text-[#7A736B] px-2 py-0.5 rounded-full bg-white/70 border border-[#E0D19E]/40">
                                     {task.duration}
                                   </span>
@@ -1844,11 +1848,11 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleViewTaskInCalendar(activeDayKey, activeDayKey)}
-                                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] border-[1pt] border-black text-[#1A1816] flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
+                                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 border-[1pt] border-black hover:border-blue-600 text-[#1A1816] hover:text-white flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0 outline-none focus:outline-none"
                                   title={selectedLang === 'EN' ? 'View in calendar' : 'Ver en el calendario'}
                                   aria-label={selectedLang === 'EN' ? 'View in calendar' : 'Ver en el calendario'}
                                 >
-                                  <CalendarPlusInsideIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#1A1816]" />
+                                  <CalendarPlusInsideIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-current" />
                                 </button>
                                 {(onStartLesson || onAskVoyager) && (
                                   <button
@@ -1868,9 +1872,9 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                     }}
                                     title={selectedLang === 'EN' ? 'Practice' : 'Practicar'}
                                     aria-label={selectedLang === 'EN' ? `Practice: ${task.title}` : `Practicar: ${task.title}`}
-                                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] border-[1pt] border-black text-[#1A1816] flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
+                                    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 border-[1pt] border-black hover:border-blue-600 text-[#1A1816] hover:text-white flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0 outline-none focus:outline-none"
                                   >
-                                    <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#1A1816] stroke-[2]" />
+                                    <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-current stroke-[2]" />
                                   </button>
                                 )}
                               </div>
@@ -1882,7 +1886,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                     {/* Completed Sessions & Activities */}
                     {(dayData?.sessions?.length || (mockupTasks?.completed && mockupTasks.completed.length > 0)) ? (
                       <div>
-                        <div className={`${completedStartIdx % 2 === 0 ? 'bg-white' : 'bg-[#FBF6E6]'} px-3.5 sm:px-4 pt-3 pb-1`}>
+                        <div className={`${completedStartIdx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'} px-3.5 sm:px-4 pt-3 pb-1`}>
                           <span className="text-xs font-semibold text-[#1A1816] block uppercase tracking-wide">
                             {selectedLang === 'EN' ? 'Completed Activities:' : 'Actividades Completadas:'}
                           </span>
@@ -1892,12 +1896,12 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                               key={s.id}
                               onClick={onLoadChat ? () => onLoadChat(s.rawChat) : undefined}
                               title={onLoadChat ? (selectedLang === 'EN' ? 'Open transcript' : 'Abrir transcripción') : undefined}
-                              className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between text-xs gap-3 border-[1pt] border-transparent hover:border-black transition-colors ${
-                                (completedStartIdx + idx) % 2 === 0 ? 'bg-white' : 'bg-[#FBF6E6]'
-                              } ${onLoadChat ? 'group cursor-pointer hover:bg-[#F8ECC0]/40' : ''}`}
+                              className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between text-xs gap-3 transition-colors group/task ${
+                                (completedStartIdx + idx) % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
+                              } ${onLoadChat ? 'cursor-pointer' : ''}`}
                             >
                               <div>
-                                <span className={`font-semibold text-[#1A1816] block text-sm ${onLoadChat ? 'group-hover:text-amber-600 transition-colors' : ''}`}>{s.title}</span>
+                                <span className="font-semibold text-[#2A241C] block text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight transition-colors duration-150 group-hover/task:text-blue-600">{s.title}</span>
                                 <span className="text-xs text-[#7A736B]">{s.startTime} - {s.endTime} ({Math.round(s.durationSeconds / 60)} min)</span>
                               </div>
                             </div>
@@ -1905,16 +1909,29 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
 
                           {!dayData?.sessions?.length && mockupTasks?.completed?.map((comp, idx) => {
                             const letterGrade = extractLetterGrade(comp.score);
+                            const canReview = Boolean(onStartLesson || onAskVoyager);
                             return (
                               <div
                                 key={comp.id}
-                                className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-2.5 sm:pb-3' : 'py-2 sm:py-2.5'} flex items-center justify-between text-xs gap-2 border-[1pt] border-transparent hover:border-black transition-colors ${
-                                  (completedStartIdx + idx) % 2 === 0 ? 'bg-white' : 'bg-[#FBF6E6]'
-                                }`}
+                                onClick={canReview ? () => {
+                                  const prompt = selectedLang === 'EN'
+                                    ? `[VOYAGER: Review completed evaluation "${comp.title}" (${comp.score}). Give brief feedback and offer a quick follow-up drill.]`
+                                    : `[VOYAGER: Revisa la evaluación completada "${comp.title}" (${comp.score}). Da retroalimentación breve y ofrece una práctica de refuerzo.]`;
+                                  handleLaunchTaskPractice({
+                                    id: comp.id,
+                                    title: comp.title,
+                                    origin: 'voyager',
+                                    isLessonTask: true,
+                                    fallbackPrompt: prompt,
+                                  });
+                                } : undefined}
+                                className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between text-xs gap-2 transition-colors group/task ${
+                                  (completedStartIdx + idx) % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
+                                } ${canReview ? 'cursor-pointer' : ''}`}
                               >
                                 <div className="min-w-0 flex-1">
-                                  <span className="font-semibold text-[#1A1816] block text-sm truncate">{comp.title}</span>
-                                  <div className="inline-flex items-center gap-1.5 text-xs text-[#7A736B] mt-0.5">
+                                  <span className="font-semibold text-[#2A241C] block text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight truncate transition-colors duration-150 group-hover/task:text-blue-600">{comp.title}</span>
+                                  <div className="inline-flex items-center gap-1.5 text-xs text-[#7A736B] mt-1">
                                     <span
                                       className="w-[18px] h-[18px] rounded-full bg-[#059669] text-white text-[9px] font-bold inline-flex items-center justify-center shrink-0 leading-none"
                                       title={comp.score}
@@ -1943,17 +1960,17 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                       type="button"
                       onClick={handlePrevDay}
                       aria-label={selectedLang === 'EN' ? 'Previous Day' : 'Día Anterior'}
-                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] text-black flex items-center justify-center shadow-xs active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60"
+                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 text-black hover:text-white flex items-center justify-center shadow-xs active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60 hover:border-blue-600 outline-none focus:outline-none"
                     >
-                      <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-black" />
+                      <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-current" />
                     </button>
                     <button
                       type="button"
                       onClick={handleNextDay}
                       aria-label={selectedLang === 'EN' ? 'Next Day' : 'Día Siguiente'}
-                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] text-black flex items-center justify-center shadow-xs active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60"
+                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 text-black hover:text-white flex items-center justify-center shadow-xs active:scale-95 transition-colors duration-200 cursor-pointer border border-[#EAE2D7]/60 hover:border-blue-600 outline-none focus:outline-none"
                     >
-                      <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-black" />
+                      <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-current" />
                     </button>
                   </div>
                 </div>
@@ -2018,8 +2035,8 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                       <span
                         className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 transition-colors duration-200 ${
                           isSelected
-                            ? 'bg-yellow-400 text-black'
-                            : 'bg-white text-[#1F1A14] group-hover/taskfilter:bg-yellow-400 group-hover/taskfilter:text-black'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white text-[#1F1A14] group-hover/taskfilter:bg-blue-600 group-hover/taskfilter:text-white'
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 stroke-[2]" />
@@ -2048,16 +2065,16 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                       ? (selectedLang === 'EN' ? 'Cancel new task' : 'Cancelar nueva tarea')
                       : (selectedLang === 'EN' ? 'Add task' : 'Agregar tarea')
                   }
-                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0 ${
+                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0 outline-none focus:outline-none ${
                     isAddingTask
-                      ? 'bg-yellow-400 text-black'
-                      : 'bg-white hover:bg-[#FBBF24] text-black'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-white hover:bg-blue-600 text-black hover:text-white'
                   }`}
                 >
                   {isAddingTask ? (
-                    <X className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-black" />
+                    <X className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-current" />
                   ) : (
-                    <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-black" />
+                    <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4] text-current" />
                   )}
                 </button>
                 {renderFullPageToggleButton()}
@@ -2250,12 +2267,26 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                     {paginatedPlanTasks.map((item, idx) => (
                       <div
                         key={item.id}
-                        className={`px-3.5 sm:px-4 py-3 sm:py-3.5 flex items-center justify-between text-[10pt] gap-3 border-[1pt] border-transparent hover:border-black transition-colors ${
-                          idx % 2 === 0 ? 'bg-white' : 'bg-[#FBF6E6]'
-                        }`}
+                        onClick={(onStartLesson || onAskVoyager) ? () => {
+                          const prompt = selectedLang === 'EN'
+                            ? `[VOYAGER: Begin assignment "${item.title}". Objective: ${item.objective}]`
+                            : `[VOYAGER: Inicia la tarea "${item.title}". Objetivo: ${item.objective}]`;
+                          handleLaunchTaskPractice({
+                            id: item.id,
+                            title: item.title,
+                            objective: item.objective,
+                            origin: item.origin,
+                            rawAssignment: item.rawAssignment,
+                            isLessonTask: item.isLessonTask,
+                            fallbackPrompt: prompt,
+                          });
+                        } : undefined}
+                        className={`px-3.5 sm:px-4 py-3 sm:py-3.5 flex items-center justify-between text-[10pt] gap-3 transition-colors group/task ${
+                          idx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
+                        } ${onStartLesson || onAskVoyager ? 'cursor-pointer' : ''}`}
                       >
                         <div className="space-y-1 min-w-0 flex-1">
-                          <span className="font-semibold text-[#1A1816] text-[11.5pt] block truncate">{item.title}</span>
+                          <span className="font-semibold text-[#2A241C] text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight block truncate transition-colors duration-150 group-hover/task:text-blue-600">{item.title}</span>
                           <div className="flex items-center gap-1.5 text-[9.25pt] leading-tight text-black">
                             <span title={item.creatorLabel} className="inline-flex items-center justify-center shrink-0">
                               {renderAssignmentCreatorIcon(item.origin)}
@@ -2270,15 +2301,18 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                           <span className="text-[10pt] text-[#5C554E] block truncate">{item.objective}</span>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div
+                          className="flex items-center gap-2 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <button
                             type="button"
                             onClick={() => handleViewTaskInCalendar(item.dueDate, todayKey)}
-                            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] border-[1pt] border-black text-[#1A1816] flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
+                            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 border-[1pt] border-black hover:border-blue-600 text-[#1A1816] hover:text-white flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0 outline-none focus:outline-none"
                             title={selectedLang === 'EN' ? 'View in calendar' : 'Ver en el calendario'}
                             aria-label={selectedLang === 'EN' ? 'View in calendar' : 'Ver en el calendario'}
                           >
-                            <CalendarPlusInsideIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#1A1816]" />
+                            <CalendarPlusInsideIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-current" />
                           </button>
 
                           {(onStartLesson || onAskVoyager) && (
@@ -2300,9 +2334,9 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                               }}
                               title={selectedLang === 'EN' ? 'Practice' : 'Practicar'}
                               aria-label={selectedLang === 'EN' ? `Practice: ${item.title}` : `Practicar: ${item.title}`}
-                              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-[#FBBF24] border-[1pt] border-black text-[#1A1816] flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0"
+                              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 border-[1pt] border-black hover:border-blue-600 text-[#1A1816] hover:text-white flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0 outline-none focus:outline-none"
                             >
-                              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#1A1816] stroke-[2]" />
+                              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-current stroke-[2]" />
                             </button>
                           )}
                         </div>
@@ -2352,8 +2386,8 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                       {paginatedPersonalTasks.map((t, idx) => (
                           <div
                             key={t.id}
-                            className={`px-3.5 sm:px-4 py-3 sm:py-3.5 flex items-center justify-between text-[10pt] gap-3 border-[1pt] border-transparent hover:border-black transition-colors ${
-                              idx % 2 === 0 ? 'bg-white' : 'bg-[#FBF6E6]'
+                            className={`px-3.5 sm:px-4 py-3 sm:py-3.5 flex items-center justify-between text-[10pt] gap-3 transition-colors group/task ${
+                              idx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
                             }`}
                           >
                             <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -2371,7 +2405,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                               </button>
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className={`font-semibold text-[11.5pt] text-[#1A1816] truncate ${t.completed ? 'line-through text-[#7A736B]' : ''}`}>
+                                  <span className={`font-semibold text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight text-[#2A241C] truncate transition-colors duration-150 group-hover/task:text-blue-600 ${t.completed ? 'line-through text-[#7A736B]' : ''}`}>
                                     {t.title}
                                   </span>
                                   <span className="text-[8.5pt] font-normal text-[#5C554E] px-2 py-0.5 rounded-full bg-[#F8ECC0]/50 border border-[#E0D19E]/50">
@@ -2409,7 +2443,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                       fallbackPrompt: prompt,
                                     });
                                   }}
-                                  className="px-2.5 py-1 bg-[#FAF6F0] hover:bg-[#F8ECC0]/60 border border-[#E0D19E] text-[#1A1816] rounded-full text-[10pt] transition-colors flex items-center gap-1 cursor-pointer font-medium"
+                                  className="px-2.5 py-1 bg-white hover:bg-blue-600 border border-black hover:border-blue-600 text-[#1A1816] hover:text-white rounded-full text-[10pt] transition-colors flex items-center gap-1 cursor-pointer font-medium outline-none focus:outline-none"
                                 >
                                   <Play className="w-2.5 h-2.5 fill-current" />
                                   <span>{selectedLang === 'EN' ? 'Practice' : 'Practicar'}</span>
@@ -2447,8 +2481,10 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                     showCreatorPill: false,
                     grade: 'A',
                     scoreTitle: selectedLang === 'EN' ? 'Completed — Grade A' : 'Completada — Calificación A',
-                    metaText: `21/11/2026 • 18 min • ${selectedLang === 'EN' ? 'Evaluated by Voyager' : 'Evaluado por Voyager'}`,
+                    dateRaw: '21/11/2026',
+                    metaText: `18 min • ${selectedLang === 'EN' ? 'Evaluated by Voyager' : 'Evaluado por Voyager'}`,
                     origin: 'voyager' as UnifiedAssignment['origin'],
+                    rawAssignment: undefined as UnifiedAssignment | undefined,
                   },
                   {
                     id: 'comp-civics-1-20',
@@ -2457,8 +2493,10 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                     showCreatorPill: false,
                     grade: 'A',
                     scoreTitle: selectedLang === 'EN' ? 'Completed — Score: 100% (Grade A)' : 'Completada — Puntuación: 100% (Calificación A)',
-                    metaText: `25/11/2026 • 20 min • ${selectedLang === 'EN' ? 'Evaluated by Voyager' : 'Evaluado por Voyager'}`,
+                    dateRaw: '25/11/2026',
+                    metaText: `20 min • ${selectedLang === 'EN' ? 'Evaluated by Voyager' : 'Evaluado por Voyager'}`,
                     origin: 'voyager' as UnifiedAssignment['origin'],
+                    rawAssignment: undefined as UnifiedAssignment | undefined,
                   },
                   {
                     id: 'comp-consulate',
@@ -2467,8 +2505,10 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                     showCreatorPill: false,
                     grade: 'A-',
                     scoreTitle: selectedLang === 'EN' ? 'Completed — Grade A-' : 'Completada — Calificación A-',
-                    metaText: `25/11/2026 • 15 min • ${selectedLang === 'EN' ? 'Evaluated by Voyager' : 'Evaluado por Voyager'}`,
+                    dateRaw: '25/11/2026',
+                    metaText: `15 min • ${selectedLang === 'EN' ? 'Evaluated by Voyager' : 'Evaluado por Voyager'}`,
                     origin: 'voyager' as UnifiedAssignment['origin'],
+                    rawAssignment: undefined as UnifiedAssignment | undefined,
                   },
                 ];
                 const allCompletedTasks = [
@@ -2484,8 +2524,10 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                       scoreTitle: resolvedGrade !== '✓'
                         ? (selectedLang === 'EN' ? `Completed — Grade ${resolvedGrade}` : `Completada — Calificación ${resolvedGrade}`)
                         : (selectedLang === 'EN' ? 'Completed' : 'Completada'),
-                      metaText: `${assign.dueDate || assign.assignedDate} • ${assign.estimatedMinutes} min`,
+                      dateRaw: assign.dueDate || assign.assignedDate || '',
+                      metaText: `${assign.estimatedMinutes} min`,
                       origin: assign.origin as UnifiedAssignment['origin'],
+                      rawAssignment: assign,
                     };
                   }),
                   ...curatedCompletedItems,
@@ -2506,38 +2548,97 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                   )}
 
                   <div className="rounded-none overflow-hidden">
-                    {paginatedCompletedTasks.map((comp, idx) => (
-                      <div
-                        key={comp.id}
-                        className={`px-3 sm:px-3.5 py-2 sm:py-2.5 flex items-center justify-between text-[10pt] gap-2 border-[1pt] border-transparent hover:border-black transition-colors ${
-                          idx % 2 === 0 ? 'bg-white' : 'bg-[#FBF6E6]'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-semibold text-[#1A1816] block text-[11.5pt] truncate">{comp.title}</span>
-                            {comp.showCreatorPill && (
-                              <span className="text-[8.5pt] text-[#5C554E] px-2 py-0.5 rounded-full bg-[#F8ECC0]/40 border border-[#E0D19E]/60">
-                                {comp.creatorLabel}
+                    {paginatedCompletedTasks.map((comp, idx) => {
+                      const canReview = Boolean(onStartLesson || onAskVoyager);
+                      const handleReviewCompleted = () => {
+                        if (!canReview) return;
+                        const prompt = selectedLang === 'EN'
+                          ? `[VOYAGER: Review completed evaluation "${comp.title}" (${comp.scoreTitle}). Summarize strengths and offer a quick practice review.]`
+                          : `[VOYAGER: Revisa la evaluación completada "${comp.title}" (${comp.scoreTitle}). Resume las fortalezas y ofrece un repaso práctico breve.]`;
+                        handleLaunchTaskPractice({
+                          id: comp.id,
+                          title: comp.title,
+                          origin: comp.origin,
+                          rawAssignment: comp.rawAssignment,
+                          isLessonTask: true,
+                          fallbackPrompt: prompt,
+                        });
+                      };
+
+                      return (
+                        <div
+                          key={comp.id}
+                          onClick={canReview ? handleReviewCompleted : undefined}
+                          className={`px-3.5 sm:px-4 py-3 sm:py-3.5 transition-colors text-left w-full group/task ${
+                            idx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
+                          } ${canReview ? 'cursor-pointer' : ''}`}
+                        >
+                          {/* Top Row: Title on left + Short Date on right (matching Mensajería) */}
+                          <div className="flex items-start justify-between gap-2 w-full">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
+                              <span className="text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight flex-1 min-w-0 font-semibold text-[#2A241C] truncate transition-colors duration-150 group-hover/task:text-blue-600">
+                                {comp.title}
+                              </span>
+                              {comp.showCreatorPill && (
+                                <span className="text-[8.5pt] text-[#5C554E] px-2 py-0.5 rounded-full bg-[#F8ECC0]/40 border border-[#E0D19E]/60 shrink-0">
+                                  {comp.creatorLabel}
+                                </span>
+                              )}
+                            </div>
+                            {comp.dateRaw && (
+                              <span className="text-[9.25pt] sm:text-[10pt] font-normal font-sans text-black tabular-nums shrink-0 ml-2">
+                                {formatShortDateLabel(comp.dateRaw)}
                               </span>
                             )}
                           </div>
-                          <div className="inline-flex items-center gap-1.5 text-[10pt] text-[#7A736B] mt-0.5">
-                            <span
-                              className="w-[18px] h-[18px] rounded-full bg-[#059669] text-white text-[9px] font-bold inline-flex items-center justify-center shrink-0 leading-none"
-                              title={comp.scoreTitle}
-                              aria-label={comp.scoreTitle}
+
+                          {/* Second Row: Grade + Creator + Metadata on left, Rollover Actions on right */}
+                          <div className="mt-1.5 flex items-center justify-between gap-2 w-full">
+                            <div className="inline-flex items-center gap-1.5 text-[9.25pt] sm:text-[10pt] text-[#5C554E] min-w-0">
+                              <span
+                                className="w-[18px] h-[18px] rounded-full bg-[#059669] text-white text-[9px] font-bold inline-flex items-center justify-center shrink-0 leading-none"
+                                title={comp.scoreTitle}
+                                aria-label={comp.scoreTitle}
+                              >
+                                {comp.grade}
+                              </span>
+                              <span title={comp.creatorLabel} className="inline-flex items-center justify-center shrink-0">
+                                {renderAssignmentCreatorIcon(comp.origin)}
+                              </span>
+                              <span className="truncate">{comp.metaText}</span>
+                            </div>
+
+                            <div
+                              className="flex items-center gap-1.5 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              {comp.grade}
-                            </span>
-                            <span title={comp.creatorLabel} className="inline-flex items-center justify-center shrink-0">
-                              {renderAssignmentCreatorIcon(comp.origin)}
-                            </span>
-                            <span>{comp.metaText}</span>
+                              {comp.dateRaw && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleViewTaskInCalendar(comp.dateRaw, todayKey)}
+                                  title={selectedLang === 'EN' ? 'View in calendar' : 'Ver en el calendario'}
+                                  aria-label={selectedLang === 'EN' ? 'View in calendar' : 'Ver en el calendario'}
+                                  className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-blue-600 outline-none focus:outline-none"
+                                >
+                                  <CalendarPlusInsideIcon className="w-3.5 h-3.5 transition-transform hover:scale-110 active:scale-90 text-current" />
+                                </button>
+                              )}
+                              {canReview && (
+                                <button
+                                  type="button"
+                                  onClick={handleReviewCompleted}
+                                  title={selectedLang === 'EN' ? 'Review & practice with Voyager' : 'Repasar y practicar con Voyager'}
+                                  aria-label={selectedLang === 'EN' ? `Review: ${comp.title}` : `Repasar: ${comp.title}`}
+                                  className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-blue-600 outline-none focus:outline-none"
+                                >
+                                  <Play className="w-3.5 h-3.5 transition-transform hover:scale-125 active:scale-90 text-current stroke-[2.2]" />
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   {renderTasksPagination(currentCompletedPage, totalCompletedPages, setCompletedTasksPage)}

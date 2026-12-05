@@ -2,12 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { 
   Activity, 
   Volume2, 
-  AlertTriangle, 
   ShieldCheck, 
   Cpu, 
   Radio, 
   X
 } from 'lucide-react';
+import { WarningExclamationIcon } from './WarningExclamationIcon';
 
 interface AudioDiagnosticPanelProps {
   isOpen: boolean;
@@ -311,7 +311,7 @@ export const AudioDiagnosticPanel: React.FC<AudioDiagnosticPanelProps> = ({
 
             {error && (
               <div className="p-2.5 bg-red-950/60 border border-red-800/80 rounded-lg text-red-200 text-[11px] flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-red-400 flex-shrink-0" />
+                <WarningExclamationIcon className="w-4 h-4 flex-shrink-0" />
                 <span>{error}</span>
               </div>
             )}

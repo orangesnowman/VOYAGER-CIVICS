@@ -36,6 +36,7 @@ interface ChatInputBoxProps {
   savedChatsCount?: number;
   isCurrentChatSaved?: boolean;
   variant?: 'default' | 'passportGold';
+  aboveModeContent?: React.ReactNode;
 }
 
 export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
@@ -69,6 +70,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
   savedChatsCount = 0,
   isCurrentChatSaved = false,
   variant = 'default',
+  aboveModeContent,
 }) => {
   const isPassportGold = variant === 'passportGold';
   const [internalText, setInternalText] = useState('');
@@ -311,9 +313,10 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
   };
 
   return (
-    <div className={`w-full max-w-sm sm:max-w-md mx-auto flex flex-col items-center justify-center ${isPassportGold ? 'gap-1 pt-0 pb-0.5' : 'gap-1.5 pt-2 sm:pt-3 pb-1'} px-2 select-none relative ${isModeMenuOpen ? 'z-50' : 'z-30'}`}>
-      {/* Top Mode Indicator & Chevron Trigger */}
-      <div className={`relative ${isPassportGold ? '-mt-8 sm:-mt-[42px] mb-6 sm:mb-8' : 'mb-2 sm:mb-3'}`}>
+    <div className={`w-full ${isPassportGold ? 'mx-auto flex flex-col items-center justify-center gap-1 pt-0 pb-0 px-0' : 'max-w-sm sm:max-w-md mx-auto flex flex-col items-center justify-center gap-1.5 pt-2 sm:pt-3 pb-1 px-2'} select-none relative ${isModeMenuOpen ? 'z-50' : 'z-30'}`}>
+      {/* Top Voice Mic Slot + Mode Indicator & Chevron Trigger (horizontally centered on same axis) */}
+      <div className={`relative flex flex-col items-center justify-center ${isPassportGold ? 'gap-3.5 mt-0 mb-5 sm:mb-6' : 'mb-2 sm:mb-3'}`}>
+        {aboveModeContent}
         <button
           ref={modeTriggerRef}
           type="button"
@@ -322,16 +325,20 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
           aria-expanded={isModeMenuOpen}
           className={`flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 group ${
             isPassportGold
-              ? 'text-[#E8B931] hover:text-[#F5C842]'
+              ? isModeMenuOpen
+                ? 'text-[#F5C842]'
+                : 'text-[#E8B931] hover:text-[#F5C842]'
               : 'text-slate-300 hover:text-[#FFD700]'
           }`}
           title={selectedLang === 'EN' ? 'Mode of Interaction' : 'Modo de Interactuar'}
         >
           <span
             style={isPassportGold ? { fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.16em' } : undefined}
-            className={`text-xs sm:text-sm uppercase ${
+            className={`text-xs sm:text-sm uppercase transition-colors duration-200 ${
               isPassportGold
-                ? 'font-semibold text-[#E8B931] group-hover:text-[#F5C842]'
+                ? isModeMenuOpen
+                  ? 'font-semibold text-[#F5C842]'
+                  : 'font-semibold text-[#E8B931] group-hover:text-[#F5C842]'
                 : 'font-normal tracking-wider text-slate-300 group-hover:text-[#FFD700]'
             }`}
           >
@@ -339,12 +346,14 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
           </span>
           <ChevronDown
             strokeWidth={isPassportGold ? 2.75 : 2}
-            className={`transition-transform -mt-0.5 ${
+            className={`transition-all duration-200 -mt-0.5 ${
               isPassportGold
-                ? 'w-4 h-4 text-[#E8B931] group-hover:text-[#F5C842]'
+                ? isModeMenuOpen
+                  ? 'w-4 h-4 text-[#F5C842]'
+                  : 'w-4 h-4 text-[#E8B931] group-hover:text-[#F5C842]'
                 : 'w-3.5 h-3.5 text-slate-300 group-hover:text-[#FFD700]'
             } ${
-              isModeMenuOpen ? 'rotate-180 text-amber-400' : 'group-hover:translate-y-0.5'
+              isModeMenuOpen ? 'rotate-180 text-[#F5C842]' : 'group-hover:translate-y-0.5'
             }`}
           />
         </button>
@@ -360,7 +369,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
               role="listbox"
               aria-label={selectedLang === 'EN' ? 'Mode of Interaction' : 'Modo de Interactuar'}
               style={{ top: `${pullDownPos.top}px`, left: `${pullDownPos.left}px` }}
-              className="fixed z-[9999] -translate-x-1/2 w-48 bg-[#0B1940] border border-[#8C6D1F]/80 rounded-xl py-1.5 shadow-lg animate-fade-in flex flex-col text-left select-none"
+              className="fixed z-[9999] -translate-x-1/2 w-48 bg-[var(--passport-surface)] border border-[#8C6D1F]/80 rounded-xl py-1.5 shadow-lg animate-fade-in flex flex-col text-left select-none transition-colors duration-300"
             >
               {modesList.map((mode) => {
                 const isSelected = !isPaused && (
@@ -480,7 +489,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
         {/* Input Pill - Layout and behavior matching input B */}
         <div className={`flex-1 rounded-full flex items-center gap-2.5 transition-all ${
           isPassportGold
-            ? 'min-h-[46px] sm:min-h-[48px] px-4.5 sm:px-5 py-2.5 border-2 border-[#CBD4E6]/70 hover:border-[#CBD4E6]/90 focus-within:border-white bg-transparent text-[#E8B931] shadow-none'
+            ? 'min-h-[46px] sm:min-h-[48px] px-4.5 sm:px-5 py-2.5 border-2 border-[#CBD4E6]/70 hover:border-[#CBD4E6]/90 focus-within:border-white bg-transparent text-[#B4BAC4] shadow-none'
             : isDarkMode
               ? 'px-4 sm:px-4.5 py-2 border border-slate-500/50 hover:border-slate-400/80 focus-within:border-slate-300 bg-[#081530]/80 backdrop-blur-md text-white shadow-xl'
               : 'px-4 sm:px-4.5 py-2 border border-slate-300 hover:border-slate-400 focus-within:border-slate-500 bg-slate-100 backdrop-blur-md text-slate-900 shadow-sm'
@@ -496,7 +505,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
             style={isPassportGold ? { fontFamily: '"Merriweather", Georgia, serif' } : undefined}
             className={`bg-transparent outline-none flex-1 min-w-0 leading-normal ${
               isPassportGold
-                ? 'text-[13.5px] sm:text-[14.5px] font-medium text-[#E8B931] placeholder-[#E8B931]/90 caret-[#E8B931]'
+                ? 'text-[13.5px] sm:text-[14.5px] font-medium text-[#B4BAC4] placeholder-[#9CA3AF] caret-[#B4BAC4]'
                 : isDarkMode
                   ? 'text-xs sm:text-sm font-normal text-white placeholder-slate-400/90'
                   : 'text-xs sm:text-sm font-medium text-slate-900 placeholder-slate-500'
@@ -506,16 +515,16 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
           <button
             type="submit"
             disabled={!currentText.trim()}
-            className={`transition-all duration-200 shrink-0 p-0.5 flex items-center justify-center active:scale-95 ${
+            className={`group/send transition-all duration-200 shrink-0 p-0.5 flex items-center justify-center active:scale-95 ${
               !currentText.trim() ? 'cursor-default' : 'cursor-pointer hover:scale-105'
-            }`}
+            } ${isPassportGold ? 'text-[#9CA3AF] hover:text-[#E8B931]' : ''}`}
             title={selectedLang === 'EN' ? 'Send message' : 'Enviar mensaje'}
             aria-label={selectedLang === 'EN' ? 'Send message' : 'Enviar mensaje'}
           >
             <Send
-              className={`shrink-0 transition-all duration-200 ${
+              className={`shrink-0 transition-colors duration-200 ${
                 isPassportGold
-                  ? `w-[17px] h-[17px] ${isArrowActive ? 'text-[#F5C842]' : 'text-[#E8B931]'}`
+                  ? 'w-[17px] h-[17px] text-current'
                   : `w-[14.5px] h-[14.5px] sm:w-[15px] sm:h-[15px] ${isArrowActive ? 'text-white' : 'text-[#9CA3AF]'}`
               }`}
               strokeWidth={isPassportGold ? 2.4 : 2}
@@ -523,42 +532,38 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
           </button>
         </div>
 
-        {/* Circular Microphone Button */}
-        <button
-          type="button"
-          onClick={handleDictationToggle}
-          className={`rounded-full flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0 group ${
-            isPassportGold ? 'w-[46px] h-[46px] sm:w-[48px] sm:h-[48px]' : 'w-9 h-9 sm:w-10 sm:h-10'
-          } ${
-            isListening
-              ? 'border-[1.5px] border-red-500/80 bg-red-950/80 text-red-400 animate-pulse shadow-xl'
-              : isPassportGold
-                ? 'border-2 border-[#CBD4E6]/70 hover:border-[#CBD4E6]/90 bg-transparent text-[#E8B931] hover:text-[#F5C842] shadow-none'
+        {/* Circular Microphone Button (omitted on Passport where gold voice mic sits above mode selector) */}
+        {!isPassportGold && (
+          <button
+            type="button"
+            onClick={handleDictationToggle}
+            className={`rounded-full flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0 group w-9 h-9 sm:w-10 sm:h-10 ${
+              isListening
+                ? 'border-[1.5px] border-red-500/80 bg-red-950/80 text-red-400 animate-pulse shadow-xl'
                 : isDarkMode
                   ? 'border border-slate-500/50 hover:border-slate-300 bg-[#081530]/80 text-gray-400 hover:text-white shadow-xl'
                   : 'border border-slate-300 hover:border-slate-400 bg-slate-100 text-slate-700 hover:text-slate-900 shadow-sm'
-          }`}
-          title={
-            isListening
-              ? (selectedLang === 'EN' ? 'Mic Listening (Click to stop)' : 'Micrófono Escuchando (Clic para detener)')
-              : (selectedLang === 'EN' ? 'Microphone Dictation' : 'Dictado por Micrófono')
-          }
-        >
-          {isListening ? (
-            <MicOff className={isPassportGold ? 'w-[19px] h-[19px] text-red-400' : 'w-4 h-4 text-red-400'} strokeWidth={isPassportGold ? 2.4 : 2} />
-          ) : (
-            <Mic
-              strokeWidth={isPassportGold ? 2.4 : 2}
-              className={`transition-colors ${
-                isPassportGold
-                  ? 'w-[19px] h-[19px] text-[#E8B931] group-hover:text-[#F5C842]'
-                  : isDarkMode
-                    ? 'w-4 h-4 text-gray-400 group-hover:text-white'
-                    : 'w-4 h-4 text-slate-600 group-hover:text-slate-900'
-              }`}
-            />
-          )}
-        </button>
+            }`}
+            title={
+              isListening
+                ? (selectedLang === 'EN' ? 'Mic Listening (Click to stop)' : 'Micrófono Escuchando (Clic para detener)')
+                : (selectedLang === 'EN' ? 'Microphone Dictation' : 'Dictado por Micrófono')
+            }
+          >
+            {isListening ? (
+              <MicOff className="w-4 h-4 text-red-400" strokeWidth={2} />
+            ) : (
+              <Mic
+                strokeWidth={2}
+                className={`transition-colors w-4 h-4 ${
+                  isDarkMode
+                    ? 'text-gray-400 group-hover:text-white'
+                    : 'text-slate-600 group-hover:text-slate-900'
+                }`}
+              />
+            )}
+          </button>
+        )}
       </form>
     </div>
   );

@@ -7,6 +7,15 @@ import { useConversationModes } from './useConversationModes';
 import { ConversationMode } from './ConversationModes';
 import { ConversationModePolicy } from '../domain/ConversationModePolicy';
 import { getLocalProfileCache } from '../services/userProfileService';
+import {
+  VOYAGER_VOICE_AVAILABILITY_EVENT,
+  VoiceAvailabilityUpdatePayload,
+  applyVoiceAvailabilityToLocalStorage,
+} from '../domain/WeeklyTimeManagement';
+import {
+  executeVoiceAssistantAction,
+  syncAvailabilityScheduleToCalendarTasks,
+} from '../domain/VoyagerVoiceAssistant';
 
 export function useConversationEngine(
   activeTab: string = 'chat',
@@ -172,6 +181,33 @@ export function useConversationEngine(
       if (msg.mapAction) {
         console.log("Received mapAction (deferred in Phase 1):", msg.mapAction, msg.data);
       }
+
+      if (msg.availabilityUpdate) {
+        const detail: VoiceAvailabilityUpdatePayload = {
+          ...msg.availabilityUpdate,
+          _handledByLiveTab: false,
+        };
+        window.dispatchEvent(new CustomEvent(VOYAGER_VOICE_AVAILABILITY_EVENT, { detail }));
+        let mergedWindows = detail._mergedWindows || null;
+        if (!detail._handledByLiveTab) {
+          const storageKey = userIdentity?.email || userIdentity?.name || 'student';
+          mergedWindows = applyVoiceAvailabilityToLocalStorage(storageKey, detail);
+        }
+        if (
+          mergedWindows &&
+          ((Array.isArray(detail.days) && detail.days.length > 0) || detail.replaceAllDays)
+        ) {
+          syncAvailabilityScheduleToCalendarTasks(mergedWindows, {
+            explicitDays: detail.days,
+            replaceAllDays: detail.replaceAllDays,
+            selectedLang,
+          });
+        }
+      }
+
+      if (msg.voiceAssistantAction) {
+        void executeVoiceAssistantAction(msg.voiceAssistantAction);
+      }
     },
     onError: (errMsg) => {
       setError(errMsg);
@@ -220,7 +256,11 @@ export function useConversationEngine(
 
       // Coordinate mode prompt switch with Gemini over WebSocket
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        const msgText = ConversationModePolicy.getDynamicModeSwitchPrompt(activeMode);
+        const baseModePrompt = ConversationModePolicy.getDynamicModeSwitchPrompt(activeMode);
+        const lessonAnchor = (activeTab === 'chat' && sessionExtras?.activeGuidedLesson)
+          ? `\n\n${ConversationModePolicy.getLessonSystemInstructions(sessionExtras.activeGuidedLesson, selectedLang)}`
+          : '';
+        const msgText = baseModePrompt ? `${baseModePrompt}${lessonAnchor}` : '';
         if (msgText) {
           wsRef.current.send(JSON.stringify({ text: msgText }));
         }

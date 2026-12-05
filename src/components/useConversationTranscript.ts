@@ -156,21 +156,31 @@ export function useConversationTranscript(activeTab: string = 'chat') {
 
       const last = prev[prev.length - 1];
       const formPattern = /\[SHOW[-_ ]FORM\]|\(SHOW[-_ ]FORM\)/gi;
-      if (last && last.sender === 'splash' && (Date.now() - last.timeMs < 10000)) {
+      const isLastVoyager = Boolean(
+        last &&
+        last.sender !== 'user' &&
+        last.sender !== 'system' &&
+        !last.isEvaluation &&
+        (!last.tab || last.tab === activeTab)
+      );
+      if (isLastVoyager && last) {
          const updated = [...prev];
          const isInitialWelcome = last.id.startsWith('welcome_');
+         const isNewParagraphGap = !isInitialWelcome && (Date.now() - last.timeMs >= 4000) && /[.!?…"”'\u{1F300}-\u{1FAFF}]$/u.test((last.text || '').trim());
          
-         const separator = (!isInitialWelcome && last.text && 
-           !last.text.endsWith(' ') && 
-           !last.text.endsWith('\n') && 
-           !text.startsWith(' ') && 
-           !text.startsWith('.') && 
-           !text.startsWith(',') && 
-           !text.startsWith('!') && 
-           !text.startsWith('?') &&
-           !text.startsWith(':') &&
-           !text.startsWith(';')
-         ) ? ' ' : '';
+         const separator = isNewParagraphGap
+           ? '\n\n'
+           : (!isInitialWelcome && last.text && 
+             !last.text.endsWith(' ') && 
+             !last.text.endsWith('\n') && 
+             !text.startsWith(' ') && 
+             !text.startsWith('.') && 
+             !text.startsWith(',') && 
+             !text.startsWith('!') && 
+             !text.startsWith('?') &&
+             !text.startsWith(':') &&
+             !text.startsWith(';')
+           ) ? ' ' : '';
 
          const combinedText = isInitialWelcome ? text : (last.text + separator + text);
          

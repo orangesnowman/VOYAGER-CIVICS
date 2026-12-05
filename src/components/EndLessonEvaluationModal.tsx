@@ -2,7 +2,6 @@ import React from 'react';
 import { 
   Award, 
   CheckCircle2, 
-  AlertTriangle, 
   RotateCcw, 
   Compass, 
   X, 
@@ -12,6 +11,7 @@ import {
   Calendar,
   Clock
 } from 'lucide-react';
+import { WarningExclamationIcon } from './WarningExclamationIcon';
 import { LessonEvaluationRecord } from '../domain/LessonGradingSystem';
 
 export interface EndLessonEvaluationModalProps {
@@ -186,7 +186,7 @@ export const EndLessonEvaluationModal: React.FC<EndLessonEvaluationModalProps> =
             {/* Areas to Improve */}
             <div className="p-3 bg-amber-50/50 rounded-xl border border-amber-200/70 text-left">
               <h4 className="text-xs font-bold text-amber-900 mb-1.5 flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <WarningExclamationIcon className="w-3.5 h-3.5 shrink-0" />
                 <span>{isEn ? 'Areas Needing Improvement' : 'Áreas por Mejorar'}</span>
               </h4>
               <ul className="space-y-1 text-xs text-amber-950 font-normal">

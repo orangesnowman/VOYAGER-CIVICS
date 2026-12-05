@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { WarningExclamationIcon } from './WarningExclamationIcon';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import LinkExtension from '@tiptap/extension-link';
@@ -53,43 +54,6 @@ export interface ChannelMessage {
   replies?: MessageReply[];
   invoiceBillId?: string;
 }
-
-// Warning Sign Icon — yellow warning triangle with black exclamation mark for important messages in Mensajería
-const WarningExclamationIcon: React.FC<{ className?: string; active?: boolean }> = ({
-  className = "w-4 h-4",
-  active = false,
-}) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    className={className}
-    aria-hidden="true"
-  >
-    <path
-      d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"
-      fill={active ? "#FACC15" : "none"}
-      stroke={active ? "#111111" : "currentColor"}
-      strokeWidth={active ? "1.8" : "2"}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <line
-      x1="12"
-      y1="9"
-      x2="12"
-      y2="13.5"
-      stroke={active ? "#111111" : "currentColor"}
-      strokeWidth="2.2"
-      strokeLinecap="round"
-    />
-    <circle
-      cx="12"
-      cy="17"
-      r="1.15"
-      fill={active ? "#111111" : "currentColor"}
-    />
-  </svg>
-);
 
 // Teacher Icon — represents an educator at a chalkboard with pointer, replacing student graduation cap
 export const TeacherIcon: React.FC<{ className?: string }> = ({ className = "w-4 h-4" }) => (
@@ -1941,12 +1905,12 @@ USA Voyager`,
           ? (selectedLang === 'EN' ? 'Exit full page' : 'Salir de pantalla completa')
           : (selectedLang === 'EN' ? 'Open messaging full page' : 'Abrir mensajería en página completa')
       }
-      className={`${sizeClass} rounded-full bg-white hover:bg-[#FBBF24] text-black flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0`}
+      className={`${sizeClass} rounded-full bg-white hover:bg-blue-600 text-black hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0 outline-none focus:outline-none`}
     >
       {isFullPage ? (
-        <Minimize className={`${iconClass} stroke-[2.2] text-black`} />
+        <Minimize className={`${iconClass} stroke-[2.2] text-current`} />
       ) : (
-        <Maximize className={`${iconClass} stroke-[2.2] text-black`} />
+        <Maximize className={`${iconClass} stroke-[2.2] text-current`} />
       )}
     </button>
   );
@@ -1996,13 +1960,13 @@ USA Voyager`,
                 ? 'Click to hear Voyager explain Messaging'
                 : 'Haz clic para escuchar a Voyager explicar Mensajería'
             }
-            className={`group inline-flex items-center gap-2 text-sm sm:text-[15.5px] font-bold tracking-wider uppercase font-sans shrink-0 text-left cursor-pointer transition-colors hover:text-amber-600 focus:outline-hidden ${
-              isExplaining ? 'text-amber-600' : 'text-neutral-900'
+            className={`group inline-flex items-center gap-2 text-sm sm:text-[15.5px] font-bold tracking-wider uppercase font-sans shrink-0 text-left cursor-pointer transition-colors hover:text-blue-600 outline-none focus:outline-none ${
+              isExplaining ? 'text-blue-600' : 'text-neutral-900'
             }`}
           >
             <Volume2
               className={`w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 ${
-                isExplaining ? 'text-amber-600 animate-pulse' : 'text-current'
+                isExplaining ? 'text-blue-600 animate-pulse' : 'text-current'
               }`}
             />
             <span>{selectedLang === 'EN' ? 'Messaging' : 'Mensajería'}</span>
@@ -2037,8 +2001,8 @@ USA Voyager`,
                   }}
                   className={`group relative h-[52px] sm:h-[58px] px-3.5 sm:px-5 md:px-6 min-w-[88px] sm:min-w-[112px] flex items-center justify-center p-0 cursor-pointer transition-colors ${
                     isActive
-                      ? 'bg-[#F8ECC0] text-[#F8ECC0] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[\'\'] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[#F8ECC0] after:z-30'
-                      : 'bg-[#EADBB3] hover:bg-[#E0CF9E] text-[#EADBB3] hover:text-[#E0CF9E] rounded-t-[14px] sm:rounded-t-[18px] z-10'
+                      ? 'bg-[var(--index-card-bg)] text-[var(--index-card-bg)] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[\'\'] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[var(--index-card-bg)] after:z-30'
+                      : 'bg-[var(--index-card-tab-inactive)] hover:bg-[var(--index-card-tab-hover)] text-[var(--index-card-tab-inactive)] hover:text-[var(--index-card-tab-hover)] rounded-t-[14px] sm:rounded-t-[18px] z-10'
                   }`}
                 >
                   {/* Left Concave Flare / Inverted Fillet (Vintage filing index-card tab) */}
@@ -2082,8 +2046,8 @@ USA Voyager`,
           </div>
         </div>
 
-        {/* Folder Content Card Body - Pure, solid, warm yellow-beige (#F8ECC0) with smooth corner radius matching Calendar & Lessons */}
-        <div className="bg-[#F8ECC0] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 flex flex-col w-full relative z-0 min-h-[260px] shadow-xs">
+        {/* Folder Content Card Body - Dynamic membership-tinted index card surface matching Calendar & Lessons */}
+        <div className="bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 flex flex-col w-full relative z-0 min-h-[260px] shadow-xs transition-colors duration-500 ease-out">
           
           {/* Card Top Action & Navigation Bar (Inside index-card container per requirement #2) */}
           <div
@@ -2137,9 +2101,9 @@ USA Voyager`,
                   type="button"
                   onClick={() => handleToggleImportant(selectedEmail.id)}
                   title={selectedEmail.isImportant ? (selectedLang === 'EN' ? 'Important' : 'Importante') : (selectedLang === 'EN' ? 'Mark important' : 'Marcar importante')}
-                  className="p-1 inline-flex items-center justify-center rounded-lg text-[#554C3E] hover:text-amber-600 hover:bg-black/5 transition-colors cursor-pointer"
+                  className="p-1 inline-flex items-center justify-center rounded-lg text-[#554C3E] hover:text-blue-600 hover:bg-black/5 transition-colors cursor-pointer outline-none focus:outline-none"
                 >
-                  <ChevronsRight className={`w-4 h-4 ${selectedEmail.isImportant ? 'text-amber-600 stroke-[2.4]' : 'stroke-[2]'}`} />
+                  <ChevronsRight className={`w-4 h-4 ${selectedEmail.isImportant ? 'text-blue-600 stroke-[2.4]' : 'stroke-[2]'}`} />
                 </button>
 
                 {/* Delete Email */}
@@ -2210,9 +2174,9 @@ USA Voyager`,
                       }
                     }}
                     title={selectedLang === 'EN' ? 'Open latest email' : 'Abrir correo'}
-                    className="p-1 inline-flex items-center justify-center rounded-lg text-[#1F1A14] hover:text-amber-600 hover:bg-black/5 transition-colors cursor-pointer"
+                    className="p-1 inline-flex items-center justify-center rounded-lg text-[#1F1A14] hover:text-blue-600 hover:bg-black/5 transition-colors cursor-pointer outline-none focus:outline-none"
                   >
-                    <ChevronsRight className="w-4 h-4 text-[#1F1A14] hover:text-amber-600 stroke-[2.4]" />
+                    <ChevronsRight className="w-4 h-4 text-current stroke-[2.4]" />
                   </button>
 
                   {/* Delete Email / Selected Messages */}
@@ -2319,13 +2283,13 @@ USA Voyager`,
                     <div className="bg-neutral-700 text-white text-[8.1pt] font-bold px-1.5 py-0.5 rounded-[3px] tracking-wider flex items-center justify-center font-mono shrink-0 leading-none h-[18px]">
                       {selectedEmail.attachment.type.toUpperCase()}
                     </div>
-                    <span className="font-semibold text-[10pt] sm:text-[11.5pt] text-[#1F1A14] group-hover/att:text-amber-600 transition-colors">
+                    <span className="font-semibold text-[10pt] sm:text-[11.5pt] text-[#1F1A14] group-hover/att:text-blue-600 transition-colors">
                       {selectedEmail.attachment.name}
                     </span>
                     <span className="text-[9.25pt] sm:text-[10pt] text-[#7A7062]">
                       {selectedEmail.attachment.size}
                     </span>
-                    <Download className="w-3.5 h-3.5 text-neutral-700 group-hover/att:text-amber-600 transition-colors ml-0.5" />
+                    <Download className="w-3.5 h-3.5 text-neutral-700 group-hover/att:text-blue-600 transition-colors ml-0.5" />
                   </div>
                 </div>
               )}
@@ -2336,7 +2300,7 @@ USA Voyager`,
                   <button
                     type="button"
                     onClick={() => onOpenInvoice(selectedEmail.invoiceBillId)}
-                    className="h-8 px-4 rounded-full text-xs font-bold uppercase tracking-wide bg-amber-400 hover:bg-amber-300 text-black transition-all cursor-pointer active:scale-95 inline-flex items-center gap-1.5"
+                    className="h-8 px-4 rounded-full text-xs font-bold uppercase tracking-wide bg-blue-600 hover:bg-blue-700 text-white transition-all cursor-pointer active:scale-95 inline-flex items-center gap-1.5 outline-none focus:outline-none"
                   >
                     <span>{selectedLang === 'EN' ? 'Open Official Invoice' : 'Ver Factura Oficial'}</span>
                     <ChevronRight className="w-3.5 h-3.5 stroke-[2.2]" />
@@ -2816,7 +2780,7 @@ USA Voyager`,
                             ? (selectedLang === 'EN' ? 'Previous message' : 'Mensaje anterior')
                             : (selectedLang === 'EN' ? 'Back to messages' : 'Volver a mensajes')
                         }
-                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
                       >
                         <ChevronLeft className="w-4 h-4 stroke-[2]" />
                       </button>
@@ -2826,7 +2790,7 @@ USA Voyager`,
                           onClick={handleNavigateNext}
                           title={selectedLang === 'EN' ? 'Next message' : 'Siguiente mensaje'}
                           aria-label={selectedLang === 'EN' ? 'Next message' : 'Siguiente mensaje'}
-                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
                         >
                           <ChevronRight className="w-4 h-4 stroke-[2]" />
                         </button>
@@ -2852,10 +2816,10 @@ USA Voyager`,
                                   : `Ver mensaje ${idx + 1}`
                               }
                               aria-current={isActiveMsg ? 'page' : undefined}
-                              className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                              className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
                                 isActiveMsg
-                                  ? 'bg-amber-400'
-                                  : 'bg-white hover:bg-amber-400/50'
+                                  ? 'bg-blue-600'
+                                  : 'bg-white hover:bg-blue-600/40'
                               }`}
                             />
                           );
@@ -2987,7 +2951,7 @@ USA Voyager`,
                       return (
                         <div
                           key={assign.id}
-                          className={`w-full border-[1pt] border-transparent hover:border-black transition-colors ${
+                          className={`w-full transition-colors ${
                             idx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
                           }`}
                         >
@@ -3018,7 +2982,7 @@ USA Voyager`,
                               {/* Task Title & Short Description in Spanish */}
                               <div className="flex flex-col min-w-0 text-left">
                                 <span
-                                  className={`text-[13px] sm:text-[13.5px] font-semibold text-[#1F1A14] group-hover:text-amber-600 transition-colors leading-snug truncate ${
+                                  className={`text-[13px] sm:text-[13.5px] font-semibold text-[#1F1A14] group-hover:text-blue-600 transition-colors leading-snug truncate ${
                                     isDone ? 'line-through opacity-75' : ''
                                   }`}
                                 >
@@ -3126,7 +3090,7 @@ USA Voyager`,
                           onClick={() => setTasksPage((prev) => Math.max(1, prev - 1))}
                           aria-label={selectedLang === 'EN' ? 'Previous page' : 'Página anterior'}
                           title={selectedLang === 'EN' ? 'Previous page' : 'Página anterior'}
-                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
                         >
                           <ChevronLeft className="w-4 h-4 stroke-[2]" />
                         </button>
@@ -3137,7 +3101,7 @@ USA Voyager`,
                           onClick={() => setTasksPage((prev) => Math.min(totalTasksPages, prev + 1))}
                           aria-label={selectedLang === 'EN' ? 'Next page' : 'Página siguiente'}
                           title={selectedLang === 'EN' ? 'Next page' : 'Página siguiente'}
-                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
                         >
                           <ChevronRight className="w-4 h-4 stroke-[2]" />
                         </button>
@@ -3159,10 +3123,10 @@ USA Voyager`,
                             onClick={() => setTasksPage(pageNum)}
                             aria-label={selectedLang === 'EN' ? `Go to page ${pageNum}` : `Ir a la página ${pageNum}`}
                             aria-current={isActivePage ? 'page' : undefined}
-                            className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                            className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
                               isActivePage
-                                ? 'bg-amber-400'
-                                : 'bg-white hover:bg-amber-400/50'
+                                ? 'bg-blue-600'
+                                : 'bg-white hover:bg-blue-600/40'
                             }`}
                           />
                         );
@@ -3198,7 +3162,7 @@ USA Voyager`,
                             handleMessageClick(msg);
                             setSelectedEmail(msg);
                           }}
-                          className={`px-3.5 sm:px-4 py-3 sm:py-3.5 border-[1pt] border-transparent hover:border-black transition-colors cursor-pointer text-left w-full group/msg ${
+                          className={`px-3.5 sm:px-4 py-3 sm:py-3.5 transition-colors cursor-pointer text-left w-full group/msg ${
                             index % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
                           }`}
                         >
@@ -3227,7 +3191,7 @@ USA Voyager`,
                                    (selectedLang === 'EN' ? 'Announcement' : 'Anuncio')}
                                 </span>
                               ) : null}
-                              <span className={`text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight flex-1 min-w-0 font-semibold transition-colors duration-150 group-hover/msg:font-bold group-hover/msg:text-amber-600 ${msg.isUnread ? 'text-[#1F1A14]' : 'text-[#2A241C]'}`}>
+                              <span className={`text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight flex-1 min-w-0 font-semibold transition-colors duration-150 group-hover/msg:text-blue-600 ${msg.isUnread ? 'text-[#1F1A14]' : 'text-[#2A241C]'}`}>
                                 {msg.subject || msg.preview}
                               </span>
                             </div>
@@ -3296,9 +3260,9 @@ USA Voyager`,
                                 }}
                                 title={selectedLang === 'EN' ? 'Reply to message' : 'Responder al mensaje'}
                                 aria-label={selectedLang === 'EN' ? 'Reply to message' : 'Responder al mensaje'}
-                                className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-[#0D224A]"
+                                className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-blue-600 outline-none focus:outline-none"
                               >
-                                <Reply className="w-3.5 h-3.5 transition-transform hover:scale-125 active:scale-90 text-[#1F1A14] hover:text-[#0D224A] stroke-[2.4]" />
+                                <Reply className="w-3.5 h-3.5 transition-transform hover:scale-125 active:scale-90 text-current stroke-[2.4]" />
                               </button>
 
                               {/* 4. Double Arrow (ChevronsRight >>) - View full email */}
@@ -3311,9 +3275,9 @@ USA Voyager`,
                                   }}
                                 title={selectedLang === 'EN' ? 'Click to see full email' : 'Clic para ver correo completo'}
                                 aria-label={selectedLang === 'EN' ? 'Click to see full email' : 'Clic para ver correo completo'}
-                                className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-[#0D224A]"
+                                className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-blue-600 outline-none focus:outline-none"
                               >
-                                <ChevronsRight className="w-3.5 h-3.5 transition-transform hover:scale-125 active:scale-90 text-[#1F1A14] hover:text-[#0D224A] stroke-[2.4]" />
+                                <ChevronsRight className="w-3.5 h-3.5 transition-transform hover:scale-125 active:scale-90 text-current stroke-[2.4]" />
                               </button>
                             </div>
                           </div>
@@ -3338,7 +3302,7 @@ USA Voyager`,
                           onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
                           title={selectedLang === 'EN' ? 'Previous page' : 'Página anterior'}
                           aria-label={selectedLang === 'EN' ? 'Previous page' : 'Página anterior'}
-                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
                         >
                           <ChevronLeft className="w-4 h-4 stroke-[2]" />
                         </button>
@@ -3349,7 +3313,7 @@ USA Voyager`,
                           onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
                           title={selectedLang === 'EN' ? 'Next page' : 'Página siguiente'}
                           aria-label={selectedLang === 'EN' ? 'Next page' : 'Página siguiente'}
-                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-[#1F1A14] text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer"
+                          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
                         >
                           <ChevronRight className="w-4 h-4 stroke-[2]" />
                         </button>
@@ -3371,10 +3335,10 @@ USA Voyager`,
                             onClick={() => setCurrentPage(pageNum)}
                             aria-label={selectedLang === 'EN' ? `Go to page ${pageNum}` : `Ir a la página ${pageNum}`}
                             aria-current={isActivePage ? 'page' : undefined}
-                            className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                            className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
                               isActivePage
-                                ? 'bg-amber-400'
-                                : 'bg-white hover:bg-amber-400/50'
+                                ? 'bg-blue-600'
+                                : 'bg-white hover:bg-blue-600/40'
                             }`}
                           />
                         );

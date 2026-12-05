@@ -1,5 +1,10 @@
 import { getMonthlyAccessUsage, MONTHLY_ACCESS_MINUTES_BY_PLAN } from './voyagerAccessTracker';
 import { getPrivateLessonRequests, PRIVATE_REQUEST_STATUS_LABELS } from './privateLessonsService';
+import {
+  computeWeeklyScheduleMetrics,
+  formatDurationShort,
+  StudentScheduleWindow,
+} from '../domain/WeeklyTimeManagement';
 
 export type NormalizedPlanId = 'FREE' | 'BASIC' | 'PRO';
 
@@ -328,8 +333,57 @@ export function buildVoyagerLiveSystemSnapshot(params?: {
   const interests = account.interests || 'No especificados';
   const goal = account.goal || account.learningGoal || 'Conversación práctica';
 
+  // Live Weekly Availability & Study Goal Summary (synchronized across all screens)
+  let weeklyAvailabilitySummary = `Weekly goal: ${account.timePerWeek || '5 hr/wk'} (schedule not customized yet)`;
+  try {
+    if (typeof window !== 'undefined') {
+      const parsedGoalMatch = String(account.timePerWeek || '5').match(/\d+/);
+      const goalHours = parsedGoalMatch ? Math.max(1, Math.min(40, parseInt(parsedGoalMatch[0], 10))) : 5;
+      const storageKeyBase = (account.email || account.name || 'student').toLowerCase().replace(/[^a-z0-9@._-]+/g, '_');
+      const safeKey = `voyager_student_availability_${storageKeyBase}`;
+      const weeksKey = `${safeKey}_weeks`;
+
+      let activeWindows: StudentScheduleWindow[] = [];
+      const today = new Date();
+      const dow = today.getDay();
+      const diffToMonday = dow === 0 ? -6 : 1 - dow;
+      const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() + diffToMonday);
+      const weekKey = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+
+      const rawWeeks = localStorage.getItem(weeksKey);
+      if (rawWeeks) {
+        const parsedWeeks = JSON.parse(rawWeeks);
+        if (parsedWeeks && Array.isArray(parsedWeeks[weekKey])) {
+          activeWindows = parsedWeeks[weekKey];
+        }
+      }
+      if (activeWindows.length === 0) {
+        const rawBase = localStorage.getItem(safeKey);
+        if (rawBase) {
+          const parsedBase = JSON.parse(rawBase);
+          if (Array.isArray(parsedBase)) activeWindows = parsedBase;
+        }
+      }
+
+      if (activeWindows.length > 0) {
+        const metrics = computeWeeklyScheduleMetrics(activeWindows, goalHours);
+        const dayNames: Record<number, string> = { 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat', 0: 'Sun' };
+        const enabledSummary = activeWindows
+          .filter((w) => w.enabled)
+          .map((w) => `${dayNames[w.dayOfWeek] || w.dayOfWeek} ${w.startTime}-${w.endTime}`)
+          .join(', ');
+        weeklyAvailabilitySummary = `Goal ${metrics.weeklyGoalHours}h/wk | Scheduled ${formatDurationShort(metrics.scheduledMinutes)} (${metrics.percentage}%${metrics.isOverGoal ? `, over by ${formatDurationShort(metrics.excessMinutes)}` : ''}) | Available: ${enabledSummary || 'None'}`;
+      } else {
+        weeklyAvailabilitySummary = `Goal ${goalHours}h/wk | No specific weekly hours saved yet`;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+
   return `[LIVE_VOYAGER_ECOSYSTEM_STATE — SYNCHRONIZED ACROSS ALL INDEX CARDS:
 - Student: ${studentName} | CEFR/Level: ${cefrLevel} | Goal: ${goal} | Interests: ${interests}
+- Weekly Study Goal & Availability: ${weeklyAvailabilitySummary}
 - Active Membership Plan: ${planSpec.labelEs} (${planSpec.id} — $${planSpec.priceUsd}/mo)
 - Monthly Voyager Access: ${usedMinutes}/${planSpec.monthlyVoyagerMinutes} min used (${remainingMinutes} min remaining out of ${planSpec.monthlyVoyagerHours}h plan total)
 - Personalized / Suggested Active Lesson Allowance: up to ${planSpec.maxActiveVoyagerLessons} active lessons (${planSpec.groupTeacherHoursPerMonth}h/mo group teacher guidance)
@@ -337,5 +391,5 @@ export function buildVoyagerLiveSystemSnapshot(params?: {
 - Lessons & Calendar State: ${activeLessonsCount} in-progress lessons, ${completedLessonsCount} completed lessons, ${pendingCalendarTasks} pending calendar tasks
 - Private Teacher Lessons: ${privateStatusText}
 - Current UI Section: ${params?.activeTab || 'profile'}
-MANDATORY AWARENESS RULE: All Index Cards (Personal Info, Payments/Membership, Custom Classes, Certificates, Lesson Analysis/Suggestions, Lessons, Calendar, Messaging, Teachers) are connected in real time. Always reference the student's CURRENT live plan (${planSpec.labelEs}/${planSpec.id}), exact limits (${planSpec.maxActiveVoyagerLessons} personalized lessons, ${planSpec.monthlyVoyagerHours}h/mo), and real scores when answering.]`;
+MANDATORY AWARENESS RULE: All Index Cards (Personal Info, Availability, Payments/Membership, Custom Classes, Certificates, Lesson Analysis/Suggestions, Lessons, Calendar, Messaging, Teachers) are connected in real time. Always reference the student's CURRENT live plan (${planSpec.labelEs}/${planSpec.id}), exact limits (${planSpec.maxActiveVoyagerLessons} personalized lessons, ${planSpec.monthlyVoyagerHours}h/mo), live weekly availability, and real scores when answering. You also have live personal-assistant voice tools to update availability, update profile/interests, create custom lessons, schedule calendar tasks, and navigate anywhere in the app.]`;
 }

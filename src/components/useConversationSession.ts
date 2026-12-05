@@ -489,6 +489,13 @@ export function useConversationSession(config: UseConversationSessionConfig) {
               if (isOralTest) {
                 greetingPrompt = initialPrompt;
               } else {
+                let activeLessonForSession = activeTab === 'chat' ? (activeGuidedLesson || null) : null;
+                if (!activeLessonForSession && activeTab === 'chat') {
+                  try {
+                    const rawLesson = localStorage.getItem('voyager_current_guided_lesson');
+                    if (rawLesson) activeLessonForSession = JSON.parse(rawLesson);
+                  } catch (e) {}
+                }
                 greetingPrompt = ConversationModePolicy.getSystemInstructionsForMode(currentMode, {
                   initialPrompt,
                   selectedLang,
@@ -499,7 +506,8 @@ export function useConversationSession(config: UseConversationSessionConfig) {
                   userGoal,
                   userLevel,
                   userRole,
-                  activeTab
+                  activeTab,
+                  activeLesson: activeLessonForSession
                 });
 
                 if (activeTab === 'civics') {

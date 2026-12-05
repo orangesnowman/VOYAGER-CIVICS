@@ -739,7 +739,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
           <div
             className="font-sans tracking-[0.14em] text-[#0C1753] font-semibold truncate"
             style={{
-              fontSize: 'clamp(6px, 0.85cqw, 10px)',
+              fontSize: 'clamp(7.5px, 1.06cqw, 12.5px)',
               lineHeight: 1
             }}
           >
@@ -749,7 +749,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
             <div
               className="font-sans tracking-[0.14em] text-[#0C1753] font-semibold uppercase truncate mt-1"
               style={{
-                fontSize: 'clamp(6px, 0.85cqw, 10px)',
+                fontSize: 'clamp(7.5px, 1.06cqw, 12.5px)',
                 lineHeight: 1.15
               }}
             >
@@ -800,7 +800,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
           <div 
             className="font-sans tracking-[0.14em] text-[#0C1753] font-semibold uppercase truncate"
             style={{
-              fontSize: 'clamp(5.5px, 0.78cqw, 9px)',
+              fontSize: 'clamp(7px, 0.98cqw, 11.25px)',
               lineHeight: 1
             }}
           >
@@ -812,7 +812,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
             <div
               className="font-sans tracking-[0.12em] text-[#0C1753] font-semibold uppercase whitespace-nowrap mt-1"
               style={{
-                fontSize: 'clamp(5.5px, 0.78cqw, 9px)',
+                fontSize: 'clamp(7px, 0.98cqw, 11.25px)',
                 lineHeight: 1.15
               }}
             >
@@ -977,14 +977,14 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
       ctx.fillText(studentFullName, W * 0.215, H * 0.882);
       ctx.fillText(rawTeacherName, W * 0.785, H * 0.882);
 
-      const metaFontSize = Math.round(W * 0.0085);
+      const metaFontSize = Math.round(W * 0.0106);
       ctx.font = `600 ${metaFontSize}px Raleway, sans-serif`;
       ctx.fillText(`STUDENT | ID: ${studentId}`, W * 0.215, H * 0.908);
       if (activeSlideCert.achievementDate) {
         ctx.fillText(formatCertificateDate(activeSlideCert.achievementDate, 'EN').toUpperCase(), W * 0.215, H * 0.927);
       }
 
-      const teacherMetaFontSize = Math.round(W * 0.0078);
+      const teacherMetaFontSize = Math.round(W * 0.0098);
       ctx.font = `600 ${teacherMetaFontSize}px Raleway, sans-serif`;
       ctx.fillText(rawTeacherName.toUpperCase(), W * 0.785, H * 0.908);
       const teacherSubLabel =
@@ -1146,8 +1146,8 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
             title={selectedLang === 'EN' ? 'Previous certificate' : 'Certificado anterior'}
             className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-[1.25pt] flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer ${
               isDarkMode
-                ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-[#FBBF24] hover:border-black hover:text-black'
-                : 'bg-white border-black text-black hover:bg-[#FBBF24] hover:border-black'
+                ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                : 'bg-white border-black text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
             }`}
           >
             <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.2]" />
@@ -1159,8 +1159,8 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
             title={selectedLang === 'EN' ? 'Next certificate' : 'Siguiente certificado'}
             className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-[1.25pt] flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer ${
               isDarkMode
-                ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-[#FBBF24] hover:border-black hover:text-black'
-                : 'bg-white border-black text-black hover:bg-[#FBBF24] hover:border-black'
+                ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                : 'bg-white border-black text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
             }`}
           >
             <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.2]" />
@@ -1192,14 +1192,14 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
                     ? (selectedLang === 'EN' ? 'U.S. Citizenship Test Proficiency' : 'Suficiencia Ciudadanía EE.UU.')
                     : lvl
                 }
-                className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
                   isDarkMode
                     ? isDotActive
-                      ? 'bg-amber-400 border-[1.75px] border-amber-400'
-                      : 'bg-transparent border-[1.75px] border-slate-400/70 hover:border-amber-400/70'
+                      ? 'bg-blue-600 border-[1.75px] border-blue-600'
+                      : 'bg-transparent border-[1.75px] border-slate-400/70 hover:border-blue-500/80'
                     : isDotActive
-                      ? 'bg-amber-400 border-[1.75px] border-amber-400'
-                      : 'bg-transparent border-[1.75px] border-[#1F1A14]/50 hover:border-amber-400'
+                      ? 'bg-blue-600 border-[1.75px] border-blue-600'
+                      : 'bg-transparent border-[1.75px] border-[#1F1A14]/50 hover:border-blue-600'
                 }`}
               />
             );
@@ -1215,8 +1215,8 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
                 onClick={() => setIsShareMenuOpen((prev) => !prev)}
                 className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border-[1.25pt] text-xs font-semibold transition-colors duration-200 cursor-pointer active:scale-95 ${
                   isDarkMode
-                    ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-[#FBBF24] hover:border-black hover:text-black'
-                    : 'bg-white border-black text-black hover:bg-[#FBBF24] hover:border-black'
+                    ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                    : 'bg-white border-black text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
                 }`}
                 title={selectedLang === 'EN' ? 'Share achieved certificate' : 'Compartir certificado aprobado'}
                 aria-label={selectedLang === 'EN' ? 'Share achieved certificate' : 'Compartir certificado aprobado'}
@@ -1233,7 +1233,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setIsShareMenuOpen(false)}
-                    className="flex items-center gap-2 px-3.5 py-2 hover:bg-[#FBF6E6] font-semibold transition-colors"
+                    className="flex items-center gap-2 px-3.5 py-2 hover:bg-blue-50 hover:text-blue-600 font-semibold transition-colors outline-none focus:outline-none"
                   >
                     <ExternalLink className="w-3.5 h-3.5 stroke-[2]" />
                     <span>LinkedIn</span>
@@ -1243,7 +1243,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setIsShareMenuOpen(false)}
-                    className="flex items-center gap-2 px-3.5 py-2 hover:bg-[#FBF6E6] font-semibold transition-colors"
+                    className="flex items-center gap-2 px-3.5 py-2 hover:bg-blue-50 hover:text-blue-600 font-semibold transition-colors outline-none focus:outline-none"
                   >
                     <ExternalLink className="w-3.5 h-3.5 stroke-[2]" />
                     <span>WhatsApp</span>
@@ -1251,7 +1251,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
                   <a
                     href={emailShareUrl}
                     onClick={() => setIsShareMenuOpen(false)}
-                    className="flex items-center gap-2 px-3.5 py-2 hover:bg-[#FBF6E6] font-semibold transition-colors"
+                    className="flex items-center gap-2 px-3.5 py-2 hover:bg-blue-50 hover:text-blue-600 font-semibold transition-colors outline-none focus:outline-none"
                   >
                     <Mail className="w-3.5 h-3.5 stroke-[2]" />
                     <span>{selectedLang === 'EN' ? 'Email' : 'Correo'}</span>
@@ -1262,7 +1262,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
                       handleCopyCertificateLink();
                       setIsShareMenuOpen(false);
                     }}
-                    className="w-full flex items-center gap-2 px-3.5 py-2 hover:bg-[#FBF6E6] font-semibold transition-colors text-left cursor-pointer"
+                    className="w-full flex items-center gap-2 px-3.5 py-2 hover:bg-blue-50 hover:text-blue-600 font-semibold transition-colors text-left cursor-pointer outline-none focus:outline-none"
                   >
                     {copiedCertLink ? (
                       <Check className="w-3.5 h-3.5 stroke-[2.4] text-emerald-700" />
@@ -1285,8 +1285,8 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
               disabled={isDownloadingCert}
               className={`w-8 h-8 rounded-full border-[1.25pt] flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 disabled:opacity-60 ${
                 isDarkMode
-                  ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-[#FBBF24] hover:border-black hover:text-black'
-                  : 'bg-white border-black text-black hover:bg-[#FBBF24] hover:border-black'
+                  ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                  : 'bg-white border-black text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
               }`}
               title={selectedLang === 'EN' ? 'Download certificate' : 'Descargar certificado'}
               aria-label={selectedLang === 'EN' ? 'Download certificate' : 'Descargar certificado'}
@@ -1299,8 +1299,8 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
               onClick={() => window.print()}
               className={`w-8 h-8 rounded-full border-[1.25pt] flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 ${
                 isDarkMode
-                  ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-[#FBBF24] hover:border-black hover:text-black'
-                  : 'bg-white border-black text-black hover:bg-[#FBBF24] hover:border-black'
+                  ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                  : 'bg-white border-black text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
               }`}
               title={selectedLang === 'EN' ? 'Print certificate' : 'Imprimir certificado'}
               aria-label={selectedLang === 'EN' ? 'Print certificate' : 'Imprimir certificado'}
@@ -1341,7 +1341,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 bg-[#FBBF24] hover:bg-[#FCD34D] text-[#111111] font-bold text-xs tracking-[0.05em] uppercase px-[18px] py-2 rounded-full transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs tracking-[0.05em] uppercase px-[18px] py-2 rounded-full transition-colors cursor-pointer"
               >
                 {selectedLang === 'EN' ? 'Print / Save PDF' : 'Imprimir / Guardar PDF'}
               </button>

@@ -5,7 +5,7 @@ import libertyBustEngraving from '../assets/images/visa_liberty_engrave_17962297
  * Vintage Americana background for the Voyager Student Profile card.
  * - Clean white surface with no top or bottom wave borders.
  * - Close-up vintage steel-plate engraved Statue of Liberty bust on the far right,
- *   bleeding gracefully off the right edge as a light-blue watermark.
+ *   bleeding gracefully off the right edge as a neutral grey watermark.
  */
 export const StudentProfileGuillocheBg: React.FC = () => {
   return (
@@ -28,7 +28,7 @@ export const StudentProfileGuillocheBg: React.FC = () => {
           alt=""
           referrerPolicy="no-referrer"
           draggable={false}
-          className="w-full h-full object-contain object-right mix-blend-multiply brightness-[1.12] contrast-[0.94]"
+          className="w-full h-full object-contain object-right mix-blend-multiply grayscale brightness-[1.06] contrast-[1.08]"
         />
       </div>
     </div>
