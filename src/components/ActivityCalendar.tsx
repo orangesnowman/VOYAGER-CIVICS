@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Play, X, Clock, Plus, Trash2, CheckCircle2, Maximize, Minimize, LayoutGrid, GraduationCap, User, Bot } from 'lucide-react';
 import { SavedChatSession } from './SavedChatsModal';
@@ -42,6 +42,62 @@ export interface StudentPersonalTask {
   createdAt: string;
 }
 
+/** Pure check for whether a recurring or one-time personal task occurs on targetDateKey (YYYY-MM-DD). */
+export function checkPersonalTaskOccursOnDate(task: Pick<StudentPersonalTask, 'dateKey' | 'interval'>, targetDateKey: string): boolean {
+  if (task.dateKey === targetDateKey) return true;
+  const interval = task.interval || 'once';
+  if (interval === 'once') return false;
+  const startParts = task.dateKey.split('-').map(Number);
+  const targetParts = targetDateKey.split('-').map(Number);
+  if (startParts.length !== 3 || targetParts.length !== 3) return false;
+  const startUtc = Date.UTC(startParts[0], startParts[1] - 1, startParts[2]);
+  const targetUtc = Date.UTC(targetParts[0], targetParts[1] - 1, targetParts[2]);
+  if (targetUtc < startUtc) return false;
+  const diffDays = Math.round((targetUtc - startUtc) / 86400000);
+  if (interval === 'daily') return true;
+  if (interval === 'weekly') return diffDays % 7 === 0;
+  if (interval === 'biweekly') return diffDays % 14 === 0;
+  if (interval === 'monthly') return targetParts[2] === startParts[2];
+  return false;
+}
+
+/**
+ * Pure determination for Voyager's Intelligent Calendar Default View:
+ * Returns 'day' if there is at least one pending (incomplete) activity scheduled for targetDateKey,
+ * otherwise 'month'.
+ */
+export function resolveIntelligentCalendarDefaultView(params: {
+  todayKey: string;
+  personalTasks: ReadonlyArray<Pick<StudentPersonalTask, 'dateKey' | 'interval' | 'completed'>>;
+  todayAssignments: ReadonlyArray<Pick<UnifiedAssignment, 'status' | 'progressPercentage'>>;
+  hasPendingMockupToday?: boolean;
+}): 'day' | 'month' {
+  const hasPendingPersonal = params.personalTasks.some(
+    (t) => !t.completed && checkPersonalTaskOccursOnDate(t, params.todayKey)
+  );
+  if (hasPendingPersonal) return 'day';
+
+  const hasPendingAssignment = params.todayAssignments.some(
+    (a) => !(a.status === 'COMPLETED' || a.status === 'GRADED' || (a.progressPercentage || 0) >= 100)
+  );
+  if (hasPendingAssignment) return 'day';
+
+  if (params.hasPendingMockupToday) return 'day';
+  return 'month';
+}
+
+/** Strips redundant trailing parenthetical time ranges like "(17:00 – 18:00)" when objective already shows the time. */
+export function getCleanPersonalTaskTitle(title: string, objective?: string): string {
+  const safeTitle = String(title || '').trim();
+  if (!objective || !objective.trim()) return safeTitle;
+  const hasTimeInObjective = /\b\d{1,2}:\d{2}\b/.test(objective);
+  if (!hasTimeInObjective) return safeTitle;
+  const stripped = safeTitle
+    .replace(/\s*\(\s*\d{1,2}:\d{2}(?:\s*[–-]\s*\d{1,2}:\d{2})?\s*\)\s*$/, '')
+    .trim();
+  return stripped || safeTitle;
+}
+
 interface ActivityCalendarProps {
   selectedLang: 'EN' | 'ES';
   savedChats: SavedChatSession[];
@@ -75,7 +131,29 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
-  const [viewMode, setViewMode] = useState<'month' | 'week' | 'day' | 'tasks'>('month');
+  const [viewMode, setViewMode] = useState<'month' | 'week' | 'day' | 'tasks'>(() => {
+    if (typeof window === 'undefined') return 'month';
+    try {
+      const initTodayKey = formatLocalDateKey(new Date());
+      const raw = localStorage.getItem('voyager_student_personal_tasks');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return resolveIntelligentCalendarDefaultView({
+            todayKey: initTodayKey,
+            personalTasks: parsed,
+            todayAssignments: [],
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return 'month';
+  });
+  const userManuallyChangedViewRef = useRef<boolean>(false);
+  const hasEvaluatedEntryDefaultRef = useRef<boolean>(false);
+  const [hasLoadedInitialAssignments, setHasLoadedInitialAssignments] = useState<boolean>(false);
   const [taskFilter, setTaskFilter] = useState<'all' | 'assigned' | 'personal' | 'completed'>('all');
   const [tasksPage, setTasksPage] = useState<number>(1);
   const [personalTasksPage, setPersonalTasksPage] = useState<number>(1);
@@ -91,6 +169,12 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
   const [newTaskInterval, setNewTaskInterval] = useState<PersonalTaskInterval>('once');
   const [isSavingTask, setIsSavingTask] = useState<boolean>(false);
   const [isFullPage, setIsFullPage] = useState<boolean>(false);
+
+  const handleManualViewModeChange = useCallback((nextMode: 'month' | 'week' | 'day' | 'tasks') => {
+    userManuallyChangedViewRef.current = true;
+    hasEvaluatedEntryDefaultRef.current = true;
+    setViewMode(nextMode);
+  }, []);
 
   useEffect(() => {
     if (!isFullPage) return;
@@ -186,6 +270,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
       console.error('Failed to load calendar assignments:', e);
     } finally {
       setIsLoadingAssignments(false);
+      setHasLoadedInitialAssignments(true);
     }
   }, [user?.id, user?.studentId, user?.email]);
 
@@ -228,21 +313,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
   }, [loadCalendarAssignments]);
 
   const doesPersonalTaskOccurOnDate = (task: StudentPersonalTask, targetDateKey: string): boolean => {
-    if (task.dateKey === targetDateKey) return true;
-    const interval = task.interval || 'once';
-    if (interval === 'once') return false;
-    const startParts = task.dateKey.split('-').map(Number);
-    const targetParts = targetDateKey.split('-').map(Number);
-    if (startParts.length !== 3 || targetParts.length !== 3) return false;
-    const startUtc = Date.UTC(startParts[0], startParts[1] - 1, startParts[2]);
-    const targetUtc = Date.UTC(targetParts[0], targetParts[1] - 1, targetParts[2]);
-    if (targetUtc < startUtc) return false;
-    const diffDays = Math.round((targetUtc - startUtc) / 86400000);
-    if (interval === 'daily') return true;
-    if (interval === 'weekly') return diffDays % 7 === 0;
-    if (interval === 'biweekly') return diffDays % 14 === 0;
-    if (interval === 'monthly') return targetParts[2] === startParts[2];
-    return false;
+    return checkPersonalTaskOccursOnDate(task, targetDateKey);
   };
 
   const getPersonalTaskIntervalLabel = (interval?: PersonalTaskInterval): string | null => {
@@ -315,7 +386,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
       setCurrentMonth(new Date(parts[0], parts[1] - 1, 1));
     }
     setIsAddingTask(false);
-    setViewMode('month');
+    handleManualViewModeChange('month');
   };
 
   const formatShortDateLabel = (rawDate?: string) => {
@@ -692,6 +763,45 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     },
   }), [selectedLang]);
 
+  // Intelligent Default View: apply ONLY on initial calendar entry or explicit re-entry into CALENDARIO
+  const applyIntelligentEntryDefaultView = useCallback(() => {
+    const liveTodayKey = formatLocalDateKey(new Date());
+    const todayLiveAssignments = assignmentsByDate[liveTodayKey] || [];
+    const hasPendingMockupToday = Boolean(
+      todayLiveAssignments.length === 0 && (mockupDayTasks[liveTodayKey]?.assigned?.length || 0) > 0
+    );
+    const nextDefault = resolveIntelligentCalendarDefaultView({
+      todayKey: liveTodayKey,
+      personalTasks,
+      todayAssignments: todayLiveAssignments,
+      hasPendingMockupToday,
+    });
+    setViewMode(nextDefault);
+    if (nextDefault === 'day') {
+      setSelectedDay(liveTodayKey);
+    }
+  }, [assignmentsByDate, mockupDayTasks, personalTasks]);
+
+  useEffect(() => {
+    if (!hasLoadedInitialAssignments) return;
+    if (hasEvaluatedEntryDefaultRef.current || userManuallyChangedViewRef.current) return;
+    hasEvaluatedEntryDefaultRef.current = true;
+    applyIntelligentEntryDefaultView();
+  }, [hasLoadedInitialAssignments, applyIntelligentEntryDefaultView]);
+
+  const entryEvalRef = useRef(applyIntelligentEntryDefaultView);
+  entryEvalRef.current = applyIntelligentEntryDefaultView;
+
+  useEffect(() => {
+    const handleCalendarEntered = () => {
+      userManuallyChangedViewRef.current = false;
+      hasEvaluatedEntryDefaultRef.current = true;
+      entryEvalRef.current();
+    };
+    window.addEventListener('voyager_calendar_entered', handleCalendarEntered);
+    return () => window.removeEventListener('voyager_calendar_entered', handleCalendarEntered);
+  }, []);
+
   // Year & Month computations
   const year = currentMonth.getFullYear();
   const month = currentMonth.getMonth(); // 0-indexed (10 = November)
@@ -756,7 +866,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
       const start = new Date(parsed);
       start.setDate(parsed.getDate() - parsed.getDay());
       setWeekStartDate(start);
-      setViewMode('week');
+      handleManualViewModeChange('week');
     };
     window.addEventListener('voyager_open_calendar_week', handleOpenCalendarWeek);
     return () => {
@@ -788,7 +898,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
   // Handle clicking on a date card to open the Día section with specific details
   const handleDayClick = (dateKey: string) => {
     setSelectedDay(dateKey);
-    setViewMode('day');
+    handleManualViewModeChange('day');
   };
 
   const handlePrevDay = () => {
@@ -973,7 +1083,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setViewMode(tab.id)}
+                onClick={() => handleManualViewModeChange(tab.id)}
                 className={`group relative h-[54px] sm:h-[60px] px-1.5 sm:px-2.5 md:px-3.5 min-w-0 flex-1 sm:flex-initial sm:min-w-[78px] md:min-w-[88px] max-w-[132px] flex flex-col items-center pt-2 sm:pt-2.5 pb-1.5 sm:pb-2 justify-start cursor-pointer transition-colors ${
                   isActive
                     ? 'bg-[var(--index-card-bg)] text-[var(--index-card-bg)] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[\'\'] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[var(--index-card-bg)] after:z-30'
@@ -1271,8 +1381,45 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
         {/* VIEW 2: WEEK VIEW (Unified design matching month view: tight gaps, 50% reduced radius, clean indicator badges) */}
         {viewMode === 'week' && (
           <div className="w-full @container">
-            {/* Upper-right Full-Page Expand Button */}
-            <div className="flex items-center justify-end mb-2">
+            {/* Top Week Header: Clear Week Date Range (matching Día view) + Upper-right Full-Page Expand Button */}
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <span className="text-[11pt] sm:text-[12pt] font-semibold text-[#1A1816]">
+                {(() => {
+                  const first = weekDays[0];
+                  const last = weekDays[weekDays.length - 1];
+                  if (!first || !last) return '';
+                  const locale = selectedLang === 'EN' ? 'en-US' : 'es-ES';
+                  const sameMonth = first.getMonth() === last.getMonth() && first.getFullYear() === last.getFullYear();
+                  const sameYear = first.getFullYear() === last.getFullYear();
+                  if (selectedLang === 'EN') {
+                    if (sameMonth) {
+                      const monthName = first.toLocaleDateString(locale, { month: 'long' });
+                      return `${monthName} ${first.getDate()} – ${last.getDate()}, ${last.getFullYear()}`;
+                    }
+                    if (sameYear) {
+                      const startPart = first.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+                      const endPart = last.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+                      return `${startPart} – ${endPart}, ${last.getFullYear()}`;
+                    }
+                    const startPart = first.toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' });
+                    const endPart = last.toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' });
+                    return `${startPart} – ${endPart}`;
+                  } else {
+                    if (sameMonth) {
+                      const monthName = first.toLocaleDateString(locale, { month: 'long' });
+                      return `${first.getDate()} – ${last.getDate()} de ${monthName} de ${last.getFullYear()}`;
+                    }
+                    if (sameYear) {
+                      const startMonth = first.toLocaleDateString(locale, { month: 'short' }).replace(/\.$/, '');
+                      const endMonth = last.toLocaleDateString(locale, { month: 'short' }).replace(/\.$/, '');
+                      return `${first.getDate()} ${startMonth} – ${last.getDate()} ${endMonth} de ${last.getFullYear()}`;
+                    }
+                    const startMonth = first.toLocaleDateString(locale, { month: 'short' }).replace(/\.$/, '');
+                    const endMonth = last.toLocaleDateString(locale, { month: 'short' }).replace(/\.$/, '');
+                    return `${first.getDate()} ${startMonth} ${first.getFullYear()} – ${last.getDate()} ${endMonth} ${last.getFullYear()}`;
+                  }
+                })()}
+              </span>
               {renderFullPageToggleButton()}
             </div>
 
@@ -1491,8 +1638,22 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
 
               return (
                 <div className="space-y-4">
-                  {/* Top Day Header: Top-Right Circular "+" and Full-Page Buttons */}
-                  <div className="flex items-center justify-end gap-2">
+                  {/* Top Day Header: Active Day Date + Top-Right Circular "+" and Full-Page Buttons */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11pt] sm:text-[12pt] font-semibold text-[#1A1816] capitalize">
+                      {(() => {
+                        const [yStr, mStr, dStr] = activeDayKey.split('-');
+                        const parsed = new Date(Number(yStr), Number(mStr) - 1, Number(dStr));
+                        if (isNaN(parsed.getTime())) return activeDayKey;
+                        return parsed.toLocaleDateString(selectedLang === 'EN' ? 'en-US' : 'es-ES', {
+                          weekday: 'long',
+                          day: 'numeric',
+                          month: 'long',
+                          year: 'numeric',
+                        });
+                      })()}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -1522,6 +1683,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                       )}
                     </button>
                     {renderFullPageToggleButton()}
+                    </div>
                   </div>
 
                   {/* Inline Student Task Creation Form */}
@@ -1659,11 +1821,6 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                               ? 'No events scheduled for this day.'
                               : 'No hay eventos programados para este día.'}
                           </p>
-                          <p className="text-xs font-normal not-italic text-neutral-600 font-sans mt-1">
-                            {selectedLang === 'EN'
-                              ? 'Use + to add a task, reminder, or practice session.'
-                              : 'Usa + para agregar una tarea, recordatorio o sesión de práctica.'}
-                          </p>
                         </div>
                       );
                     }
@@ -1674,14 +1831,22 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                     {dayPersonalTasks.length > 0 && (
                       <div>
                         <div className="bg-white px-3.5 sm:px-4 pt-3 pb-1">
-                          <span className="text-xs font-semibold text-[#1A1816] block uppercase tracking-wide">
+                          <span className="text-[11pt] font-semibold text-[#1A1816] block uppercase tracking-wide">
                             {selectedLang === 'EN' ? 'My Tasks:' : 'Mis Tareas:'}
                           </span>
                         </div>
-                          {dayPersonalTasks.map((t, idx) => (
+                          {dayPersonalTasks.map((t, idx) => {
+                            const displayTitle = getCleanPersonalTaskTitle(t.title, t.objective);
+                            const categoryLabel =
+                              t.category === 'reminder' ? (selectedLang === 'EN' ? 'Reminder' : 'Recordatorio') :
+                              t.category === 'goal' ? (selectedLang === 'EN' ? 'Goal' : 'Meta') :
+                              t.category === 'event' ? (selectedLang === 'EN' ? 'Event' : 'Evento') :
+                              t.category === 'interest' ? (selectedLang === 'EN' ? 'Interest' : 'Interés') :
+                              (selectedLang === 'EN' ? 'Personal Task' : 'Tarea Personal');
+                            return (
                             <div
                               key={t.id}
-                              className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between text-xs gap-3 transition-colors group/task ${
+                              className={`px-3.5 sm:px-4 ${idx === 0 ? 'pt-1.5 pb-3 sm:pb-3.5' : 'py-3 sm:py-3.5'} flex items-center justify-between gap-3 transition-colors group/task ${
                                 idx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
                               }`}
                             >
@@ -1689,7 +1854,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleTogglePersonalTask(t.id)}
-                                  className="mt-0.5 inline-flex items-center justify-center text-neutral-500 hover:text-black cursor-pointer shrink-0"
+                                  className="mt-1 inline-flex items-center justify-center text-neutral-500 hover:text-black cursor-pointer shrink-0"
                                   title={t.completed ? (selectedLang === 'EN' ? 'Mark incomplete' : 'Marcar pendiente') : (selectedLang === 'EN' ? 'Mark complete' : 'Marcar completada')}
                                 >
                                   {t.completed ? (
@@ -1699,21 +1864,17 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                   )}
                                 </button>
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className={`font-semibold text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight text-[#2A241C] truncate transition-colors duration-150 group-hover/task:text-blue-600 ${t.completed ? 'line-through text-[#7A736B]' : ''}`}>
-                                      {t.title}
-                                    </span>
-                                    <span className="text-[10px] font-normal text-[#5C554E] px-2 py-0.5 rounded-full bg-[#F8ECC0]/50 border border-[#E0D19E]/50">
-                                      {t.category === 'reminder' ? (selectedLang === 'EN' ? 'Reminder' : 'Recordatorio') :
-                                       t.category === 'goal' ? (selectedLang === 'EN' ? 'Goal' : 'Meta') :
-                                       t.category === 'event' ? (selectedLang === 'EN' ? 'Event' : 'Evento') :
-                                       t.category === 'interest' ? (selectedLang === 'EN' ? 'Interest' : 'Interés') :
-                                       (selectedLang === 'EN' ? 'Personal Task' : 'Tarea Personal')}
+                                  <span className={`block font-semibold text-[12pt] sm:text-[13.5pt] leading-snug tracking-tight text-[#2A241C] truncate transition-colors duration-150 group-hover/task:text-blue-600 ${t.completed ? 'line-through text-[#7A736B]' : ''}`}>
+                                    {displayTitle}
+                                  </span>
+                                  <div className="flex items-center gap-2 flex-wrap mt-1">
+                                    {t.objective && (
+                                      <span className="text-[11pt] text-[#5C554E] leading-snug">{t.objective}</span>
+                                    )}
+                                    <span className="text-[11.5px] font-normal text-[#5C554E] px-2 py-0.5 rounded-full bg-[#F8ECC0]/50 border border-[#E0D19E]/50 shrink-0">
+                                      {categoryLabel}
                                     </span>
                                   </div>
-                                  {t.objective && (
-                                    <span className="text-xs text-[#5C554E] block mt-0.5 truncate">{t.objective}</span>
-                                  )}
                                 </div>
                               </div>
 
@@ -1723,11 +1884,11 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                     type="button"
                                     onClick={() => {
                                       const prompt = selectedLang === 'EN'
-                                        ? `[VOYAGER: Student selected their task "${t.title}". Guide them in practice.]`
-                                        : `[VOYAGER: El estudiante seleccionó su tarea "${t.title}". Guíale en la práctica.]`;
+                                        ? `[VOYAGER: Student selected their task "${displayTitle}". Guide them in practice.]`
+                                        : `[VOYAGER: El estudiante seleccionó su tarea "${displayTitle}". Guíale en la práctica.]`;
                                       handleLaunchTaskPractice({
                                         id: t.id,
-                                        title: t.title,
+                                        title: displayTitle,
                                         objective: t.objective,
                                         origin: 'student',
                                         isLessonTask: false,
@@ -1735,7 +1896,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                       });
                                     }}
                                     title={selectedLang === 'EN' ? 'Practice' : 'Practicar'}
-                                    aria-label={selectedLang === 'EN' ? `Practice: ${t.title}` : `Practicar: ${t.title}`}
+                                    aria-label={selectedLang === 'EN' ? `Practice: ${displayTitle}` : `Practicar: ${displayTitle}`}
                                     className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white hover:bg-blue-600 border-[1pt] border-black hover:border-blue-600 text-[#1A1816] hover:text-white flex items-center justify-center transition-colors active:scale-95 cursor-pointer shrink-0 outline-none focus:outline-none"
                                   >
                                     <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-current stroke-[2]" />
@@ -1746,12 +1907,14 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                   onClick={() => handleDeletePersonalTask(t.id)}
                                   className="p-1 inline-flex items-center justify-center text-[#8C827A] hover:text-[#EF4444] transition-colors cursor-pointer"
                                   title={selectedLang === 'EN' ? 'Delete task' : 'Eliminar tarea'}
+                                  aria-label={selectedLang === 'EN' ? 'Delete task' : 'Eliminar tarea'}
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <Trash2 className="w-7 h-7" />
                                 </button>
                               </div>
                             </div>
-                          ))}
+                          );
+                          })}
                       </div>
                     )}
 

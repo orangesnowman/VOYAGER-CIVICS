@@ -1665,6 +1665,8 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
  const [isPassportModeMenuOpen, setIsPassportModeMenuOpen] = useState(false);
  const [isConversationalMenuOpen, setIsConversationalMenuOpen] = useState(false);
  const [myLessonsMenuFilter, setMyLessonsMenuFilter] = useState<'all' | 'teacher' | 'voyager' | 'student'>('all');
+ const [isExplainingMyLessonsMenu, setIsExplainingMyLessonsMenu] = useState(false);
+ const myLessonsExplainTimerRef = useRef<number | null>(null);
  const [myLessonsMenuAssignments, setMyLessonsMenuAssignments] = useState<UnifiedAssignment[]>(DEMO_ASSIGNMENTS);
  const [myLessonsMenuActiveSaved, setMyLessonsMenuActiveSaved] = useState<any[]>(() => {
    if (typeof window === 'undefined') return [];
@@ -2188,6 +2190,54 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
       }
     }
   }, [isConnected, isPaused, connect, resume, sendText, stopPlayback, wsRef, selectedLang, scores, rightPanelTab]);
+
+  const handleExplainMyLessonsMenu = useCallback(() => {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    }
+
+    if (myLessonsExplainTimerRef.current !== null) {
+      window.clearTimeout(myLessonsExplainTimerRef.current);
+      myLessonsExplainTimerRef.current = null;
+    }
+
+    if (isExplainingMyLessonsMenu) {
+      stopPlayback();
+      setIsExplainingMyLessonsMenu(false);
+      return;
+    }
+
+    setIsExplainingMyLessonsMenu(true);
+    myLessonsExplainTimerRef.current = window.setTimeout(() => {
+      setIsExplainingMyLessonsMenu(false);
+      myLessonsExplainTimerRef.current = null;
+    }, 7000);
+
+    const prompt =
+      selectedLang === 'EN'
+        ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
+As USA Voyager, speak directly to the student in your warm, encouraging voice.
+Briefly introduce My Lessons (where they can filter lessons by All, Teacher, Voyager, or Student and click any row to practice right away) and warmly offer to create a custom lesson tailored to any topic or goal by voice (using \`create_custom_lesson\`).
+Keep your opening offer concise (2-3 sentences) and end by asking which lesson or topic they would like to practice today.
+MANDATORY: Speak aloud in your official Voyager voice only.`
+        : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
+Como USA Voyager, habla directamente al estudiante con tu voz oficial cálida y motivadora en español.
+Presenta brevemente Mis Lecciones (donde puede filtrar sus lecciones por Todas, Profe, Voyager o Estudiante y hacer clic en cualquier fila para practicar de inmediato) y ofrécete amablemente a crearle una lección personalizada por voz sobre cualquier tema o meta específica (usando \`create_custom_lesson\`).
+Mantén tu ofrecimiento claro y conciso (2-3 oraciones) y termina preguntando qué lección o tema le gustaría practicar hoy.
+MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
+
+    handleAskVoyager(prompt);
+  }, [isExplainingMyLessonsMenu, stopPlayback, selectedLang, handleAskVoyager]);
+
+  useEffect(() => {
+    return () => {
+      if (myLessonsExplainTimerRef.current !== null) {
+        window.clearTimeout(myLessonsExplainTimerRef.current);
+      }
+    };
+  }, []);
 
   // Real-time cross-card awareness: whenever ANY Index Card updates (membership plan switch,
   // accepted suggestion, started/completed lesson, custom class, calendar task, or private teacher request),
@@ -6004,12 +6054,38 @@ ${greetingPrompt}`;
     const filterOptions: Array<{
       id: 'all' | MenuLessonOrigin;
       label: string;
+      title: string;
       count: number;
+      Icon: React.ComponentType<{ className?: string }>;
     }> = [
-      { id: 'all', label: selectedLang === 'EN' ? 'All' : 'Todas', count: allMenuLessons.length },
-      { id: 'teacher', label: selectedLang === 'EN' ? 'Teacher' : 'Profe', count: teacherLessons.length },
-      { id: 'voyager', label: 'Voyager', count: voyagerLessons.length },
-      { id: 'student', label: selectedLang === 'EN' ? 'Student' : 'Estudiante', count: studentLessons.length },
+      {
+        id: 'all',
+        label: selectedLang === 'EN' ? 'All' : 'Todas',
+        title: selectedLang === 'EN' ? 'Show all lessons' : 'Mostrar todas las lecciones',
+        count: allMenuLessons.length,
+        Icon: LayoutGrid,
+      },
+      {
+        id: 'teacher',
+        label: selectedLang === 'EN' ? 'Teacher' : 'Profe',
+        title: selectedLang === 'EN' ? 'Filter lessons assigned by Teacher' : 'Filtrar lecciones asignadas por el Profe',
+        count: teacherLessons.length,
+        Icon: GraduationCap,
+      },
+      {
+        id: 'voyager',
+        label: 'Voyager',
+        title: selectedLang === 'EN' ? 'Filter lessons assigned by Voyager' : 'Filtrar lecciones asignadas por Voyager',
+        count: voyagerLessons.length,
+        Icon: Bot,
+      },
+      {
+        id: 'student',
+        label: selectedLang === 'EN' ? 'Student' : 'Estudiante',
+        title: selectedLang === 'EN' ? 'Filter lessons created by Student' : 'Filtrar lecciones creadas por el Estudiante',
+        count: studentLessons.length,
+        Icon: User,
+      },
     ];
 
     const handleLaunchMenuLesson = (entry: MenuLessonEntry) => {
@@ -6031,140 +6107,189 @@ ${greetingPrompt}`;
       setIsInputActionsMenuOpen(false);
     };
 
+    const visibleLessons = visibleSections.flatMap((section) => section.items);
+
     return (
       <div
-        className="absolute inset-0 z-[60] w-full h-full bg-[var(--passport-bg)] p-[var(--voyager-panel-gutter)] flex flex-col text-white text-left animate-fade-in overflow-hidden transition-colors duration-300"
+        className="absolute inset-0 z-[60] w-full h-full bg-[var(--passport-bg)] p-[var(--voyager-panel-gutter)] flex flex-col text-[#1F1A14] text-left animate-fade-in overflow-hidden transition-colors duration-300"
         style={passportCoverSurfaceStyle}
       >
         <div
-          className={`flex flex-col w-full h-full min-h-0 ${
-            isFullScreenMode ? 'max-w-2xl mx-auto pt-2 sm:pt-4' : ''
+          className={`flex flex-col w-full h-full min-h-0 bg-white rounded-[18px] sm:rounded-[22px] overflow-hidden ${
+            isFullScreenMode ? 'max-w-2xl mx-auto' : ''
           }`}
         >
-          {/* Header Title aligned to Passport top bar */}
-          <div className="h-[26px] sm:h-[32px] md:h-[36px] mb-3 pb-2.5 flex items-center justify-between border-b border-white/15 shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Folder className="w-4 h-4 sm:w-5 sm:h-5 text-[#E8B931] shrink-0" />
-              <span className="text-[16px] sm:text-[17px] font-semibold text-white tracking-wide truncate">
-                {selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}
-              </span>
+          {/* Top Header, Explainer & Origin Filter Band matching selected index-card grey */}
+          <div className="bg-[var(--index-card-bg)] px-4 sm:px-5 pt-4 sm:pt-5 pb-3.5 sm:pb-4 shrink-0 transition-colors duration-500 ease-out">
+            {/* Style A Header Title with interactive Voyager voice explanation */}
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-left min-w-0 flex-1">
+                <h3 className="text-sm sm:text-[15.5px] font-bold tracking-wider text-neutral-900 font-sans uppercase text-left">
+                  <button
+                    type="button"
+                    onClick={handleExplainMyLessonsMenu}
+                    title={
+                      selectedLang === 'EN'
+                        ? 'Click to hear Voyager explain My Lessons'
+                        : 'Haz clic para escuchar a Voyager explicar Mis Lecciones'
+                    }
+                    aria-label={
+                      selectedLang === 'EN'
+                        ? 'Click to hear Voyager explain My Lessons'
+                        : 'Haz clic para escuchar a Voyager explicar Mis Lecciones'
+                    }
+                    className={`group inline-flex items-center gap-2 text-left uppercase tracking-wider cursor-pointer transition-colors hover:text-blue-600 outline-none focus:outline-none ${
+                      isExplainingMyLessonsMenu ? 'text-blue-600' : ''
+                    }`}
+                  >
+                    <Volume2
+                      className={`w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 ${
+                        isExplainingMyLessonsMenu ? 'text-blue-600 animate-pulse' : 'text-current'
+                      }`}
+                    />
+                    <span className="truncate">{selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}</span>
+                  </button>
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsConversationalMenuOpen(false);
+                  setIsPassportModeMenuOpen(false);
+                  setIsInputActionsMenuOpen(false);
+                }}
+                aria-label={selectedLang === 'EN' ? 'Close My Lessons' : 'Cerrar Mis Lecciones'}
+                className="text-neutral-600 hover:text-black transition-colors cursor-pointer p-1 -mt-0.5 rounded-full hover:bg-black/10 outline-none focus:outline-none shrink-0"
+              >
+                <X className="w-4 h-4 sm:w-5 sm:h-5" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setIsConversationalMenuOpen(false);
-                setIsPassportModeMenuOpen(false);
-                setIsInputActionsMenuOpen(false);
-              }}
-              aria-label={selectedLang === 'EN' ? 'Close My Lessons' : 'Cerrar Mis Lecciones'}
-              className="text-white/70 hover:text-white transition-colors cursor-pointer p-1.5 rounded-full hover:bg-white/10 outline-none focus:outline-none"
+
+            {/* Style A Explainer Sentence */}
+            <p className="mt-1 mb-3 text-[12pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left">
+              {selectedLang === 'EN'
+                ? 'Select an assigned or personal lesson to practice with Voyager.'
+                : 'Selecciona una lección asignada o creada por ti para practicar con Voyager.'}
+            </p>
+
+            {/* Origin Filter Bar matching the circular-icon navigation style on the right */}
+            <div
+              role="group"
+              aria-label={selectedLang === 'EN' ? 'Filter lessons by creator' : 'Filtrar lecciones por creador'}
+              className="flex flex-wrap items-center gap-x-2.5 sm:gap-x-3.5 gap-y-2 text-xs sm:text-[12.5px]"
             >
-              <X className="w-4 h-4 sm:w-5 sm:h-5" />
-            </button>
+              {filterOptions.map(({ id, label, title, Icon }) => {
+                const isSelected = myLessonsMenuFilter === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setMyLessonsMenuFilter(id)}
+                    aria-pressed={isSelected}
+                    title={title}
+                    className={`group/origin inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer transition-colors leading-none text-black outline-none focus:outline-none ${
+                      isSelected ? 'font-semibold' : 'font-normal'
+                    }`}
+                  >
+                    <span
+                      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 transition-colors duration-200 ${
+                        isSelected
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white text-[#1F1A14] group-hover/origin:bg-blue-600 group-hover/origin:text-white'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 stroke-[2]" />
+                    </span>
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Origin Filter Bar: All / Teacher / Voyager / Student */}
-          <div className="flex items-center gap-1.5 mb-3 pb-3 border-b border-white/15 shrink-0">
-            {filterOptions.map((opt) => {
-              const isActive = myLessonsMenuFilter === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setMyLessonsMenuFilter(opt.id)}
-                  className={`flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer outline-none focus:outline-none ${
-                    isActive
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-300 hover:text-blue-400 hover:bg-white/5'
-                  }`}
-                >
-                  <span className="truncate">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          {/* Full-Bleed Continuous Lessons List expanding edge-to-edge */}
+          <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+            {visibleLessons.length === 0 ? (
+              <div className="w-full bg-white px-4 sm:px-5 py-6">
+                <p className="text-[10pt] text-neutral-500">
+                  {selectedLang === 'EN' ? 'No lessons in this group yet.' : 'Aún no hay lecciones en esta sección.'}
+                </p>
+              </div>
+            ) : (
+              <div className="w-full">
+                {visibleLessons.map((entry, index) => {
+                  const isCurrentLesson =
+                    activeGuidedLesson &&
+                    (activeGuidedLesson.id === entry.lessonId ||
+                      activeGuidedLesson.assignmentId === entry.id);
 
-          {/* Full-Height Lessons List grouped by Origin */}
-          <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto pr-1 custom-scrollbar">
-            {visibleSections.map((section) => (
-              <div key={section.origin} className="flex flex-col gap-1">
-                <div className="flex items-center justify-between px-2 py-1 text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider">
-                  <span className="inline-flex items-center gap-1.5">
-                    {section.icon}
-                    <span>{section.label}</span>
-                  </span>
-                  <span className="text-[10.5px] font-normal text-slate-400">{section.items.length}</span>
-                </div>
-
-                {section.items.length === 0 ? (
-                  <p className="px-2.5 py-2 text-[12px] text-slate-400">
-                    {selectedLang === 'EN' ? 'No lessons in this group yet.' : 'Aún no hay lecciones en esta sección.'}
-                  </p>
-                ) : (
-                  section.items.map((entry) => {
-                    const isCurrentLesson =
-                      activeGuidedLesson &&
-                      (activeGuidedLesson.id === entry.lessonId ||
-                        activeGuidedLesson.assignmentId === entry.id);
-
-                    return (
-                      <button
-                        key={`${entry.origin}-${entry.id}`}
-                        type="button"
-                        onClick={() => handleLaunchMenuLesson(entry)}
-                        className={`w-full flex items-start gap-3 px-2.5 py-2.5 rounded-xl text-left transition-colors duration-150 cursor-pointer group outline-none focus:outline-none ${
-                          isCurrentLesson
-                            ? 'bg-blue-600/25 text-blue-300'
-                            : 'bg-transparent text-slate-200 hover:bg-white/5'
-                        }`}
-                      >
+                  return (
+                    <button
+                      key={`${entry.origin}-${entry.id}`}
+                      type="button"
+                      onClick={() => handleLaunchMenuLesson(entry)}
+                      className={`w-full px-4 sm:px-5 py-3 sm:py-3.5 rounded-none text-left transition-all duration-150 cursor-pointer group/lesson outline-none focus:outline-none hover:shadow-[inset_0_0_0_1.5px_#000000] ${
+                        index % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
+                      }`}
+                    >
+                      {/* Top Row: Lesson Title on left + Tabular Progress Percentage (or green checkmark if completed) on right */}
+                      <div className="flex items-start justify-between gap-2 w-full">
                         <span
-                          className={`mt-0.5 shrink-0 transition-colors ${
-                            entry.isCompleted
-                              ? 'text-emerald-400'
-                              : isCurrentLesson
-                                ? 'text-blue-400'
-                                : 'text-slate-400 group-hover:text-blue-400'
+                          className={`text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight flex-1 min-w-0 truncate font-semibold transition-colors duration-150 group-hover/lesson:text-blue-600 ${
+                            isCurrentLesson ? 'text-blue-600' : 'text-[#2A241C]'
                           }`}
                         >
-                          {entry.isCompleted ? (
-                            <CheckCircle2 className="w-4 h-4" />
-                          ) : entry.origin === 'teacher' ? (
-                            <GraduationCap className="w-4 h-4" />
-                          ) : entry.origin === 'voyager' ? (
-                            <Bot className="w-4 h-4" />
-                          ) : (
-                            <User className="w-4 h-4" />
-                          )}
+                          {entry.title}
                         </span>
-                        <div className="min-w-0 flex-1">
-                          <div
-                            className={`text-[13px] leading-snug truncate transition-colors ${
-                              isCurrentLesson
-                                ? 'text-blue-300 font-semibold'
-                                : 'text-slate-100 group-hover:text-blue-400 font-medium'
+                        {entry.isCompleted ? (
+                          <span
+                            className="w-[18px] h-[18px] rounded-full bg-emerald-600 inline-flex items-center justify-center shrink-0 ml-2 mt-0.5"
+                            title={selectedLang === 'EN' ? 'Completed (100%)' : 'Completada (100%)'}
+                            aria-label={selectedLang === 'EN' ? 'Completed' : 'Completada'}
+                          >
+                            <Check className="w-3 h-3 text-white stroke-[3]" />
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-[9.25pt] sm:text-[10pt] font-normal font-sans tabular-nums shrink-0 ml-2 ${
+                              isCurrentLesson ? 'text-blue-600' : 'text-black'
                             }`}
                           >
-                            {entry.title}
-                          </div>
-                          <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400">
-                            <span>{entry.level}</span>
-                            <span>·</span>
-                            <span>{entry.progressPercentage}%</span>
-                            {entry.origin === 'teacher' && entry.teacherName && (
-                              <>
-                                <span>·</span>
-                                <span className="truncate">{entry.teacherName}</span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })
-                )}
+                            {entry.progressPercentage}%
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Second Row: Origin Icon + CEFR Level + Teacher Name */}
+                      <div className="mt-1.5 flex items-center gap-2 text-[11pt] sm:text-[11.5pt] text-neutral-600 min-w-0">
+                        <span
+                          className={`inline-flex items-center shrink-0 transition-colors ${
+                            isCurrentLesson
+                              ? 'text-blue-600'
+                              : 'text-[#1F1A14] group-hover/lesson:text-blue-600'
+                          }`}
+                        >
+                          {entry.origin === 'teacher' ? (
+                            <GraduationCap className="w-[18px] h-[18px]" />
+                          ) : entry.origin === 'voyager' ? (
+                            <Bot className="w-[18px] h-[18px]" />
+                          ) : (
+                            <User className="w-[18px] h-[18px]" />
+                          )}
+                        </span>
+                        <span className="shrink-0 font-normal">{entry.level}</span>
+                        {entry.origin === 'teacher' && entry.teacherName && (
+                          <>
+                            <span className="text-neutral-400">·</span>
+                            <span className="truncate font-normal">{entry.teacherName}</span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
-            ))}
+            )}
           </div>
         </div>
       </div>
@@ -6276,6 +6401,9 @@ ${greetingPrompt}`;
   const scrollToProfileSection = useCallback((sectionId: string) => {
     if (roadmapSubTab !== 'welcome') {
       setRoadmapSubTab('welcome');
+    }
+    if (sectionId === 'voyager-activity-calendar-section') {
+      window.dispatchEvent(new Event('voyager_calendar_entered'));
     }
     setTimeout(() => {
       const el = document.getElementById(sectionId);
@@ -6845,7 +6973,7 @@ ${greetingPrompt}`;
   </div>
 
  {/* Column 2 (Right Panel): The Cover Page (White layout) */}
- <div className={`md:col-span-1 ${!hasClickedConnect ? 'bg-white' : rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#D1D5DB]') : 'bg-[#0D224A]'} rounded-none md:rounded-[32px] flex flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-[100dvh] md:h-full min-h-0 transition-colors duration-300`}>
+ <div className={`md:col-span-1 ${!hasClickedConnect ? 'bg-white' : rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F2F2F2]') : 'bg-[#0D224A]'} rounded-none md:rounded-[32px] flex flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-[100dvh] md:h-full min-h-0 transition-colors duration-300`}>
  {!hasClickedConnect ? (
  /* Disconnected Landing Screen inside the Cover */
  <>
@@ -6924,7 +7052,7 @@ ${greetingPrompt}`;
  <div className="w-full h-full flex flex-col overflow-hidden bg-transparent relative">
  {/* Header / Tabs */}
  {/* Top Header with Hamburger Button — aligned to shared --voyager-panel-gutter and Passport upper horizontal axis */}
-  <div className={`w-full ${rightPanelTab === "lessons" ? "bg-black text-white border-b border-zinc-800/80" : (rightPanelTab === "chat" ? (isDarkMode ? "bg-[#0F172A] text-white" : "bg-[#D1D5DB] text-black") : "bg-white text-black")} ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? `pt-[var(--voyager-panel-gutter)] pb-4 sm:pb-5` : `pt-[var(--voyager-panel-gutter)] ${rightPanelTab === "civics" ? "pb-3 sm:pb-4" : "pb-2 sm:pb-2.5"}`} px-[var(--voyager-panel-gutter)] flex ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? "items-start" : "items-center"} justify-between gap-3 sm:gap-4 sticky top-0 z-50 flex-shrink-0 relative transition-colors duration-300`}>
+  <div className={`w-full ${rightPanelTab === "lessons" ? "bg-black text-white border-b border-zinc-800/80" : (rightPanelTab === "chat" ? (isDarkMode ? "bg-[#0F172A] text-white" : "bg-[#F2F2F2] text-black") : "bg-white text-black")} ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? `pt-[var(--voyager-panel-gutter)] pb-4 sm:pb-5` : `pt-[var(--voyager-panel-gutter)] ${rightPanelTab === "civics" ? "pb-3 sm:pb-4" : "pb-2 sm:pb-2.5"}`} px-[var(--voyager-panel-gutter)] flex ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? "items-start" : "items-center"} justify-between gap-3 sm:gap-4 sticky top-0 z-50 flex-shrink-0 relative transition-colors duration-300`}>
     {/* Left: Hamburger Toggle Button */}
     <div className="flex items-center gap-2 sm:gap-2.5 z-20 shrink-0 h-[26px] sm:h-[32px] md:h-[36px]">
       <button
@@ -7020,7 +7148,7 @@ ${greetingPrompt}`;
                       className={`h-full transition-all duration-500 rounded-full ${
                         displayProgressPct >= 100
                           ? (isDarkMode ? 'bg-emerald-400' : 'bg-emerald-500')
-                          : 'bg-[#F5C518]'
+                          : (isDarkMode ? 'bg-[#FACC15]' : 'bg-[#B87333]')
                       }`}
                       style={{ width: `${displayProgressPct}%` }}
                     />
@@ -7377,7 +7505,7 @@ ${greetingPrompt}`;
  ) : (
  <div className={`flex-grow h-full w-full flex flex-col overflow-hidden ${
    rightPanelTab === 'lessons' ? 'p-0' : 'pt-1 px-[var(--voyager-panel-gutter)] pb-[var(--voyager-panel-gutter)]'
- } min-h-0 ${rightPanelTab === 'lessons' ? 'bg-[#000000]' : (rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#D1D5DB]') : 'bg-white')} transition-colors duration-300`}>
+ } min-h-0 ${rightPanelTab === 'lessons' ? 'bg-[#000000]' : (rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F2F2F2]') : 'bg-white')} transition-colors duration-300`}>
  {/* Old sub-header bar has been removed */}
           {(!hasInteracted && hasClickedConnect && rightPanelTab === 'home' && onboardingStep > 0) ? (
  <div className="flex-grow flex flex-col justify-center items-center overflow-y-auto p-4 md:p-6 tab-content-area h-full select-none">
@@ -8294,7 +8422,7 @@ ${greetingPrompt}`;
           </div>
           
    ) : rightPanelTab === 'chat' ? (
- <div className={`flex-grow flex flex-col overflow-hidden h-full ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#D1D5DB]'} transition-colors duration-300`}>
+ <div className={`flex-grow flex flex-col overflow-hidden h-full ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F2F2F2]'} transition-colors duration-300`}>
 
   {/* Loaded Bookmarked Free-Chat Header (non-lesson chats only) */}
   {!isLiveVoiceActive && !activeGuidedLesson && currentBookmarkedChatId && (
@@ -8343,7 +8471,7 @@ ${greetingPrompt}`;
   )}
 
   <div 
-    className={`flex-1 px-1 sm:px-2 pt-1 pb-2 tab-content-area overflow-y-auto min-h-0 transition-colors duration-300 ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#D1D5DB]'}`}
+    className={`flex-1 px-1 sm:px-2 pt-1 pb-2 tab-content-area overflow-y-auto min-h-0 transition-colors duration-300 ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F2F2F2]'}`}
     style={!isLiveVoiceActive ? {
       WebkitMaskImage: 'linear-gradient(to bottom, transparent 0px, black 16px, black calc(100% - 16px), transparent 100%)',
       maskImage: 'linear-gradient(to bottom, transparent 0px, black 16px, black calc(100% - 16px), transparent 100%)'
@@ -8866,10 +8994,10 @@ ${greetingPrompt}`;
                     if (parts.length >= 2) {
                       return (
                         <>
-                          <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '11pt' }} className={`${isDarkMode ? "text-slate-300" : "text-slate-800"} font-normal text-[11pt] leading-snug`}>
+                          <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 600, fontSize: '11pt' }} className={`${isDarkMode ? "text-slate-300" : "text-slate-800"} font-semibold text-[11pt] leading-snug`}>
                             {renderChatMarkdown(parts[0], isDarkMode, isUser)}
                           </div>
-                          <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '11pt' }} className={`chat-message-english font-normal text-[11pt] leading-snug mt-2 ${isDarkMode ? "text-slate-400" : "text-slate-600"} font-normal`}>
+                          <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 600, fontSize: '11pt' }} className={`chat-message-english font-semibold text-[11pt] leading-snug mt-2 ${isDarkMode ? "text-slate-400" : "text-slate-600"}`}>
                             {renderChatMarkdown(parts.slice(1).join(" / "), isDarkMode, isUser)}
                           </div>
                         </>
@@ -8877,7 +9005,7 @@ ${greetingPrompt}`;
                     }
                   }
                   return (
-                    <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '11pt' }} className={`${isUser ? (isDarkMode ? "text-white" : "text-slate-900") : (isDarkMode ? "text-slate-300" : "text-slate-800")} font-normal text-[11pt] leading-snug`}>
+                    <div style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 600, fontSize: '11pt' }} className={`${isUser ? (isDarkMode ? "text-white" : "text-slate-900") : (isDarkMode ? "text-slate-300" : "text-slate-800")} font-semibold text-[11pt] leading-snug`}>
                       {renderChatMarkdown(cleanedText, isDarkMode, isUser)}
                     </div>
                   );
@@ -8937,7 +9065,7 @@ ${greetingPrompt}`;
               )}
 
               {!isUser && (
-                <div className={`flex items-center justify-start gap-2.5 mt-2 ${isDarkMode ? "text-slate-400" : "text-slate-500"} select-none`}>
+                <div className={`flex items-center justify-start gap-2.5 mt-2 ${isDarkMode ? "text-slate-300" : "text-black"} select-none`}>
                   <button
                     type="button"
                     onClick={() => {
@@ -8946,7 +9074,7 @@ ${greetingPrompt}`;
                       );
                     }}
                     title={selectedLang === "EN" ? "Helpful" : "Útil"}
-                    className={`hover:text-slate-200 transition-colors cursor-pointer ${msg.feedback === "up" ? "text-slate-200" : ""}`}
+                    className={`${isDarkMode ? "hover:text-white" : "hover:text-blue-600"} transition-colors cursor-pointer ${msg.feedback === "up" ? (isDarkMode ? "text-blue-400" : "text-blue-600") : ""}`}
                   >
                     <ThumbsUp className="w-3.5 h-3.5" />
                   </button>
@@ -8958,7 +9086,7 @@ ${greetingPrompt}`;
                       );
                     }}
                     title={selectedLang === "EN" ? "Not helpful" : "No útil"}
-                    className={`hover:text-slate-200 transition-colors cursor-pointer ${msg.feedback === "down" ? "text-rose-500" : ""}`}
+                    className={`${isDarkMode ? "hover:text-white" : "hover:text-blue-600"} transition-colors cursor-pointer ${msg.feedback === "down" ? "text-rose-500" : ""}`}
                   >
                     <ThumbsDown className="w-3.5 h-3.5" />
                   </button>
@@ -8969,7 +9097,7 @@ ${greetingPrompt}`;
                       if (navigator.clipboard) navigator.clipboard.writeText(cleanText);
                     }}
                     title={selectedLang === "EN" ? "Copy" : "Copiar"}
-                    className="hover:text-slate-200 transition-colors cursor-pointer"
+                    className={`${isDarkMode ? "hover:text-white" : "hover:text-blue-600"} transition-colors cursor-pointer`}
                   >
                     <Copy className="w-3.5 h-3.5" />
                   </button>
@@ -8980,7 +9108,7 @@ ${greetingPrompt}`;
                       speakText(cleanText);
                     }}
                     title={selectedLang === "EN" ? "Read aloud" : "Leer en voz alta"}
-                    className="hover:text-slate-200 transition-colors cursor-pointer"
+                    className={`${isDarkMode ? "hover:text-white" : "hover:text-blue-600"} transition-colors cursor-pointer`}
                   >
                     <Volume2 className="w-3.5 h-3.5" />
                   </button>
@@ -8988,7 +9116,7 @@ ${greetingPrompt}`;
                     type="button"
                     onClick={handleBookmarkChat}
                     title={selectedLang === "EN" ? "Bookmark Chat" : "Guardar Conversación"}
-                    className="hover:text-slate-200 transition-colors cursor-pointer"
+                    className={`${isDarkMode ? "hover:text-white" : "hover:text-blue-600"} transition-colors cursor-pointer`}
                   >
                     <MessageSquarePlus className="w-3.5 h-3.5" />
                   </button>
@@ -9006,14 +9134,14 @@ ${greetingPrompt}`;
               )}
 
               {isUser && (
-                <div className={`flex items-center justify-end gap-2.5 mt-2 ${isDarkMode ? "text-slate-300" : "text-slate-600"} select-none`}>
+                <div className={`flex items-center justify-end gap-2.5 mt-2 ${isDarkMode ? "text-slate-300" : "text-black"} select-none`}>
                   <button
                     type="button"
                     onClick={() => {
                       if (navigator.clipboard) navigator.clipboard.writeText(msg.text);
                     }}
                     title={selectedLang === "EN" ? "Copy" : "Copiar"}
-                    className={isDarkMode ? "text-slate-300 hover:text-white transition-colors cursor-pointer" : "text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"}
+                    className={isDarkMode ? "text-slate-300 hover:text-white transition-colors cursor-pointer" : "text-black hover:text-blue-600 transition-colors cursor-pointer"}
                   >
                     <Copy className="w-3.5 h-3.5" />
                   </button>
@@ -9021,7 +9149,7 @@ ${greetingPrompt}`;
                     type="button"
                     onClick={handleBookmarkChat}
                     title={selectedLang === "EN" ? "Bookmark Chat" : "Guardar Conversación"}
-                    className={isDarkMode ? "text-slate-300 hover:text-white transition-colors cursor-pointer" : "text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"}
+                    className={isDarkMode ? "text-slate-300 hover:text-white transition-colors cursor-pointer" : "text-black hover:text-blue-600 transition-colors cursor-pointer"}
                   >
                     <MessageSquarePlus className="w-3.5 h-3.5" />
                   </button>

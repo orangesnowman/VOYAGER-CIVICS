@@ -12,6 +12,7 @@ export interface UnifiedLessonDetailCardProps {
   backLabel: string;
   onBack: () => void;
   lessonId: string;
+  imageUrl?: string;
   title: string;
   level: string;
   category: string;
@@ -65,6 +66,7 @@ export const UnifiedLessonDetailCard: React.FC<UnifiedLessonDetailCardProps> = (
   backLabel,
   onBack,
   lessonId,
+  imageUrl,
   title,
   level,
   category,
@@ -175,6 +177,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
               lessonId={lessonId}
               title={title}
               category={category}
+              imageUrl={imageUrl}
               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
             />
           </button>

@@ -1971,7 +1971,7 @@ USA Voyager`,
             />
             <span>{selectedLang === 'EN' ? 'Messaging' : 'Mensajería'}</span>
           </button>
-          <p className="mt-1 text-[11pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left">
+          <p className="mt-1 text-[12pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left">
             {selectedLang === 'EN'
               ? 'Read messages, feedback, and study materials from your teacher, your group, and Voyager, or send a direct reply.'
               : 'Revisa mensajes, comentarios y materiales de tu profesor, tu grupo y Voyager, o envía una respuesta directa.'}
@@ -2208,7 +2208,9 @@ USA Voyager`,
                   </button>
 
                   {/* Full-Page Expand / Collapse Button */}
-                  {renderFullPageToggleButton()}
+                  <div className="ml-2.5 flex items-center shrink-0">
+                    {renderFullPageToggleButton()}
+                  </div>
                 </div>
               </>
             )}
@@ -3196,8 +3198,8 @@ USA Voyager`,
                               </span>
                             </div>
 
-                            {/* Right Date in DD/MM/YY format matching secondary metadata across other index cards */}
-                            <span className="text-[9.25pt] sm:text-[10pt] font-normal font-sans text-black tabular-nums shrink-0 ml-2">
+                            {/* Right Date in DD/MM/YY format (+1pt) */}
+                            <span className="text-[10.25pt] sm:text-[11pt] font-normal font-sans text-black tabular-nums shrink-0 ml-2">
                               {msg.date}
                             </span>
                           </div>

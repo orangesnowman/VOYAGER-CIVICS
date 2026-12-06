@@ -34,8 +34,42 @@ interface LessonClassIconProps {
   lessonId?: string;
   title?: string;
   category?: string;
+  imageUrl?: string;
   className?: string;
 }
+
+export const ALL_LESSON_ILLUSTRATION_POOL: string[] = [
+  classCareerInterviewImg,
+  classSalaryOfficeImg,
+  classTeamPresentationImg,
+  classBroadcastRadioImg,
+  classAccentHeadphonesImg,
+  classCadenceReelImg,
+  classTechLabImg,
+  classFlightDeskImg,
+  classAirportAviationImg,
+  classClassicDinerImg,
+  classAmericanHomeImg,
+  classHistoricBankImg,
+  classSchoolDeskImg,
+  classCivicsCourthouseImg,
+  classConstitutionScrollImg,
+  classNaturalizationHallImg,
+  classHealthcarePharmacyImg,
+  classUrgentCareImg,
+  podiumStageImg,
+  turntableWindowImg,
+  rotaryDeskImg,
+  coffeeCounterImg,
+  bookstoreTableImg,
+  executiveDeskImg,
+  hotelBellImg,
+  cameraPostcardsImg,
+  compassTableImg,
+  stopwatchBenchImg,
+  roadmapDashboardImg,
+  baseballBleacherImg,
+];
 
 const EXACT_LESSON_ILLUSTRATIONS: Record<string, string> = {
   'cat-job-interview': classCareerInterviewImg,
@@ -284,6 +318,47 @@ export function getLessonIllustrationUrl(
   return classCareerInterviewImg;
 }
 
+function hashStringDeterministic(str: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash);
+}
+
+/**
+ * Resolves illustration URLs for a list of classes while guaranteeing that no
+ * two classes share the same image (until all 30 unique illustrations are used).
+ */
+export function resolveUniqueLessonIllustrationUrls(
+  entries: Array<{ id: string; lessonId?: string; title?: string; category?: string }>
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  const usedUrls = new Set<string>();
+
+  for (const entry of entries) {
+    const preferred = getLessonIllustrationUrl(entry.lessonId, entry.title, entry.category);
+    if (!usedUrls.has(preferred)) {
+      result[entry.id] = preferred;
+      usedUrls.add(preferred);
+      continue;
+    }
+
+    const unusedPool = ALL_LESSON_ILLUSTRATION_POOL.filter((url) => !usedUrls.has(url));
+    if (unusedPool.length > 0) {
+      const seed = hashStringDeterministic(`${entry.id}|${entry.lessonId || ''}|${entry.title || ''}`);
+      const chosen = unusedPool[seed % unusedPool.length];
+      result[entry.id] = chosen;
+      usedUrls.add(chosen);
+    } else {
+      result[entry.id] = preferred;
+    }
+  }
+
+  return result;
+}
+
 /**
  * Vintage Americana circular medallion illustration representing each USA Voyager class/lesson topic.
  */
@@ -291,9 +366,10 @@ export const LessonClassIcon: React.FC<LessonClassIconProps> = ({
   lessonId = '',
   title = '',
   category = '',
+  imageUrl,
   className = 'w-full h-full object-cover',
 }) => {
-  const src = getLessonIllustrationUrl(lessonId, title, category);
+  const src = imageUrl || getLessonIllustrationUrl(lessonId, title, category);
 
   return (
     <img

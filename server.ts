@@ -1460,19 +1460,27 @@ CRITICAL RULES:
       const secretKey = process.env.STRIPE_SECRET_KEY;
       if (secretKey) {
         try {
-          const { default: Stripe } = await import("stripe");
-          const stripe = new Stripe(secretKey, { apiVersion: "2025-02-24.acacia" as any });
-          const paymentIntent = await stripe.paymentIntents.create({
-            amount: numericAmount,
-            currency: safeCurrency,
-            description: safeDescription || "USA Voyager Membership",
-            receipt_email: safeCustomerEmail || undefined,
-            metadata: {
-              customerName: safeCustomerName,
-              optionType: safeOptionType,
-              provider: "USA Voyager"
-            }
+          const form = new URLSearchParams();
+          form.set("amount", String(numericAmount));
+          form.set("currency", safeCurrency);
+          form.set("description", safeDescription || "USA Voyager Membership");
+          if (safeCustomerEmail) form.set("receipt_email", safeCustomerEmail);
+          form.set("metadata[customerName]", safeCustomerName);
+          form.set("metadata[optionType]", safeOptionType);
+          form.set("metadata[provider]", "USA Voyager");
+
+          const stripeRes = await fetch("https://api.stripe.com/v1/payment_intents", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${secretKey}`,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: form.toString(),
           });
+          const paymentIntent: any = await stripeRes.json();
+          if (!stripeRes.ok || !paymentIntent?.id) {
+            throw new Error(paymentIntent?.error?.message || `Stripe HTTP ${stripeRes.status}`);
+          }
 
           logToFile(`Created Stripe PaymentIntent: ${paymentIntent.id} for $${numericAmount / 100}`);
           res.json({

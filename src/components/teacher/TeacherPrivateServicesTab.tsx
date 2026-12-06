@@ -963,7 +963,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                 cy="50"
                                 r={ringRadius}
                                 fill="transparent"
-                                stroke="#D4D4D4"
+                                stroke="#000000"
                                 strokeWidth={ringStroke}
                               />
                               {yellowLen > 0 && (
@@ -996,7 +996,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                               )}
                             </svg>
 
-                            {/* Centered Percentage, Scheduled Hours & Editable Goal Hours inside Graph */}
+                            {/* Centered Percentage & Scheduled Hours inside Graph */}
                             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-4 text-center">
                               <span
                                 className={`${pctFontSize} font-bold font-sans tracking-tight leading-none tabular-nums ${
@@ -1006,67 +1006,20 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                 {scheduleMetrics.percentage}%
                               </span>
                               <span
-                                className={`text-[11px] font-semibold font-sans leading-none tabular-nums ${
+                                className={`text-[12px] font-semibold font-sans leading-none tabular-nums ${
                                   scheduleMetrics.isOverGoal ? 'text-red-600' : 'text-neutral-700'
                                 }`}
                               >
                                 {scheduledLabel}
                               </span>
-                              <div className="flex items-center justify-center gap-1 mt-0.5">
-                                <span className="text-[10px] font-medium text-neutral-500 leading-none">
-                                  Meta
-                                </span>
-                                {typeof onChangeWeeklyStudyHours === 'function' ? (
-                                  <div className="w-[24px] h-[24px] sm:w-[26px] sm:h-[26px] rounded-full border-[1.5px] border-black bg-white hover:bg-amber-50 focus-within:bg-amber-50 focus-within:ring-2 focus-within:ring-amber-400/70 flex items-center justify-center transition-colors shrink-0">
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      pattern="[0-9]*"
-                                      maxLength={2}
-                                      value={studyHoursInput}
-                                      onChange={(e) => {
-                                        const digitsOnly = e.target.value.replace(/[^0-9]/g, '');
-                                        setStudyHoursInput(digitsOnly);
-                                        const parsed = parseInt(digitsOnly, 10);
-                                        if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 40) {
-                                          onChangeWeeklyStudyHours(parsed);
-                                        }
-                                      }}
-                                      onBlur={() => {
-                                        const parsed = parseInt(studyHoursInput, 10);
-                                        const fallback = weeklyStudyHours ?? 5;
-                                        commitStudyHours(Number.isNaN(parsed) ? fallback : parsed);
-                                      }}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                          (e.currentTarget as HTMLInputElement).blur();
-                                        }
-                                      }}
-                                      title={
-                                        isEn
-                                          ? 'Weekly study hours (1–40)'
-                                          : 'Horas de estudio por semana (1–40)'
-                                      }
-                                      aria-label={isEn ? 'Weekly study hours' : 'Horas de estudio por semana'}
-                                      className="w-full bg-transparent border-0 p-0 m-0 text-center text-[12px] sm:text-[13px] font-bold text-neutral-900 font-sans [font-variant-numeric:lining-nums_tabular-nums] leading-none focus:outline-none"
-                                    />
-                                  </div>
-                                ) : (
-                                  <span className="text-[11px] font-bold text-neutral-900 tabular-nums leading-none">
-                                    {scheduleMetrics.weeklyGoalHours}
-                                  </span>
-                                )}
-                                <span className="text-[10px] font-medium text-neutral-500 leading-none">
-                                  hrs
-                                </span>
-                              </div>
                             </div>
                           </div>
                         </div>
 
-                        {/* Right 2-Column Span: Week Range Selector at Top + Live Spanish Warning / Status */}
+                        {/* Right 2-Column Span: Week Range Selector + Goal Hours Stat at Top + Status */}
                         <div className="flex flex-col justify-center items-start space-y-2.5 min-w-0 text-left">
-                          <div className="flex items-center justify-start relative" ref={miniCalContainerRef}>
+                          <div className="flex flex-wrap items-center justify-start gap-2.5 sm:gap-3">
+                            <div className="flex items-center justify-start relative" ref={miniCalContainerRef}>
                             <button
                               type="button"
                               onClick={() => {
@@ -1233,6 +1186,57 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                 </div>
                               );
                             })()}
+                            </div>
+
+                            {/* Weekly Study Goal Stat moved alongside Date Range */}
+                            <div className="inline-flex items-center gap-1.5 shrink-0">
+                              <span className="text-[11.5px] sm:text-[12.5px] font-medium text-neutral-700 leading-none">
+                                {isEn ? 'Goal' : 'Meta'}
+                              </span>
+                              {typeof onChangeWeeklyStudyHours === 'function' ? (
+                                <div className="w-[26px] h-[26px] sm:w-[28px] sm:h-[28px] rounded-full border-[1.5px] border-black bg-white hover:bg-amber-50 focus-within:bg-amber-50 focus-within:ring-2 focus-within:ring-amber-400/70 flex items-center justify-center transition-colors shrink-0">
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    pattern="[0-9]*"
+                                    maxLength={2}
+                                    value={studyHoursInput}
+                                    onChange={(e) => {
+                                      const digitsOnly = e.target.value.replace(/[^0-9]/g, '');
+                                      setStudyHoursInput(digitsOnly);
+                                      const parsed = parseInt(digitsOnly, 10);
+                                      if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 40) {
+                                        onChangeWeeklyStudyHours(parsed);
+                                      }
+                                    }}
+                                    onBlur={() => {
+                                      const parsed = parseInt(studyHoursInput, 10);
+                                      const fallback = weeklyStudyHours ?? 5;
+                                      commitStudyHours(Number.isNaN(parsed) ? fallback : parsed);
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        (e.currentTarget as HTMLInputElement).blur();
+                                      }
+                                    }}
+                                    title={
+                                      isEn
+                                        ? 'Weekly study hours (1–40)'
+                                        : 'Horas de estudio por semana (1–40)'
+                                    }
+                                    aria-label={isEn ? 'Weekly study hours' : 'Horas de estudio por semana'}
+                                    className="w-full bg-transparent border-0 p-0 m-0 text-center text-[12px] sm:text-[13px] font-bold text-neutral-900 font-sans [font-variant-numeric:lining-nums_tabular-nums] leading-none focus:outline-none"
+                                  />
+                                </div>
+                              ) : (
+                                <span className="text-[12px] sm:text-[13px] font-bold text-neutral-900 tabular-nums leading-none">
+                                  {scheduleMetrics.weeklyGoalHours}
+                                </span>
+                              )}
+                              <span className="text-[11.5px] sm:text-[12.5px] font-medium text-neutral-700 leading-none">
+                                hrs
+                              </span>
+                            </div>
                           </div>
 
                           {scheduleMetrics.overGoalWarningEs ? (

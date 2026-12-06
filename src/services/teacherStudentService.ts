@@ -914,3 +914,64 @@ export async function updateUnifiedAssignmentStatus(
 
   return true;
 }
+
+export async function updateUnifiedAssignmentTitle(
+  assignment: UnifiedAssignment,
+  newTitle: string
+): Promise<boolean> {
+  const cleanedTitle = newTitle.trim();
+  if (!cleanedTitle) return false;
+
+  if (typeof window !== 'undefined') {
+    try {
+      const cached = localStorage.getItem('voyager_demo_assignments_state');
+      const currentList: UnifiedAssignment[] = cached ? JSON.parse(cached) : [...DEMO_ASSIGNMENTS];
+      const updated = currentList.map((a) =>
+        a.id === assignment.id ? { ...a, title: cleanedTitle } : a
+      );
+      localStorage.setItem('voyager_demo_assignments_state', JSON.stringify(updated));
+    } catch (e) {
+      console.error('Failed to rename local assignment:', e);
+    }
+  }
+
+  if (db && !isFirestoreQuotaExceeded() && assignment.id && !assignment.id.startsWith('demo-')) {
+    try {
+      const docRef = doc(db, 'homework', assignment.id);
+      await updateDoc(docRef, {
+        title: cleanedTitle,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreWriteError(err, 'rename assignment');
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('voyager_assignments_updated'));
+  }
+
+  return true;
+}
+
+export async function deleteUnifiedAssignment(
+  assignment: UnifiedAssignment
+): Promise<boolean> {
+  if (typeof window !== 'undefined') {
+    try {
+      const cached = localStorage.getItem('voyager_demo_assignments_state');
+      const currentList: UnifiedAssignment[] = cached ? JSON.parse(cached) : [...DEMO_ASSIGNMENTS];
+      const updated = currentList.filter((a) => a.id !== assignment.id);
+      localStorage.setItem('voyager_demo_assignments_state', JSON.stringify(updated));
+    } catch (e) {
+      console.error('Failed to delete local assignment:', e);
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('voyager_assignments_updated'));
+  }
+
+  return true;
+}
+

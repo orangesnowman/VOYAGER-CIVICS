@@ -18,6 +18,7 @@ const REFERENCED_AISTUDIO_ASSETS = new Set([
   'cert_header_title.png',
   'cert_header_tagline_white.png',
   'cert_header_tagline.png',
+  'image_71a5cf72.png',
   'image_8be911d1.png',
 ]);
 
@@ -87,7 +88,6 @@ export default defineConfig(() => {
           manualChunks: {
             'vendor-react': ['react', 'react-dom'],
             'vendor-firebase': ['firebase/app', 'firebase/auth', 'firebase/firestore'],
-            'vendor-charts': ['recharts'],
             'vendor-editor': ['@tiptap/react', '@tiptap/starter-kit', '@tiptap/extension-link', '@tiptap/extension-underline'],
             'vendor-icons': ['lucide-react'],
           },

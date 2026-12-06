@@ -446,12 +446,10 @@ export function mergeAvailabilityScheduleIntoCalendarTasks(
       studentId: options.studentId,
       dateKey,
       interval,
-      title: isEn
-        ? `Study session (${w.startTime} – ${w.endTime})`
-        : `Sesión de estudio (${w.startTime} – ${w.endTime})`,
+      title: isEn ? 'English study session' : 'Sesión de estudio de inglés',
       objective: isEn
-        ? `Scheduled study availability: ${dayName} ${w.startTime}–${w.endTime} (${durLabel}).`
-        : `Horario de estudio programado: ${dayName} de ${w.startTime} a ${w.endTime} (${durLabel}).`,
+        ? `${w.startTime} – ${w.endTime} · ${dayName} (${durLabel})`
+        : `${w.startTime} – ${w.endTime} · ${dayName} (${durLabel})`,
       category: 'task',
       completed: false,
       createdAt: new Date().toISOString(),
@@ -537,8 +535,9 @@ function buildCalendarTaskRecord(
   const singleTime = typeof item.time === 'string' && item.time.trim() ? item.time.trim() : '';
   const timeRange = start && end ? `${start} – ${end}` : start || singleTime;
 
-  const hasTimeInTitle = timeRange && rawTitle.includes(start || singleTime);
-  const title = timeRange && !hasTimeInTitle ? `${rawTitle} (${timeRange})` : rawTitle;
+  const title = timeRange
+    ? rawTitle.replace(/\s*\(\s*\d{1,2}:\d{2}(?:\s*[–-]\s*\d{1,2}:\d{2})?\s*\)\s*$/, '').trim() || rawTitle
+    : rawTitle;
 
   const noteParts: string[] = [];
   if (timeRange) noteParts.push(timeRange);

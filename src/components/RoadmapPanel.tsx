@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { User, LogOut, Compass, Calendar, Award, CheckCircle2, Circle, Target, ChevronLeft, ChevronRight, ChevronDown, Mail, Key, Users, Sparkles, Activity, BookOpen, Volume2, Apple, Lock, Bot, MessageSquare, Pause, TrendingUp, Play, Flame, Camera, Upload, X, Globe, Heart, Clock, Settings, Pencil, Plus, Tag, Check, History, FileText, Bookmark, Info, Bell, Send, PieChart, FileBadge, GraduationCap, CreditCard, Printer, Trash2, CircleDollarSign, Maximize, Minimize, LayoutGrid } from 'lucide-react';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { googleSignIn, logout, auth } from '../services/firebaseAuth';
 import { saveUserProfile, syncOrMigrateUserOnAuth, getLocalProfileCache, setLocalProfileCache } from '../services/userProfileService';
 import voyagerRobot from '../assets/images/voyager_robot_1783082204380.png';
@@ -19,12 +18,12 @@ import { MiniCalendarPicker, calculateAgeFromDate } from './MiniCalendarPicker';
 import { getStoredLessonAttempts, LessonEvaluationRecord } from '../domain/LessonGradingSystem';
 import { VOYAGER_ASSISTANT_NAVIGATE_EVENT, VoiceAssistantSection } from '../domain/VoyagerVoiceAssistant';
 import { LessonEvaluationsList } from './LessonEvaluationsList';
-import { fetchUnifiedStudentAssignments, assignHomeworkToStudent, UnifiedAssignment, DEMO_ASSIGNMENTS } from '../services/teacherStudentService';
+import { fetchUnifiedStudentAssignments, assignHomeworkToStudent, updateUnifiedAssignmentTitle, deleteUnifiedAssignment, UnifiedAssignment, DEMO_ASSIGNMENTS } from '../services/teacherStudentService';
 import { StripePaymentModal } from './StripePaymentModal';
 import { getMasterLessons, MasterLesson } from '../data/masterLessonsData';
 import { fetchActiveCertificate, fetchCertificateHistory, CEFR_TITLES } from '../services/certificateService';
 import { CEFR_GOLD_SEALS } from '../constants/cefrSeals';
-import { LessonClassIcon } from './LessonClassIcon';
+import { LessonClassIcon, resolveUniqueLessonIllustrationUrls } from './LessonClassIcon';
 import { GradeBreakdownDonutChart, GRADE_SKILL_COLORS } from './GradeBreakdownDonutChart';
 import { StudentProfileGuillocheBg } from './StudentProfileGuillocheBg';
 import {
@@ -116,6 +115,7 @@ interface UserProfile {
   avatarUrl?: string;
   photoURL?: string;
   avatarType?: 'user' | 'man' | 'woman' | 'student' | 'astronaut' | 'female_robot' | 'male_robot' | 'custom';
+  createdAt?: string;
   bookedLesson?: {
     teacherName: string;
     dateTime: string;
@@ -739,9 +739,28 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     return Array.from(topicsSet);
   }, [teacherAssignments, getAssignedLessonTopic]);
 
-  // Student-created demo/custom classes from UnifiedAssignments (shown under Personal/Student in Interests)
+  // Student-created demo/custom classes from UnifiedAssignments (deduplicated so the same class never appears multiple times)
   const studentOriginClasses = useMemo(() => {
-    return teacherAssignments.filter((a) => a.origin === 'student');
+    const rawStudent = teacherAssignments.filter((a) => a.origin === 'student');
+    const seenByKey = new Map<string, UnifiedAssignment>();
+    for (const item of rawStudent) {
+      const normalizedTitle = (item.title || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, ' ');
+      const dedupeKey = normalizedTitle || item.lessonId || item.id;
+      const existing = seenByKey.get(dedupeKey);
+      if (!existing) {
+        seenByKey.set(dedupeKey, item);
+      } else {
+        const existingPct = existing.progressPercentage ?? 0;
+        const nextPct = item.progressPercentage ?? 0;
+        if (nextPct > existingPct) {
+          seenByKey.set(dedupeKey, item);
+        }
+      }
+    }
+    return Array.from(seenByKey.values());
   }, [teacherAssignments]);
 
   // Voyager-created demo classes from UnifiedAssignments (merged with Lesson Analysis recommendations)
@@ -1210,6 +1229,32 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const [isEditingLiveInterests, setIsEditingLiveInterests] = useState(false);
   const [editingInterestTarget, setEditingInterestTarget] = useState<string | null>(null);
   const [editingInterestValue, setEditingInterestValue] = useState('');
+  const [editingStudentClassId, setEditingStudentClassId] = useState<string | null>(null);
+  const [editingStudentClassValue, setEditingStudentClassValue] = useState('');
+
+  const handleRenameStudentClass = async (stuClass: UnifiedAssignment) => {
+    const nextTitle = limitTagToFourWords(editingStudentClassValue);
+    if (!nextTitle) {
+      setEditingStudentClassId(null);
+      setEditingStudentClassValue('');
+      return;
+    }
+    setTeacherAssignments((prev) =>
+      prev.map((a) => (a.id === stuClass.id ? { ...a, title: nextTitle } : a))
+    );
+    await updateUnifiedAssignmentTitle(stuClass, nextTitle);
+    setEditingStudentClassId(null);
+    setEditingStudentClassValue('');
+  };
+
+  const handleRemoveStudentClass = async (stuClass: UnifiedAssignment) => {
+    setTeacherAssignments((prev) => prev.filter((a) => a.id !== stuClass.id));
+    await deleteUnifiedAssignment(stuClass);
+    if (editingStudentClassId === stuClass.id) {
+      setEditingStudentClassId(null);
+      setEditingStudentClassValue('');
+    }
+  };
 
   const handleAddLiveInterest = () => {
     const item = limitTagToFourWords(newLiveInterestInput);
@@ -2415,6 +2460,12 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     { level: 'B1', approvedAt: 'June 20, 2026' },
     { level: 'B2', approvedAt: 'September 15, 2026' },
   ]);
+  const [certProgressByLevel, setCertProgressByLevel] = useState<Record<'A2' | 'B1' | 'B2' | 'C1', number>>({
+    A2: 100,
+    B1: 100,
+    B2: 100,
+    C1: 90,
+  });
   const [certSealsPage, setCertSealsPage] = useState(0);
 
   useEffect(() => {
@@ -2440,16 +2491,27 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
           B2: 'September 15, 2026',
         };
 
+        const progressMap: Record<'A2' | 'B1' | 'B2' | 'C1', number> = {
+          A2: 100,
+          B1: 100,
+          B2: 100,
+          C1: 0,
+        };
+
         const reached = levels.reduce<Array<{ level: 'A2' | 'B1' | 'B2' | 'C1'; approvedAt?: string }>>((acc, lvl) => {
           const explicit = allRecords.find(r => r.targetLevel === lvl);
           if (explicit) {
             if (explicit.status === 'GOAL_ACHIEVED' && explicit.teacherApproval?.approved) {
+              progressMap[lvl] = 100;
               acc.push({
                 level: lvl,
                 approvedAt: explicit.achievementDate || explicit.teacherApproval.approvedAt,
               });
+            } else {
+              progressMap[lvl] = Math.max(0, Math.min(100, Math.round(explicit.readinessPercentage || 0)));
             }
           } else if (lvl !== 'C1') {
+            progressMap[lvl] = 100;
             acc.push({
               level: lvl,
               approvedAt: defaultHistoricalDates[lvl],
@@ -2459,6 +2521,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
         }, []);
 
         setReachedCertificates(reached);
+        setCertProgressByLevel(progressMap);
       } catch (e) {}
     };
 
@@ -3470,7 +3533,7 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                         <span>{selectedLang === 'EN' ? 'Personal Information' : 'Información Personal'}</span>
                       </button>
                     </h3>
-                    <p className={`mt-1 text-[11pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
+                    <p className={`mt-1 text-[12pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
                       {selectedLang === 'EN'
                         ? 'Review and update your personal details, interests, and weekly study time.'
                         : 'Consulta y actualiza tus datos personales, intereses y tiempo de estudio semanal.'}
@@ -3539,7 +3602,7 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                 {tab.label}
                               </span>
                               {tab.subLabel && (
-                                <span className={`text-[11px] sm:text-[11.5px] ${tab.subLabelBold ? 'font-semibold' : 'font-normal'} tracking-wide leading-none mt-1 text-center whitespace-nowrap [font-variant-numeric:lining-nums_tabular-nums] text-black`}>
+                                <span className={`text-[9.25pt] sm:text-[9.75pt] ${tab.subLabelBold ? 'font-semibold' : 'font-normal'} tracking-wide leading-none mt-1 text-center whitespace-nowrap [font-variant-numeric:lining-nums_tabular-nums] text-black`}>
                                   {tab.subLabel}
                                 </span>
                               )}
@@ -3609,9 +3672,20 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                         ? reachedCertificates.map((c) => c.level).join('<<')
                         : 'STUDENT';
 
+                      const cachedProfileForMrz = getLocalProfileCache();
+                      const rawJoinDate =
+                        user.createdAt ||
+                        cachedProfileForMrz?.createdAt ||
+                        auth.currentUser?.metadata?.creationTime ||
+                        '2026-01-15';
+                      const parsedJoinDate = new Date(rawJoinDate);
+                      const mrzJoinDate = !Number.isNaN(parsedJoinDate.getTime())
+                        ? `${parsedJoinDate.getFullYear()}${String(parsedJoinDate.getMonth() + 1).padStart(2, '0')}${String(parsedJoinDate.getDate()).padStart(2, '0')}`
+                        : '20260115';
+
                       // Generated strictly from existing Voyager student data (no fictional IDs or immigration codes),
                       // framed with balanced leading and trailing '<' chevrons extending evenly across the full card width.
-                      const mrzLine1 = `<<<<<<<<<<<<VOYAGER<<${mrzSurname}<<${mrzGiven}`.padEnd(110, '<');
+                      const mrzLine1 = `<<<<<<<<<<<<VOYAGER<<${mrzSurname}<<${mrzGiven}<<${mrzJoinDate}`.padEnd(110, '<');
                       const mrzLine2 = `<<<<<<<<<<<<${mrzIdCompact}<<${mrzCountryCode}<<${mrzCertLevels}<<VOYAGER`.padEnd(110, '<');
 
                       return (
@@ -4003,22 +4077,29 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                           Math.round(civicsMetrics.masteryPercentage || 0) >= 100 ||
                           civicsStats.achievements.includes('completed_all_6_days');
 
+                        const citizenshipProgressPct = hasCompletedCitizenship
+                          ? 100
+                          : Math.max(0, Math.min(100, Math.round(civicsMetrics.masteryPercentage || 0)));
+
                         const allProfileSeals: Array<{
                           level: 'A2' | 'B1' | 'B2' | 'C1' | 'CITIZENSHIP';
                           label: string;
                           title: string;
                           sealSrc: string;
                           isEarned: boolean;
+                          progressPct: number;
                           approvedAt?: string;
                         }> = [
                           ...(['A2', 'B1', 'B2', 'C1'] as const).map((lvl) => {
                             const earnedRecord = reachedCertificates.find((c) => c.level === lvl);
+                            const isEarned = Boolean(earnedRecord);
                             return {
                               level: lvl,
                               label: lvl,
                               title: CEFR_TITLES[lvl][selectedLang === 'EN' ? 'en' : 'es'],
                               sealSrc: CEFR_GOLD_SEALS[lvl],
-                              isEarned: Boolean(earnedRecord),
+                              isEarned,
+                              progressPct: isEarned ? 100 : (certProgressByLevel[lvl] ?? 0),
                               approvedAt: earnedRecord?.approvedAt,
                             };
                           }),
@@ -4031,6 +4112,7 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                 : 'Suficiencia de Examen de Ciudadanía',
                             sealSrc: '/assets/seals/seal_citizenship_usa.png',
                             isEarned: hasCompletedCitizenship,
+                            progressPct: citizenshipProgressPct,
                           },
                         ];
 
@@ -4044,11 +4126,11 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
 
                         return (
                           <div className="w-full pt-4 sm:pt-5 pb-1">
-                            <div className="w-full grid grid-cols-7 gap-2 sm:gap-2.5 items-center">
+                            <div className="w-full grid grid-cols-7 gap-2 sm:gap-2.5 items-start">
                               {visibleProfileSeals.map((certItem) => {
                                 const statusNote = certItem.isEarned
                                   ? (certItem.approvedAt ? ` (${certItem.approvedAt})` : '')
-                                  : ` (${selectedLang === 'EN' ? 'In progress' : 'En proceso'})`;
+                                  : ` (${selectedLang === 'EN' ? 'In progress' : 'En proceso'} · ${certItem.progressPct}%)`;
                                 return (
                                   <button
                                     key={certItem.level}
@@ -4063,7 +4145,7 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
                                       }
                                     }}
-                                    className="w-full max-w-[74px] flex items-center justify-center cursor-pointer focus:outline-none select-none transition-transform duration-200 hover:scale-105 active:scale-95 p-0 bg-transparent border-0"
+                                    className="w-full max-w-[74px] flex flex-col items-center justify-start cursor-pointer focus:outline-none select-none transition-transform duration-200 hover:scale-105 active:scale-95 p-0 bg-transparent border-0"
                                     title={`${certItem.label} — ${certItem.title}${statusNote}`}
                                     aria-label={`${certItem.label} ${certItem.title}${statusNote}`}
                                   >
@@ -4078,6 +4160,21 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                         draggable={false}
                                       />
                                     </div>
+                                    {!certItem.isEarned && (
+                                      <div
+                                        className="w-[84%] h-[4px] sm:h-[5px] mt-1.5 rounded-full bg-white/80 overflow-hidden"
+                                        role="progressbar"
+                                        aria-valuenow={certItem.progressPct}
+                                        aria-valuemin={0}
+                                        aria-valuemax={100}
+                                        aria-label={`${certItem.label} ${certItem.progressPct}%`}
+                                      >
+                                        <div
+                                          className="h-full rounded-full bg-neutral-700 transition-all duration-500"
+                                          style={{ width: `${certItem.progressPct > 0 ? Math.max(certItem.progressPct, 8) : 0}%` }}
+                                        />
+                                      </div>
+                                    )}
                                   </button>
                                 );
                               })}
@@ -4272,35 +4369,122 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                     {visiblePersonalEntries.map((entry, idx) => {
                                       if (entry.kind === 'class') {
                                         const stuClass = entry.stuClass;
+                                        const isRenamingClass = editingStudentClassId === stuClass.id;
+                                        const displayClassLabel = limitTagToFourWords(stuClass.title, stuClass.lessonId);
+
+                                        if (isRenamingClass) {
+                                          return (
+                                            <div
+                                              key={`class-edit-${stuClass.id}`}
+                                              className="inline-flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-full border-[2pt] border-black max-w-full"
+                                            >
+                                              <input
+                                                type="text"
+                                                autoFocus
+                                                value={editingStudentClassValue}
+                                                onChange={(e) => setEditingStudentClassValue(clampTagInputToFourWords(e.target.value))}
+                                                onKeyDown={(e) => {
+                                                  if (e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    void handleRenameStudentClass(stuClass);
+                                                  } else if (e.key === 'Escape') {
+                                                    setEditingStudentClassId(null);
+                                                    setEditingStudentClassValue('');
+                                                  }
+                                                }}
+                                                placeholder={selectedLang === 'EN' ? 'Max 4 words...' : 'Máx. 4 palabras...'}
+                                                className="w-32 text-xs bg-transparent focus:outline-none text-neutral-900 font-semibold"
+                                              />
+                                              <button
+                                                type="button"
+                                                onClick={() => void handleRenameStudentClass(stuClass)}
+                                                className="text-xs font-semibold text-neutral-900 hover:text-black cursor-pointer"
+                                                title={selectedLang === 'EN' ? 'Save' : 'Guardar'}
+                                                aria-label={selectedLang === 'EN' ? 'Save' : 'Guardar'}
+                                              >
+                                                ✓
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setEditingStudentClassId(null);
+                                                  setEditingStudentClassValue('');
+                                                }}
+                                                className="text-neutral-500 hover:text-neutral-700 cursor-pointer"
+                                                title={selectedLang === 'EN' ? 'Cancel' : 'Cancelar'}
+                                                aria-label={selectedLang === 'EN' ? 'Cancel' : 'Cancelar'}
+                                              >
+                                                <X className="w-3.5 h-3.5" />
+                                              </button>
+                                            </div>
+                                          );
+                                        }
+
                                         return (
-                                          <button
+                                          <span
                                             key={stuClass.id}
-                                            type="button"
-                                            onClick={() => {
-                                              if (typeof onStartLesson === 'function') {
-                                                onStartLesson(stuClass, stuClass);
-                                              } else if (typeof onAskVoyager === 'function') {
-                                                const prompt = selectedLang === 'EN'
-                                                  ? `As USA Voyager, let's practice my personal class "${stuClass.title}".`
-                                                  : `Como USA Voyager, practiquemos mi clase personal "${stuClass.title}".`;
-                                                onAskVoyager(prompt);
-                                              }
-                                            }}
-                                            title={
-                                              selectedLang === 'EN'
-                                                ? `${stuClass.title} · ${stuClass.level} · Click to practice with Voyager`
-                                                : `${stuClass.title} · ${stuClass.level} · Haz clic para practicar con Voyager`
-                                            }
-                                            className="inline-flex items-center px-3 py-1.5 bg-white hover:bg-neutral-50 text-black rounded-full text-xs sm:text-[12.5px] font-semibold leading-snug text-left max-w-full transition-all border-[2pt] border-black cursor-pointer"
+                                            className="group/tag inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-neutral-50 text-black rounded-full text-xs sm:text-[12.5px] font-semibold leading-snug text-left max-w-full transition-all border-[2pt] border-black"
                                           >
-                                            {limitTagToFourWords(stuClass.title, stuClass.lessonId)}
-                                          </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (typeof onStartLesson === 'function') {
+                                                  onStartLesson(stuClass, stuClass);
+                                                } else if (typeof onAskVoyager === 'function') {
+                                                  const prompt = selectedLang === 'EN'
+                                                    ? `As USA Voyager, let's practice my personal class "${stuClass.title}".`
+                                                    : `Como USA Voyager, practiquemos mi clase personal "${stuClass.title}".`;
+                                                  onAskVoyager(prompt);
+                                                }
+                                              }}
+                                              title={
+                                                selectedLang === 'EN'
+                                                  ? `${stuClass.title} · ${stuClass.level} · Click to practice with Voyager`
+                                                  : `${stuClass.title} · ${stuClass.level} · Haz clic para practicar con Voyager`
+                                              }
+                                              className="cursor-pointer hover:text-blue-600 outline-none focus:outline-none transition-colors text-left"
+                                            >
+                                              {displayClassLabel}
+                                            </button>
+                                            <span
+                                              className={`inline-flex items-center gap-1 shrink-0 transition-all duration-150 ${
+                                                isEditingLiveInterests
+                                                  ? 'opacity-100 max-w-[44px]'
+                                                  : 'opacity-0 max-w-0 overflow-hidden group-hover/tag:opacity-100 group-hover/tag:max-w-[44px] focus-within:opacity-100 focus-within:max-w-[44px]'
+                                              }`}
+                                            >
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setEditingInterestTarget(null);
+                                                  setEditingStudentClassId(stuClass.id);
+                                                  setEditingStudentClassValue(displayClassLabel);
+                                                }}
+                                                className="text-neutral-700 hover:text-blue-600 transition-colors cursor-pointer shrink-0"
+                                                title={selectedLang === 'EN' ? 'Edit tag' : 'Editar etiqueta'}
+                                                aria-label={selectedLang === 'EN' ? `Edit ${displayClassLabel}` : `Editar ${displayClassLabel}`}
+                                              >
+                                                <Pencil className="w-3 h-3 stroke-[2.3]" />
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  void handleRemoveStudentClass(stuClass);
+                                                }}
+                                                className="text-neutral-700 hover:text-[#EF4444] transition-colors cursor-pointer shrink-0"
+                                                title={selectedLang === 'EN' ? 'Remove class' : 'Eliminar clase'}
+                                                aria-label={selectedLang === 'EN' ? `Remove ${displayClassLabel}` : `Eliminar ${displayClassLabel}`}
+                                              >
+                                                <X className="w-3.5 h-3.5 stroke-[2.4]" />
+                                              </button>
+                                            </span>
+                                          </span>
                                         );
                                       }
 
-                                      const isPersonalEditable = isEditingLiveInterests;
                                       const isRenamingThis =
-                                        isPersonalEditable &&
                                         editingInterestTarget?.toLowerCase() === entry.text.toLowerCase();
                                       const displayLabel = limitTagToFourWords(entry.text);
 
@@ -4356,37 +4540,57 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                         <span
                                           key={`personal-${startRowIdx + idx}-${entry.text}`}
                                           title={
-                                            isPersonalEditable
-                                              ? (selectedLang === 'EN' ? 'Click text to rename or × to remove' : 'Haz clic para editar o × para eliminar')
-                                              : entry.text
+                                            selectedLang === 'EN'
+                                              ? `${entry.text} · Hover to edit or remove`
+                                              : `${entry.text} · Pasa el cursor para editar o eliminar`
                                           }
-                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black rounded-full text-xs sm:text-[12.5px] font-semibold leading-snug text-left max-w-full transition-all border-[2pt] border-black"
+                                          className="group/tag inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-neutral-50 text-black rounded-full text-xs sm:text-[12.5px] font-semibold leading-snug text-left max-w-full transition-all border-[2pt] border-black"
                                         >
-                                          {isPersonalEditable ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingStudentClassId(null);
+                                              setEditingInterestTarget(entry.text);
+                                              setEditingInterestValue(displayLabel);
+                                            }}
+                                            className="cursor-pointer hover:text-blue-600 outline-none focus:outline-none transition-colors text-left"
+                                          >
+                                            {displayLabel}
+                                          </button>
+                                          <span
+                                            className={`inline-flex items-center gap-1 shrink-0 transition-all duration-150 ${
+                                              isEditingLiveInterests
+                                                ? 'opacity-100 max-w-[44px]'
+                                                : 'opacity-0 max-w-0 overflow-hidden group-hover/tag:opacity-100 group-hover/tag:max-w-[44px] focus-within:opacity-100 focus-within:max-w-[44px]'
+                                            }`}
+                                          >
                                             <button
                                               type="button"
-                                              onClick={() => {
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setEditingStudentClassId(null);
                                                 setEditingInterestTarget(entry.text);
                                                 setEditingInterestValue(displayLabel);
                                               }}
-                                              className="cursor-pointer hover:text-blue-600 outline-none focus:outline-none transition-colors text-left"
+                                              className="text-neutral-700 hover:text-blue-600 transition-colors cursor-pointer shrink-0"
+                                              title={selectedLang === 'EN' ? 'Edit interest' : 'Editar interés'}
+                                              aria-label={selectedLang === 'EN' ? `Edit ${displayLabel}` : `Editar ${displayLabel}`}
                                             >
-                                              {displayLabel}
+                                              <Pencil className="w-3 h-3 stroke-[2.3]" />
                                             </button>
-                                          ) : (
-                                            displayLabel
-                                          )}
-                                          {isPersonalEditable && (
                                             <button
                                               type="button"
-                                              onClick={() => handleRemoveLiveInterest(entry.text)}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleRemoveLiveInterest(entry.text);
+                                              }}
                                               className="text-neutral-700 hover:text-[#EF4444] transition-colors cursor-pointer shrink-0"
                                               title={selectedLang === 'EN' ? 'Remove interest' : 'Eliminar interés'}
                                               aria-label={selectedLang === 'EN' ? `Remove ${displayLabel}` : `Eliminar ${displayLabel}`}
                                             >
                                               <X className="w-3.5 h-3.5 stroke-[2.4]" />
                                             </button>
-                                          )}
+                                          </span>
                                         </span>
                                       );
                                     })}
@@ -4670,8 +4874,8 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                       title={tooltip}
                                       className="group flex flex-col items-center justify-start gap-2 text-center cursor-pointer focus:outline-none transition-transform duration-200 hover:scale-[1.03] active:scale-95"
                                     >
-                                      {/* SVG Donut Circle with centered percentage */}
-                                      <div className="relative w-[96px] h-[96px] sm:w-[104px] sm:h-[104px] flex items-center justify-center shrink-0">
+                                      {/* SVG Donut Circle with centered percentage (20% larger) */}
+                                      <div className="relative w-[115px] h-[115px] sm:w-[125px] sm:h-[125px] flex items-center justify-center shrink-0">
                                         <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90 transform transition-transform duration-300 group-hover:scale-105">
                                           <circle
                                             cx="50"
@@ -4695,7 +4899,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                           />
                                         </svg>
                                         <div className="absolute inset-0 flex items-center justify-center">
-                                          <span className="text-[17px] sm:text-lg font-bold font-sans tracking-tight text-neutral-900 leading-none [font-variant-numeric:lining-nums_tabular-nums]">
+                                          <span className="text-[20px] sm:text-[22px] font-bold font-sans tracking-tight text-neutral-900 leading-none [font-variant-numeric:lining-nums_tabular-nums]">
                                             {clampedPct}%
                                           </span>
                                         </div>
@@ -4958,7 +5162,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                         <span>{selectedLang === 'EN' ? 'Payments' : 'Pagos'}</span>
                       </button>
                     </h3>
-                    <p className={`mt-1 text-[11pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
+                    <p className={`mt-1 text-[12pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
                       {selectedLang === 'EN'
                         ? 'Manage your membership plan, stored credit cards, custom classes, and monthly billing statements.'
                         : 'Administra tu plan de membresía, tarjetas guardadas, clases personalizadas y facturas mensuales.'}
@@ -5111,7 +5315,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                   )}
                                   <div className="relative inline-flex items-center gap-1.5 text-[#1F1A14] hover:text-black text-[16px] font-semibold font-sans transition-colors shrink-0">
                                     <span className="whitespace-nowrap pointer-events-none">
-                                      {selectedLang === 'EN' ? activeMembershipCurrency.labelEn : activeMembershipCurrency.labelEs}
+                                      {`${activeMembershipCurrency.code} (${activeMembershipCurrency.symbol})`}
                                     </span>
                                     <ChevronDown className="w-[19px] h-[19px] text-[#1F1A14] shrink-0 stroke-[2.2] pointer-events-none" />
                                     <select
@@ -5144,35 +5348,22 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                               {/* 3 Columns Grid: Official Passport Seal Membership Cards (Tourist / Resident / Citizen) */}
                               {(() => {
                                 const renderPassportSealMedallion = (
-                                  sealId: string,
+                                  _sealId: string,
                                   sealTitle: string,
                                   titleFontSize: number,
                                   inkColor: string,
                                   isSelected: boolean
                                 ) => {
-                                  const topArcId = `${sealId}-top-arc`;
-                                  const bottomArcId = `${sealId}-bottom-arc`;
                                   return (
                                     <svg
                                       viewBox="0 0 200 200"
                                       aria-hidden="true"
-                                      className={`w-[124px] h-[124px] sm:w-[132px] sm:h-[132px] shrink-0 select-none transition-transform duration-200 ${
+                                      className={`w-[174px] h-[174px] sm:w-[185px] sm:h-[185px] max-w-full shrink-0 select-none transition-transform duration-200 ${
                                         isSelected
                                           ? 'drop-shadow-[0_6px_14px_rgba(15,23,42,0.16)]'
                                           : 'drop-shadow-[0_4px_10px_rgba(15,23,42,0.11)]'
                                       }`}
                                     >
-                                      <defs>
-                                        <path
-                                          id={topArcId}
-                                          d="M 36,100 A 64,64 0 1,1 164,100"
-                                        />
-                                        <path
-                                          id={bottomArcId}
-                                          d="M 26,100 A 74,74 0 0,0 174,100"
-                                        />
-                                      </defs>
-
                                       {/* Pure White Medallion Halo Disc */}
                                       <circle cx="100" cy="100" r="97" fill="#FFFFFF" />
 
@@ -5194,55 +5385,12 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                         strokeWidth="1.75"
                                       />
 
-                                      {/* Top Curved Text: AMERICAN ENGLISH */}
-                                      <text
-                                        fill={inkColor}
-                                        fontSize="14.5"
-                                        fontWeight="700"
-                                        letterSpacing="1.1"
-                                        style={{ fontFamily: '"Merriweather", Georgia, serif' }}
-                                      >
-                                        <textPath
-                                          href={`#${topArcId}`}
-                                          startOffset="50%"
-                                          textAnchor="middle"
-                                        >
-                                          AMERICAN ENGLISH
-                                        </textPath>
-                                      </text>
-
-                                      {/* Bottom Curved Text: VOYAGER USA */}
-                                      <text
-                                        fill={inkColor}
-                                        fontSize="14.5"
-                                        fontWeight="700"
-                                        letterSpacing="1.4"
-                                        style={{ fontFamily: '"Merriweather", Georgia, serif' }}
-                                      >
-                                        <textPath
-                                          href={`#${bottomArcId}`}
-                                          startOffset="50%"
-                                          textAnchor="middle"
-                                        >
-                                          VOYAGER USA
-                                        </textPath>
-                                      </text>
-
-                                      {/* Left & Right 5-Pointed Stars Flanking Bottom Arc */}
-                                      <path
-                                        d="M 38 119.5 L 39.6 123.3 L 43.7 123.6 L 40.5 126.3 L 41.5 130.3 L 38 128.1 L 34.5 130.3 L 35.5 126.3 L 32.3 123.6 L 36.4 123.3 Z"
-                                        fill={inkColor}
-                                      />
-                                      <path
-                                        d="M 162 119.5 L 163.6 123.3 L 167.7 123.6 L 164.5 126.3 L 165.5 130.3 L 162 128.1 L 158.5 130.3 L 159.5 126.3 L 156.3 123.6 L 160.4 123.3 Z"
-                                        fill={inkColor}
-                                      />
-
                                       {/* Central Bold Serif Tier Name */}
                                       <text
                                         x="100"
-                                        y="108"
+                                        y="100"
                                         textAnchor="middle"
+                                        dominantBaseline="central"
                                         fill={inkColor}
                                         fontSize={titleFontSize}
                                         fontWeight="900"
@@ -5294,8 +5442,8 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                           : 'Compra de lecciones individuales sin suscripción',
                                       },
                                     ],
-                                    cardBg: 'bg-[#F3E9EA]',
-                                    cardBorder: 'border-[#6A162B]',
+                                    cardBg: 'bg-white',
+                                    cardBorder: '',
                                     inkColor: '#661428',
                                     buttonBg: 'bg-[#73182E]',
                                     buttonHoverBg: 'hover:bg-[#591122]',
@@ -5347,8 +5495,8 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                         label: selectedLang === 'EN' ? 'Lesson analysis' : 'Análisis de lecciones',
                                       },
                                     ],
-                                    cardBg: 'bg-[#EBF3EC]',
-                                    cardBorder: 'border-[#214A35]',
+                                    cardBg: 'bg-white',
+                                    cardBorder: '',
                                     inkColor: '#1E4632',
                                     buttonBg: 'bg-[#25523C]',
                                     buttonHoverBg: 'hover:bg-[#1A3D2C]',
@@ -5403,8 +5551,8 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                         label: selectedLang === 'EN' ? 'Individual academic supervision' : 'Supervisión académica individual',
                                       },
                                     ],
-                                    cardBg: 'bg-[#E8ECF1]',
-                                    cardBorder: 'border-[#1B375C]',
+                                    cardBg: 'bg-white',
+                                    cardBorder: '',
                                     inkColor: '#173256',
                                     buttonBg: 'bg-[#1E3B63]',
                                     buttonHoverBg: 'hover:bg-[#142947]',
@@ -5425,18 +5573,18 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                 ];
 
                                 return (
-                              <div className="grid grid-cols-1 md:grid-cols-3 gap-y-[74px] md:gap-y-4 md:gap-x-3.5 lg:gap-x-4 pt-[56px] sm:pt-[60px] w-full items-stretch">
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-y-[104px] md:gap-y-4 md:gap-x-3.5 lg:gap-x-4 pt-[84px] sm:pt-[90px] w-full items-stretch">
                                 {visaPlans.map((visa) => (
                                   <div
                                     key={visa.id}
-                                    className={`relative rounded-[14px] flex flex-col h-full px-3.5 sm:px-4 pb-4 transition-all duration-200 ${visa.cardBg} ${visa.cardBorder} ${
+                                    className={`relative rounded-[14px] flex flex-col h-full px-3.5 sm:px-4 pb-4 transition-all duration-200 border-0 ${visa.cardBg} ${
                                       visa.isSelected
-                                        ? 'border-[2px] ring-2 ring-[#D99B16]/85 ring-offset-2 ring-offset-[var(--index-card-bg)] shadow-[0_8px_22px_rgba(15,23,42,0.13)]'
-                                        : 'border-[1.5px] shadow-[0_4px_14px_rgba(15,23,42,0.06)] hover:shadow-[0_8px_20px_rgba(15,23,42,0.10)]'
+                                        ? 'shadow-[0_8px_22px_rgba(15,23,42,0.12)]'
+                                        : 'shadow-[0_4px_14px_rgba(15,23,42,0.06)] hover:shadow-[0_8px_20px_rgba(15,23,42,0.10)]'
                                     }`}
                                   >
-                                    {/* Overlapping Circular Official Passport Seal Medallion */}
-                                    <div className="-mt-[58px] sm:-mt-[62px] mb-3.5 flex justify-center relative z-10">
+                                    {/* Overlapping Circular Official Passport Seal Medallion (40% larger) */}
+                                    <div className="-mt-[84px] sm:-mt-[90px] mb-3.5 flex justify-center relative z-10">
                                       {renderPassportSealMedallion(
                                         visa.sealId,
                                         visa.sealTitle,
@@ -5489,7 +5637,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                       })}
                                     </div>
 
-                                    {/* Bottom Price Action Button (Inspired by Reference Image) */}
+                                    {/* Bottom Price Action Button */}
                                     <div className="pt-4 mt-auto flex justify-center">
                                       <button
                                         type="button"
@@ -5497,13 +5645,12 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                         aria-current={visa.isSelected ? 'true' : undefined}
                                         onClick={visa.onSelect}
                                         title={visa.buttonTitle}
-                                        className={`h-[36px] px-5 min-w-[122px] max-w-full rounded-full text-[12px] font-bold uppercase tracking-[0.04em] text-white [font-variant-numeric:tabular-nums] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all ${visa.buttonBg} ${
+                                        className={`h-[36px] px-5 min-w-[122px] max-w-full rounded-full border-0 text-[12px] font-bold uppercase tracking-[0.04em] [font-variant-numeric:tabular-nums] inline-flex items-center justify-center whitespace-nowrap transition-all ${
                                           visa.isSelected
-                                            ? 'ring-2 ring-[#E8B931] ring-offset-1 ring-offset-white/70 shadow-[0_4px_12px_rgba(15,23,42,0.18)] cursor-default'
-                                            : `${visa.buttonHoverBg} shadow-[0_3px_8px_rgba(15,23,42,0.15)] active:scale-[0.98] cursor-pointer`
+                                            ? 'bg-cyan-500 text-white shadow-[0_4px_12px_rgba(6,182,212,0.28)] cursor-default'
+                                            : 'bg-white text-[#1F1A14] hover:bg-neutral-50 shadow-[0_3px_10px_rgba(15,23,42,0.12)] hover:shadow-[0_4px_14px_rgba(15,23,42,0.18)] active:scale-[0.98] cursor-pointer'
                                         }`}
                                       >
-                                        {visa.isSelected && <Check className="w-3.5 h-3.5 shrink-0 stroke-[3]" />}
                                         <span className="truncate">{visa.priceButtonLabel}</span>
                                       </button>
                                     </div>
@@ -6402,6 +6549,8 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                         ...customEntries,
                       ];
 
+                      const uniqueCustomClassImages = resolveUniqueLessonIllustrationUrls(allCustomClassEntries);
+
                       const CUSTOM_CLASSES_PER_PAGE = 3;
                       const totalCustomPages = Math.max(1, Math.ceil(allCustomClassEntries.length / CUSTOM_CLASSES_PER_PAGE));
                       const currentCustomPage = Math.min(customClassesPage, totalCustomPages);
@@ -6774,6 +6923,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                   handleStopVoiceExplanation();
                                 }}
                                 lessonId={exploredEntry.lessonId}
+                                imageUrl={uniqueCustomClassImages[exploredEntry.id]}
                                 title={exploredEntry.title}
                                 level={exploredEntry.level}
                                 category={exploredEntry.category}
@@ -6885,6 +7035,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                             lessonId={entry.lessonId}
                                             title={entry.title}
                                             category={entry.category}
+                                            imageUrl={uniqueCustomClassImages[entry.id]}
                                             className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                                           />
                                         </div>
@@ -7496,7 +7647,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                         <span>{selectedLang === 'EN' ? 'Certificates' : 'Certificados'}</span>
                       </button>
                     </h3>
-                    <p className={`mt-1 text-[11pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
+                    <p className={`mt-1 text-[12pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
                       {selectedLang === 'EN'
                         ? 'Select each CEFR level to preview your official USA Voyager progress certificate and download it once approved.'
                         : 'Selecciona cada nivel MCER para ver tu certificado oficial de progreso USA Voyager y descargarlo cuando sea aprobado.'}
@@ -7504,7 +7655,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                   </div>
 
                   {/* USA VOYAGER PROGRESS CERTIFICATE (Positioned below Personal Information per user request) */}
-                  <div className="w-full min-w-0 pt-2">
+                  <div className="w-full min-w-0 pt-[1.5em]">
                     <StudentCertificatePreview
                       user={user}
                       selectedLang={selectedLang}
@@ -7535,7 +7686,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                         <span>{selectedLang === 'EN' ? 'Analysis & Suggestions' : 'Análisis y Sugerencias'}</span>
                       </button>
                     </h3>
-                    <p className={`mt-1 text-[11pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
+                    <p className={`mt-1 text-[12pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
                       {selectedLang === 'EN'
                         ? 'Review your progress metrics in pronunciation, fluency, vocabulary, and confidence, and explore personalized lessons suggested by Voyager.'
                         : 'Revisa tus métricas de avance en pronunciación, fluidez, vocabulario y confianza, y explora lecciones personalizadas sugeridas por Voyager.'}
@@ -8352,7 +8503,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                         <span>{selectedLang === 'EN' ? 'Lessons' : 'Lecciones'}</span>
                       </button>
                     </h3>
-                    <p className={`mt-1 text-[11pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
+                    <p className={`mt-1 text-[12pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
                       {selectedLang === 'EN'
                         ? 'Explore your assigned, in-progress, and completed lessons, and click any card to practice directly with Voyager.'
                         : 'Explora tus lecciones asignadas, en proceso y completadas, y haz clic en cualquier tarjeta para practicar con Voyager.'}
@@ -8408,7 +8559,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                         <span>{selectedLang === 'EN' ? 'Calendar' : 'Calendario'}</span>
                       </button>
                     </h3>
-                    <p className={`mt-1 text-[11pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
+                    <p className={`mt-1 text-[12pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
                       {selectedLang === 'EN'
                         ? 'Track your assigned lessons, active practice, completed sessions, and personal study tasks by month, week, or day.'
                         : 'Consulta tus lecciones asignadas, prácticas en proceso, sesiones completadas y tareas personales por mes, semana o día.'}
