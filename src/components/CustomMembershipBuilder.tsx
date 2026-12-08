@@ -59,24 +59,24 @@ function formatSliderUnit(
   if (lang === 'EN') {
     switch (key) {
       case 'voyagerHours':
-        return `${value === 1 ? 'hour' : 'hours'} with Voyager`;
+        return `${value === 1 ? 'hr' : 'hrs'} with Voyager`;
       case 'personalizedLessons':
         return `${value === 1 ? 'personalized lesson' : 'personalized lessons'}`;
       case 'groupTeacherHours':
-        return `${value === 1 ? 'group hour' : 'group hours'} with teacher`;
+        return `${value === 1 ? 'group hr' : 'group hrs'} with teacher`;
       case 'privateTeacherHours':
-        return `${value === 1 ? 'private hour' : 'private hours'} with teacher`;
+        return `${value === 1 ? 'private hr' : 'private hrs'} with teacher`;
     }
   }
   switch (key) {
     case 'voyagerHours':
-      return `${value === 1 ? 'hora' : 'horas'} con Voyager`;
+      return `${value === 1 ? 'hr' : 'hrs'} con Voyager`;
     case 'personalizedLessons':
       return `${value === 1 ? 'lección personalizada' : 'lecciones personalizadas'}`;
     case 'groupTeacherHours':
-      return `${value === 1 ? 'hora grupal' : 'horas grupales'} con docente`;
+      return `${value === 1 ? 'hr grupal' : 'hrs grupales'} con docente`;
     case 'privateTeacherHours':
-      return `${value === 1 ? 'hora privada' : 'horas privadas'} con docente`;
+      return `${value === 1 ? 'hr privada' : 'hrs privadas'} con docente`;
   }
 }
 
@@ -681,10 +681,10 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                           : `billing-option-pill-${cycle}`
                       }
                       onClick={() => handleBillingChange(cycle)}
-                      className={`inline-flex items-center justify-center uppercase tracking-[0.01em] text-[10px] sm:text-[10.5px] py-0.5 px-2.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 ${
+                      className={`inline-flex items-center justify-center uppercase tracking-[0.01em] text-[10px] sm:text-[10.5px] py-1 px-2.5 rounded-full border-0 whitespace-nowrap shrink-0 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 ${
                         isSelected
-                          ? 'bg-[#DC2626] border-[1pt] border-[#DC2626] text-white font-bold'
-                          : 'bg-white border-[1pt] border-black text-[#111111] hover:bg-[#DC2626] hover:border-[#DC2626] hover:text-white font-semibold'
+                          ? 'bg-[#DC2626] text-white font-bold'
+                          : 'bg-[#595959] text-white hover:bg-[#DC2626] font-semibold'
                       }`}
                     >
                       <span>{label}</span>
@@ -752,26 +752,30 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                 )}
               </div>
 
-              {/* Prominent Bold Total Price in 65% black grey (#595959), without trailing .00 */}
+              {/* Prominent Bold Total Price in 65% black grey (#595959) with struck-through regular price inline next to it */}
               <div
-                data-testid="custom-membership-price"
-                aria-live="polite"
-                className="text-[32px] sm:text-[38px] font-bold leading-none tracking-[-0.02em] text-[#595959] [font-variant-numeric:lining-nums_tabular-nums] text-left"
+                data-testid="custom-membership-price-row"
+                className="flex flex-wrap items-baseline gap-2.5 text-left [font-variant-numeric:lining-nums_tabular-nums]"
               >
-                {stripTrailingZeroDecimals(activeBreakdown.formattedPrice)}
+                <div
+                  data-testid="custom-membership-price"
+                  aria-live="polite"
+                  className="text-[32px] sm:text-[38px] font-bold leading-none tracking-[-0.02em] text-[#595959] text-left"
+                >
+                  {stripTrailingZeroDecimals(activeBreakdown.formattedPrice)}
+                </div>
+
+                {!activeBreakdown.isFreeTier && activeBreakdown.activeDiscountPercent > 0 && (
+                  <span
+                    data-testid="custom-membership-regular-price"
+                    className="text-[19px] sm:text-[20px] font-medium leading-none text-[#8C8C8C] line-through text-left"
+                  >
+                    {stripTrailingZeroDecimals(activeBreakdown.formattedRegularPrice)}
+                  </span>
+                )}
               </div>
 
-              {/* Struck-through regular price directly under price when discounted (medium grey, without trailing .00) */}
-              {!activeBreakdown.isFreeTier && activeBreakdown.activeDiscountPercent > 0 && (
-                <span
-                  data-testid="custom-membership-regular-price"
-                  className="mt-1 text-[19px] sm:text-[20px] font-medium leading-tight text-[#8C8C8C] line-through [font-variant-numeric:lining-nums_tabular-nums] text-left"
-                >
-                  {stripTrailingZeroDecimals(activeBreakdown.formattedRegularPrice)}
-                </span>
-              )}
-
-              {/* Combined brief savings message */}
+              {/* Combined brief savings message in unified red style */}
               {!activeBreakdown.isFreeTier && (
                 <div
                   data-testid="custom-membership-savings"
@@ -785,32 +789,25 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                       >
                         {selectedLang === 'EN'
                           ? `Semiannual: save ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualSavingsAmount)} (${Math.round(activeBreakdown.semiannualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualMonthlyEquivalent)}/mo`
-                          : `Semestral: ahorra ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualSavingsAmount)} (${Math.round(activeBreakdown.semiannualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualMonthlyEquivalent)}/mes`}
+                          : `Semestral: ahorra ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualSavingsAmount)} (${Math.round(activeBreakdown.semiannualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualMonthlyEquivalent)} al mes`}
                       </p>
                       <p
                         data-testid="higher-period-savings-annual"
-                        className="text-[12.5px] sm:text-[13px] font-bold text-[#DC2626] leading-snug"
+                        className="text-[12.5px] sm:text-[13px] font-semibold text-[#DC2626] leading-snug"
                       >
                         {selectedLang === 'EN'
                           ? `Annual: save ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualSavingsAmount)} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualMonthlyEquivalent)}/mo`
-                          : `Anual: ahorra ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualSavingsAmount)} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualMonthlyEquivalent)}/mes`}
+                          : `Anual: ahorra ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualSavingsAmount)} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualMonthlyEquivalent)} al mes`}
                       </p>
                     </>
                   ) : (
                     <p
                       data-testid="combined-brief-savings-line"
-                      className="text-[13px] sm:text-[13.5px] leading-snug text-left"
+                      className="text-[13px] sm:text-[13.5px] font-semibold text-[#DC2626] leading-snug text-left"
                     >
-                      <span className="font-bold text-[#DC2626]">
-                        {selectedLang === 'EN'
-                          ? `Save ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%)`
-                          : `Ahorras ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%)`}
-                      </span>
-                      <span className="font-normal text-[#595959]">
-                        {selectedLang === 'EN'
-                          ? ` · ${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)}/mo`
-                          : ` · ${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)}/mes`}
-                      </span>
+                      {selectedLang === 'EN'
+                        ? `Save ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)}/mo`
+                        : `Ahorras ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)} al mes`}
                     </p>
                   )}
                 </div>
@@ -837,7 +834,7 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                 </p>
               )}
 
-              {/* Non-pill, left-aligned 1-line demi-bold Next Step action (no colon) with red circular arrow underneath */}
+              {/* Non-pill, left-aligned horizontal CTA: red circular arrow + Acuerdos */}
               <button
                 type="button"
                 data-testid="membership-next-step-btn"
@@ -849,24 +846,19 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                     handleOpenStartModal();
                   }
                 }}
-                className="group mt-5 inline-flex flex-col items-start justify-start gap-2 bg-transparent border-0 p-0 text-left text-[#0D224A] hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 rounded"
+                className="group mt-5 inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left text-[#0D224A] hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 rounded"
               >
-                <span
-                  data-testid="membership-next-step-label-line"
-                  className="inline-flex items-baseline gap-1.5 text-left leading-tight whitespace-nowrap"
-                >
-                  <span className="text-[14px] sm:text-[14.5px] font-semibold text-[#595959]">
-                    {selectedLang === 'EN' ? 'Next step' : 'Próximo paso'}
-                  </span>
-                  <span className="text-[14.5px] sm:text-[15px] font-semibold text-[#0D224A]">
-                    {selectedLang === 'EN' ? 'Agreements' : 'Acuerdos'}
-                  </span>
-                </span>
                 <span
                   data-testid="membership-next-step-arrow-circle"
                   className="w-[28px] h-[28px] rounded-full bg-[#DC2626] group-hover:bg-[#B91C1C] text-white inline-flex items-center justify-center shrink-0 transition-colors"
                 >
                   <ArrowRight className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                </span>
+                <span
+                  data-testid="membership-next-step-label-line"
+                  className="text-[14.5px] sm:text-[15px] font-semibold text-[#0D224A] leading-tight whitespace-nowrap"
+                >
+                  {selectedLang === 'EN' ? 'Agreements' : 'Acuerdos'}
                 </span>
               </button>
             </div>
