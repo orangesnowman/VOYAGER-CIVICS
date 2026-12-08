@@ -55,7 +55,6 @@ import {
   VOYAGER_ECOSYSTEM_EVENT,
 } from '../services/voyagerSystemContext';
 import { CustomMembershipBuilder } from './CustomMembershipBuilder';
-import { RequirementsAgreementsBubble } from './RequirementsAgreementsBubble';
 
 interface RoadmapPanelProps {
   selectedLang: 'EN' | 'ES';
@@ -78,7 +77,7 @@ interface RoadmapPanelProps {
   learnedWords?: string[];
   accentPatterns?: string[];
   onAskVoyager: (text: string) => void;
-  onNavigateTab?: (tab: 'home' | 'chat' | 'progress' | 'teachers' | 'settings' | 'certificates') => void;
+  onNavigateTab?: (tab: 'home' | 'chat' | 'progress' | 'teachers' | 'settings' | 'certificates' | 'membership') => void;
   onLogout?: () => void;
   onRedoOnboarding?: () => void;
   onLoadChat?: (chat: any) => void;
@@ -5139,18 +5138,6 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                   </div>
                 </div>
 
-                {/* MEMBRESÍA PERSONALIZADA / CUSTOM MEMBERSHIP SECTION */}
-                <div id="voyager-payments-index-card" className="w-full min-w-0 pt-[3em] scroll-mt-4">
-                  <CustomMembershipBuilder
-                    selectedLang={selectedLang}
-                    onAskVoyager={(prompt) => {
-                      handleStopVoiceExplanation();
-                      onAskVoyager(prompt);
-                    }}
-                    onStopVoyagerAudio={onStopVoyagerAudio}
-                  />
-                </div>
-
                 {/* 📊 Lesson Analysis Section: Vintage Index Card matching the rest of the application */}
                 <div className="w-full min-w-0 pt-[3em]">
                   <div className="text-left mb-3">
@@ -5620,13 +5607,20 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
 
                         const scrollToMembershipPlans = () => {
                           setSelectedSuggestionId(null);
-                          setActivePaymentsTab('packages');
-                          setTimeout(() => {
-                            const el = document.getElementById('voyager-payments-index-card');
-                            if (el) {
-                              el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }
-                          }, 50);
+                          try {
+                            sessionStorage.setItem('voyager_pending_membership_tab', 'membership');
+                          } catch {
+                            // ignore
+                          }
+                          if (typeof window !== 'undefined') {
+                            window.location.hash = '#/membership';
+                            window.dispatchEvent(
+                              new CustomEvent('voyager:open-membership-tab', {
+                                detail: { tab: 'membership' },
+                              })
+                            );
+                          }
+                          onNavigateTab?.('membership');
                         };
 
                         return (
@@ -6013,11 +6007,20 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                       onStartLesson={onStartLesson}
                       onStopVoyagerAudio={onStopVoyagerAudio}
                       onOpenMembershipPlans={() => {
-                        setActivePaymentsTab('packages');
-                        setTimeout(() => {
-                          const el = document.getElementById('voyager-payments-index-card');
-                          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        }, 50);
+                        try {
+                          sessionStorage.setItem('voyager_pending_membership_tab', 'membership');
+                        } catch {
+                          // ignore
+                        }
+                        if (typeof window !== 'undefined') {
+                          window.location.hash = '#/membership';
+                          window.dispatchEvent(
+                            new CustomEvent('voyager:open-membership-tab', {
+                              detail: { tab: 'membership' },
+                            })
+                          );
+                        }
+                        onNavigateTab?.('membership');
                       }}
                       hideHeader={true}
                     />
@@ -6063,14 +6066,6 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                       onStartLesson={onStartLesson}
                       user={user}
                     />
-                    <RequirementsAgreementsBubble
-                      selectedLang={selectedLang}
-                      onAskVoyager={(prompt) => {
-                        handleStopVoiceExplanation();
-                        onAskVoyager(prompt);
-                      }}
-                      onStopVoyagerAudio={onStopVoyagerAudio}
-                    />
                   </div>
                 </div>
 
@@ -6082,17 +6077,23 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                     onUnreadCountChange={setMessagingUnreadCount}
                     onAskVoyager={onAskVoyager}
                     onOpenInvoice={(billId) => {
-                      if (activeSubTab !== 'welcome') {
-                        setActiveSubTab('welcome');
-                      }
-                      setActivePaymentsTab('bills');
-                      setSelectedBillId(billId || null);
-                      setTimeout(() => {
-                        const el = document.getElementById('voyager-payments-index-card');
-                        if (el) {
-                          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      try {
+                        sessionStorage.setItem('voyager_pending_membership_tab', 'bills');
+                        if (billId) {
+                          sessionStorage.setItem('voyager_pending_invoice_id', billId);
                         }
-                      }, 50);
+                      } catch {
+                        // ignore
+                      }
+                      if (typeof window !== 'undefined') {
+                        window.location.hash = '#/membership';
+                        window.dispatchEvent(
+                          new CustomEvent('voyager:open-membership-tab', {
+                            detail: { tab: 'bills', billId: billId || null },
+                          })
+                        );
+                      }
+                      onNavigateTab?.('membership');
                     }}
                   />
                 </div>

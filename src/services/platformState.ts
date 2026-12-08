@@ -66,6 +66,30 @@ export const SECTION_REGISTRY: Record<string, SectionMetadata> = {
     },
     isContextualAssistantOnly: true
   },
+  membership: {
+    id: 'membership',
+    title: {
+      EN: 'Membership',
+      ES: 'Membresía'
+    },
+    passportTitle: {
+      EN: 'MEMBERSHIP',
+      ES: 'MEMBRESÍA'
+    },
+    passportName: {
+      EN: 'MEMBERSHIP',
+      ES: 'MEMBRESÍA'
+    },
+    description: {
+      EN: 'Custom membership plan builder, credit cards, and monthly invoices.',
+      ES: 'Plan de membresía personalizado, tarjetas de crédito y facturas mensuales.'
+    },
+    welcomeMessage: {
+      EN: 'Welcome to the Membership section. Here we can design a custom plan together that fits your budget, your time, and your goals. Would you like me to help you build your plan now?',
+      ES: 'Bienvenido a la sección de Membresía. Aquí podemos diseñar juntos un plan personalizado que se ajuste a tu presupuesto, tu tiempo y tus metas. ¿Te gustaría que te ayude a armar tu plan ahora?'
+    },
+    isContextualAssistantOnly: true
+  },
   teachers: {
     id: 'teachers',
     title: {

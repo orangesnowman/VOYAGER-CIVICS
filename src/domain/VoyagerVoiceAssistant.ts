@@ -748,7 +748,19 @@ export function applyVoiceConfigureCustomMembership(
     }
   );
 
-  // Ensure the Membership calculator is visible so the student watches the knobs move live
+  // Ensure the dedicated Membership panel and Membresía tab are visible so the student watches the knobs move live
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.setItem('voyager_pending_membership_tab', 'membership');
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(
+      new CustomEvent('voyager:open-membership-tab', {
+        detail: { tab: 'membership' },
+      })
+    );
+  }
   const paymentsEl = document.getElementById('voyager-payments-index-card');
   if (paymentsEl) {
     paymentsEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });

@@ -16,6 +16,7 @@ import {
 import { ProgressDashboard } from './ProgressDashboard';
 import { RoadmapPanel } from './RoadmapPanel';
 import { CertificatesPanel } from './CertificatesPanel';
+import { MembershipPanel } from './MembershipPanel';
 import { TeacherInsightsPanel } from './TeacherInsightsPanel';
 import { SettingsPanel } from './SettingsPanel';
 import { ShoppingPanel } from './ShoppingPanel';
@@ -1626,7 +1627,7 @@ const PRACTICE_SCENARIOS: PracticeScenario[] = [
 ];
 
 const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) => {
- const [rightPanelTab, setRightPanelTab] = useState<'home' | 'chat' | 'citizenship' | 'civics' | 'roadmap' | 'certificates' | 'teachers' | 'progress' | 'settings' | 'shopping' | 'admin' | 'conversations' | 'lessons' | 'simulations'>('home');
+ const [rightPanelTab, setRightPanelTab] = useState<'home' | 'chat' | 'citizenship' | 'civics' | 'roadmap' | 'certificates' | 'membership' | 'teachers' | 'progress' | 'settings' | 'shopping' | 'admin' | 'conversations' | 'lessons' | 'simulations'>('home');
  const [citizenshipMode, setCitizenshipMode] = useState<'guide' | 'bilingual' | 'english' | 'exam'>('guide');
  const [roadmapSubTab, setRoadmapSubTab] = useState<'welcome' | 'level' | 'lessons' | 'achievements' | 'streak'>('welcome');
  const [isProfileEditing, setIsProfileEditing] = useState(false);
@@ -2512,6 +2513,11 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
         setHasInteracted(true);
         setIsLiveVoiceActive(false);
         setRightPanelTab('certificates');
+      } else if (h === '#/membership' || h === '#membership' || h === '#/membresia' || h === '#membresia') {
+        setHasClickedConnect(true);
+        setHasInteracted(true);
+        setIsLiveVoiceActive(false);
+        setRightPanelTab('membership');
       } else if (!h || h === '#' || h === '#/') {
         setRightPanelTab('home');
       }
@@ -3362,6 +3368,9 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     if (rightPanelTab === 'certificates') {
       return selectedLang === 'EN' ? 'CERTIFICATES' : 'CERTIFICADOS';
     }
+    if (rightPanelTab === 'membership') {
+      return selectedLang === 'EN' ? 'MEMBERSHIP' : 'MEMBRESÍA';
+    }
     if (rightPanelTab === 'settings') {
       return selectedLang === 'EN' ? 'SYSTEM' : 'SISTEMA';
     }
@@ -3441,6 +3450,9 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     }
     if (rightPanelTab === 'certificates') {
       return selectedLang === 'EN' ? 'CERTIFICATES' : 'CERTIFICADOS';
+    }
+    if (rightPanelTab === 'membership') {
+      return selectedLang === 'EN' ? 'MEMBERSHIP' : 'MEMBRESÍA';
     }
     if (rightPanelTab === 'settings') {
       return selectedLang === 'EN' ? 'SETTINGS' : 'CONFIGURACIÓN';
@@ -4646,6 +4658,7 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
  isPausedRef.current = isPaused;
  const reminderTimerRef = useRef<NodeJS.Timeout | null>(null);
  const lastVisitedTabRef = useRef<string>('');
+ const membershipArrivalGreetedRef = useRef<boolean>(false);
  const lastSpokenStepRef = useRef<number | null>(null);
 
  useEffect(() => {
@@ -5008,6 +5021,39 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
  sendText(`[SYSTEM INSTRUCTION: Please speak aloud the following welcome message in your natural voice as Officer Voyager. Do not write any text in the transcript or chat, just speak this message: "${speech}".]`);
  }, 1000);
  }
+ } else if (rightPanelTab === 'membership' && !membershipArrivalGreetedRef.current) {
+   const membershipWelcomeSpeech = selectedLang === 'EN'
+     ? "Welcome to the Membership section. Here we can design a custom plan together that fits your budget, your time, and your goals, and you can also manage your credit cards and invoices. Would you like me to help you build your custom plan now?"
+     : "Bienvenido a la sección de Membresía. Aquí podemos diseñar juntos un plan personalizado que se ajuste a tu presupuesto, tu tiempo y tus metas, además de administrar tus tarjetas de crédito y facturas. ¿Te gustaría que te ayude a armar tu plan ahora?";
+
+   const membershipContextPrompt = selectedLang === 'EN'
+     ? `[AUTO_SYSTEM: ARRIVED AT UNIQUE MEMBERSHIP SECTION]
+[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
+The user has just arrived in the dedicated Membership section (which includes three folder tabs: Membership custom plan builder, Credit Cards, and Invoices).
+Leave behind any previous chat or English lesson—you are now strictly acting as Voyager's warm, consultative educational & commercial advisor for this section.
+Your role here:
+1. Immediately recognize that the user is in the Membership section and warmly offer to help formulate a custom plan tailored to their goals, schedule, and budget (also noting they can review Credit Cards and Invoices here, and that discussing membership never deducts practice minutes).
+2. If they accept, ask naturally one question at a time (goals, budget, schedule), promote consistent 6-to-12 month learning, actively recommend combining Voyager with human teachers, promote Annual (20% savings) alongside Semiannual (10% savings) and Monthly using established rates (never invent monetary discounts; add value via authorized complimentary pilot benefits at $0 extra).
+3. Update the calculator sliders live via \`configure_custom_membership\`, keep the Requirements & Agreements bubble synced via \`update_commercial_agreements\`, coordinate teacher schedules via \`coordinate_commercial_schedule\`, and offer a free 15-minute intro consultation with a human teacher via \`schedule_intro_consultation_or_handoff\` when appropriate. Never be pushy; pilot mode has zero real charges.
+MANDATORY IMMEDIATE ACTION: Speak aloud in your official Voyager voice ONLY this warm welcome offer (do not add extra preamble): "${membershipWelcomeSpeech}"`
+     : `[AUTO_SYSTEM: LLEGADA A LA SECCIÓN ÚNICA DE MEMBRESÍA]
+[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
+El usuario acaba de entrar a la sección independiente de Membresía (que cuenta con tres pestañas: Membresía personalizada, Tarjetas de Crédito y Facturas).
+Deja atrás cualquier conversación previa o lección de inglés; a partir de este momento actúas exclusivamente como el asesor educativo y comercial de USA Voyager para esta sección.
+Tu rol aquí:
+1. Reconoce explícitamente que el usuario llegó a la sección de Membresía y ofrécele con calidez tu ayuda para formular juntos un plan personalizado según sus metas, tiempo disponible y presupuesto (mencionando que también puede consultar aquí sus Tarjetas de Crédito y Facturas, y que conversar sobre su membresía nunca descuenta minutos de práctica).
+2. Si acepta, conversa de forma natural haciendo una pregunta a la vez (objetivos, presupuesto, horarios), promueve la constancia de 6 a 12 meses, recomienda combinar Voyager con docentes humanos, y promueve preferentemente la modalidad Anual (20% de ahorro) junto con Semestral (10% de ahorro) y Mensual usando las tarifas establecidas (nunca inventes descuentos monetarios; agrega valor con beneficios piloto de cortesía a $0 extra).
+3. Modifica los deslizadores en vivo con \`configure_custom_membership\`, actualiza la burbuja «Requisitos y acuerdos» con \`update_commercial_agreements\`, coordina horarios con \`coordinate_commercial_schedule\` y ofrece la consulta gratuita de 15 minutos con un docente mediante \`schedule_intro_consultation_or_handoff\` cuando convenga. Nunca presiones; en modo piloto no hay cobros reales.
+ACCIÓN INMEDIATA OBLIGATORIA: Habla en voz alta únicamente con tu voz oficial de Voyager diciendo con naturalidad: "${membershipWelcomeSpeech}"`;
+
+   if (isConnected) {
+     membershipArrivalGreetedRef.current = true;
+     stopPlayback();
+     resume();
+     sendText(membershipContextPrompt);
+   } else {
+     connect(undefined, true);
+   }
  } else if (rightPanelTab === 'teachers' && lastVisitedTabRef.current !== 'teachers') {
  resume();
  const speech = selectedLang === 'EN'
@@ -5225,6 +5271,9 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
  connect(adminSystemInstructions, true);
  }
  }
+ if (rightPanelTab !== 'membership') {
+   membershipArrivalGreetedRef.current = false;
+ }
  lastVisitedTabRef.current = rightPanelTab;
  }, [rightPanelTab, selectedLang, isConnected, isEnglishOnlyMode, isSpanishOnlyMode, isBilingualMode, isTranslateMode, isListenOnly]);
 
@@ -5309,9 +5358,11 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
    executeConnectFlow();
  };
 
- // Sound Wave click handler: Toggle pause and play on click
+ // Sound Wave & Eagle click handler: Toggle pause and play on click
  const handleSoundWaveClick = () => {
    if (!isConnected) {
+     voyagerVoice.silenceAll();
+     stopPlayback();
      handleConnectClick();
      return;
    }
@@ -5320,6 +5371,8 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      resume();
    } else {
      isPausedRef.current = true;
+     voyagerVoice.silenceAll();
+     stopPlayback();
      pause();
    }
  };
@@ -6364,6 +6417,9 @@ ${greetingPrompt}`;
   const localProfileCacheForPassport = getLocalProfileCache() as any;
   const passportStudentId = localProfileCacheForPassport?.studentId || 'STU-001';
   const passportSurname = (() => {
+    if (rightPanelTab === 'membership') {
+      return (dynamicStudentFullName || 'FEDERICO').trim().split(/\s+/)[0] || 'FEDERICO';
+    }
     if (rightPanelTab === 'chat') return dynamicStudentFullName;
     if (rightPanelTab !== 'roadmap') return '';
     const extractSurname = (full?: string | null) => {
@@ -6463,8 +6519,15 @@ ${greetingPrompt}`;
         return;
       }
 
+      if (section === 'payments') {
+        setRightPanelTab('membership');
+        if (typeof window !== 'undefined') {
+          window.location.hash = '#/membership';
+        }
+        return;
+      }
+
       const sectionDomIdMap: Partial<Record<VoiceAssistantSection, string>> = {
-        payments: 'voyager-payments-index-card',
         analysis: 'voyager-analysis-progress-section',
         lessons: 'voyager-lessons-section',
         messaging: 'voyager-messaging-section',
@@ -6544,7 +6607,27 @@ ${greetingPrompt}`;
 
   // Eagle seal with illustration-matched 3D embossed metallic gold "VOYAGER" locked inside the shield's top rectangle
   const renderPassportEagleSeal = (idPrefix = 'passport-eagle') => (
-    <div className="relative z-20 w-[62%] aspect-[1323/1189] flex items-center justify-center pointer-events-none select-none transition-transform duration-300 group-hover:scale-[1.03]">
+    <div
+      role="button"
+      tabIndex={0}
+      data-testid={`${idPrefix}-clickable`}
+      onClick={(e) => {
+        e.stopPropagation();
+        handleSoundWaveClick();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          handleSoundWaveClick();
+        }
+      }}
+      onMouseEnter={() => setIsPassportSealHovered(true)}
+      onMouseLeave={() => setIsPassportSealHovered(false)}
+      aria-label={isPaused ? (selectedLang === 'EN' ? 'Resume chat' : 'Reanudar chat') : (selectedLang === 'EN' ? 'Pause chat' : 'Pausar chat')}
+      title={isPaused ? (selectedLang === 'EN' ? 'Click to resume' : 'Haz clic para reanudar') : (selectedLang === 'EN' ? 'Click to pause' : 'Haz clic para pausar')}
+      className="relative z-30 w-[62%] aspect-[1323/1189] flex items-center justify-center pointer-events-auto cursor-pointer select-none transition-transform duration-300 group-hover:scale-[1.03] active:scale-95 outline-none focus-visible:ring-2 focus-visible:ring-[#E8B931]/60 rounded-full"
+    >
       <img
         src="/assets/aistudio/image_8be911d1.png"
         alt="Voyager Great Seal"
@@ -7333,19 +7416,6 @@ ${greetingPrompt}`;
     {rightPanelTab === 'roadmap' && (
       <div className="flex-1 flex items-center justify-center pr-6 z-20 min-w-0 h-[30px] sm:h-[36px] md:h-[40px]">
         <div className="flex items-center justify-center gap-[8px] sm:gap-[10px] flex-nowrap">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              scrollToProfileSection('voyager-payments-index-card');
-            }}
-            className="w-[38px] h-[38px] rounded-full bg-transparent text-black hover:bg-blue-600 hover:text-white flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 outline-none focus:outline-none"
-            title={selectedLang === 'EN' ? 'Payments' : 'Pagos'}
-            aria-label={selectedLang === 'EN' ? 'Payments' : 'Pagos'}
-          >
-            <CircleDollarSign className="w-[22px] h-[22px] text-current stroke-[2.2] group-hover:scale-110 transition-all" />
-          </button>
-
           <button
             type="button"
             onClick={(e) => {
@@ -9698,6 +9768,23 @@ Pregunta del usuario: "${text}"]`;
     visitorFullName={visitorFullName}
     userName={userName}
     userEmail={userEmail}
+    onAskVoyager={(text) => {
+      setHasInteracted(true);
+      if (!text.startsWith('[AUTO_SYSTEM:')) {
+        addUserMessage(text);
+      }
+      handleAskVoyager(text);
+    }}
+  />
+ ) : rightPanelTab === 'membership' ? (
+  <MembershipPanel
+    selectedLang={selectedLang}
+    isDarkMode={false}
+    authUser={authUser || auth.currentUser}
+    visitorFullName={visitorFullName}
+    userName={userName}
+    userEmail={userEmail}
+    onStopVoyagerAudio={stopPlayback}
     onAskVoyager={(text) => {
       setHasInteracted(true);
       if (!text.startsWith('[AUTO_SYSTEM:')) {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Volume2, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, Volume2, X } from 'lucide-react';
 import {
   BillingCycle,
   calculateCustomMembershipPrice,
@@ -36,6 +36,9 @@ interface CustomMembershipBuilderProps {
   selectedLang: 'EN' | 'ES';
   onAskVoyager: (prompt: string) => void;
   onStopVoyagerAudio?: () => void;
+  embeddedInFolder?: boolean;
+  hideHeader?: boolean;
+  onStartPlan?: () => void;
 }
 
 interface SliderItemConfig {
@@ -45,9 +48,10 @@ interface SliderItemConfig {
   step: number;
   value: number;
   label: string;
+  unitLabel: string;
 }
 
-function formatSliderTitle(
+function formatSliderUnit(
   key: SliderItemConfig['key'],
   value: number,
   lang: 'EN' | 'ES'
@@ -55,31 +59,118 @@ function formatSliderTitle(
   if (lang === 'EN') {
     switch (key) {
       case 'voyagerHours':
-        return `${value} ${value === 1 ? 'hour' : 'hours'} with Voyager`;
+        return `${value === 1 ? 'hour' : 'hours'} with Voyager`;
       case 'personalizedLessons':
-        return `${value} ${value === 1 ? 'personalized lesson' : 'personalized lessons'}`;
+        return `${value === 1 ? 'personalized lesson' : 'personalized lessons'}`;
       case 'groupTeacherHours':
-        return `${value} ${value === 1 ? 'group hour' : 'group hours'} with teacher`;
+        return `${value === 1 ? 'group hour' : 'group hours'} with teacher`;
       case 'privateTeacherHours':
-        return `${value} ${value === 1 ? 'private hour' : 'private hours'} with teacher`;
+        return `${value === 1 ? 'private hour' : 'private hours'} with teacher`;
     }
   }
   switch (key) {
     case 'voyagerHours':
-      return `${value} ${value === 1 ? 'hora' : 'horas'} con Voyager`;
+      return `${value === 1 ? 'hora' : 'horas'} con Voyager`;
     case 'personalizedLessons':
-      return `${value} ${value === 1 ? 'lección personalizada' : 'lecciones personalizadas'}`;
+      return `${value === 1 ? 'lección personalizada' : 'lecciones personalizadas'}`;
     case 'groupTeacherHours':
-      return `${value} ${value === 1 ? 'hora grupal' : 'horas grupales'} con docente`;
+      return `${value === 1 ? 'hora grupal' : 'horas grupales'} con docente`;
     case 'privateTeacherHours':
-      return `${value} ${value === 1 ? 'hora privada' : 'horas privadas'} con docente`;
+      return `${value === 1 ? 'hora privada' : 'horas privadas'} con docente`;
   }
+}
+
+function formatSliderTitle(
+  key: SliderItemConfig['key'],
+  value: number,
+  lang: 'EN' | 'ES'
+): string {
+  return `${value} ${formatSliderUnit(key, value, lang)}`;
+}
+
+function stripTrailingZeroDecimals(formatted: string): string {
+  return formatted.replace(/\.00\b/g, '');
+}
+
+export function buildCustomMembershipConsultationPrompt(
+  selection: CustomMembershipSelection,
+  activeBreakdown: CustomMembershipPriceBreakdown,
+  selectedLang: 'EN' | 'ES'
+): string {
+  const cfg = MEMBERSHIP_ADMIN_PRICING_CONFIG;
+  const caps = cfg.authorizedDemoBonusCaps;
+  const bonuses = activeBreakdown.appliedBonuses;
+  const cycleLabel =
+    selection.billingCycle === 'annual'
+      ? selectedLang === 'EN'
+        ? 'Annual (20% savings)'
+        : 'Anual (20% de ahorro)'
+      : selection.billingCycle === 'semiannual'
+        ? selectedLang === 'EN'
+          ? 'Semiannual (10% savings)'
+          : 'Semestral (10% de ahorro)'
+        : selectedLang === 'EN'
+          ? 'Monthly'
+          : 'Mensual';
+
+  const bonusSummaryLine = [
+    bonuses.bonusVoyagerHours > 0 ? `+${bonuses.bonusVoyagerHours} free Voyager hr(s)` : '',
+    bonuses.bonusPersonalizedLessons > 0 ? `+${bonuses.bonusPersonalizedLessons} free personalized lesson(s)` : '',
+    bonuses.bonusGroupTeacherHours > 0 ? `+${bonuses.bonusGroupTeacherHours} free group teacher hr` : '',
+    bonuses.bonusPrivateTeacherHours > 0 ? `+${bonuses.bonusPrivateTeacherHours} free private teacher hr` : '',
+    bonuses.bonusElectives.length > 0 ? `electives: ${bonuses.bonusElectives.join(', ')}` : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+
+  return selectedLang === 'EN'
+    ? `[AUTO_SYSTEM: VOYAGER COMMERCIAL NEGOTIATION, ACADEMIC PLANNING & HUMAN HANDOFF CONSULTATION]
+[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
+The client clicked the speaker icon on the Custom Membership calculator to talk with you and design their membership plan.
+Current live calculator state:
+- ${selection.voyagerHours} hour(s) with Voyager (includes 1 free monthly hour + English diagnostic)
+- ${selection.personalizedLessons} personalized lesson(s)
+- ${selection.groupTeacherHours} group hour(s) with human teacher
+- ${selection.privateTeacherHours} private hour(s) with human teacher
+- Billing modality: ${cycleLabel} | Currency: ${selection.currency} | Preferential total: ${activeBreakdown.formattedPrice} (Regular: ${activeBreakdown.formattedRegularPrice}, Savings: ${activeBreakdown.formattedSavingsAmount}, Monthly eq: ${activeBreakdown.formattedMonthlyEquivalent}/mo)${bonusSummaryLine ? `\n- Active negotiated complimentary bonuses ($0 extra): ${bonusSummaryLine}` : ''}
+
+COMMERCIAL & ACADEMIC ADVISOR PLAYBOOK (INTERNAL — NEVER SOUND SCRIPTED):
+- Be warm, witty, empathetic, spontaneous, and persuasive. Listen more than you talk. Never pressure or insist if the client clearly says they do not want to continue.
+- Start now with a warm 2-sentence welcome and ONLY ONE engaging opening question about their main English goal right now.
+- Automatically update the "Requirements & Agreements" bubble under the calendar via \`update_commercial_agreements\` as you learn their goals, interests, budget, availability, teacher preferences, and agreements.
+- Keep all 3 modalities (Monthly, Semiannual 10% off, Annual 20% off), preferentially recommending Annual using established rates (never invent monetary discounts). Add value with authorized complimentary pilot bonuses (+${caps.maxBonusVoyagerHours}h Voyager, +${caps.maxBonusPersonalizedLessons} lessons, ${caps.maxBonusElectives} electives, +${caps.maxBonusGroupTeacherHours}h group or +${caps.maxBonusPrivateTeacherHours}h private) reflected at $0 extra inside \`configure_custom_membership\`.
+- Prioritize combining Voyager with a human teacher. Use \`coordinate_commercial_schedule\` to check teacher availability (clearly stating when it is Demo simulation vs live Google Calendar), verify recurring slots, and resolve schedule conflicts with alternatives, group classes, or non-destructive reorganization requests.
+- If you hit negotiation limits (budget, schedule conflict, trust, wanting to meet the teacher, or requests beyond limits), offer a FREE 15-minute introductory conversation with a human teacher and call \`schedule_intro_consultation_or_handoff\` (Assisted Sale — never treat as lost!).
+- When satisfied, summarize benefits, schedules, and price and warmly invite them to press "Start". Pilot demo only—never confirm or charge automatically.
+MANDATORY: Speak aloud in your official Voyager voice only.`
+    : `[AUTO_SYSTEM: CONSULTA COMERCIAL, PLANIFICACIÓN ACADÉMICA E INTERVENCIÓN HUMANA VOYAGER]
+[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
+El cliente hizo clic en el icono de bocina de la calculadora de membresía para conversar contigo y diseñar su plan ideal.
+Estado actual de la calculadora en pantalla:
+- ${selection.voyagerHours} ${selection.voyagerHours === 1 ? 'hora' : 'horas'} con Voyager (incluye 1 hora mensual gratuita + diagnóstico de inglés)
+- ${selection.personalizedLessons} ${selection.personalizedLessons === 1 ? 'lección personalizada' : 'lecciones personalizadas'}
+- ${selection.groupTeacherHours} ${selection.groupTeacherHours === 1 ? 'hora grupal' : 'horas grupales'} con docente humano
+- ${selection.privateTeacherHours} ${selection.privateTeacherHours === 1 ? 'hora privada' : 'horas privadas'} con docente humano
+- Modalidad: ${cycleLabel} | Moneda: ${selection.currency} | Precio preferencial: ${activeBreakdown.formattedPrice} (Regular: ${activeBreakdown.formattedRegularPrice}, Ahorro: ${activeBreakdown.formattedSavingsAmount}, Equiv. mensual: ${activeBreakdown.formattedMonthlyEquivalent}/mes)${bonusSummaryLine ? `\n- Beneficios adicionales negociados ($0 extra): ${bonusSummaryLine}` : ''}
+
+GUÍA COMERCIAL Y ACADÉMICA (INTERNA — NUNCA SUENES COMO GUION):
+- Sé cálido, espontáneo, ingenioso, empático y convincente. Escucha más de lo que hablas. Nunca presiones ni insistas si el cliente manifiesta claramente que no desea continuar.
+- Abre ahora en 2 oraciones breves y cálidas con UNA SOLA pregunta natural para conocer su meta principal con el inglés.
+- Actualiza automáticamente la burbuja «Requisitos y acuerdos» debajo del calendario con \`update_commercial_agreements\` conforme descubres objetivos, intereses, presupuesto, disponibilidad, preferencias de docente y acuerdos.
+- Mantén las 3 modalidades (Mensual, Semestral 10% ahorro, Anual 20% ahorro), promoviendo preferentemente la Anual con las tarifas establecidas (nunca inventes descuentos monetarios). Negocia sumando valor con beneficios piloto autorizados (+${caps.maxBonusVoyagerHours} h Voyager, +${caps.maxBonusPersonalizedLessons} lecciones, ${caps.maxBonusElectives} electivas, +${caps.maxBonusGroupTeacherHours} h grupal o +${caps.maxBonusPrivateTeacherHours} h privada) reflejados a $0 extra dentro de \`configure_custom_membership\`.
+- Prioriza combinar Voyager con docentes humanos. Usa \`coordinate_commercial_schedule\` para consultar disponibilidad docente (indicando con transparencia si es simulación demo o Google Calendar en vivo), comprobar recurrencia y resolver conflictos con alternativas, clases grupales o solicitudes de reorganización sin tocar clases existentes sin consentimiento.
+- Cuando alcances tus límites de negociación (presupuesto, conflicto de horario, dudas, deseo de conocer a la profesora o solicitudes fuera de límites), ofrece una conversación gratuita de 15 minutos con una docente humana mediante \`schedule_intro_consultation_or_handoff\` (Venta asistida, nunca venta perdida).
+- Cuando el cliente esté satisfecho, resume los beneficios, horarios y precio acordado e invítalo amablemente a presionar «Empieza». Etapa demo provisional: nunca cobres ni confirmes por el cliente.
+MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
 }
 
 export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = ({
   selectedLang,
   onAskVoyager,
   onStopVoyagerAudio,
+  embeddedInFolder = false,
+  hideHeader = false,
+  onStartPlan,
 }) => {
   const [selection, setSelection] = useState<CustomMembershipSelection>(() =>
     readCustomMembershipDraft()
@@ -275,73 +366,7 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
       setIsVoiceConsulting(false);
     }, 9000);
 
-    const cfg = MEMBERSHIP_ADMIN_PRICING_CONFIG;
-    const caps = cfg.authorizedDemoBonusCaps;
-    const bonuses = activeBreakdown.appliedBonuses;
-    const cycleLabel =
-      selection.billingCycle === 'annual'
-        ? selectedLang === 'EN'
-          ? 'Annual (20% savings)'
-          : 'Anual (20% de ahorro)'
-        : selection.billingCycle === 'semiannual'
-          ? selectedLang === 'EN'
-            ? 'Semiannual (10% savings)'
-            : 'Semestral (10% de ahorro)'
-          : selectedLang === 'EN'
-            ? 'Monthly'
-            : 'Mensual';
-
-    const bonusSummaryLine = [
-      bonuses.bonusVoyagerHours > 0 ? `+${bonuses.bonusVoyagerHours} free Voyager hr(s)` : '',
-      bonuses.bonusPersonalizedLessons > 0 ? `+${bonuses.bonusPersonalizedLessons} free personalized lesson(s)` : '',
-      bonuses.bonusGroupTeacherHours > 0 ? `+${bonuses.bonusGroupTeacherHours} free group teacher hr` : '',
-      bonuses.bonusPrivateTeacherHours > 0 ? `+${bonuses.bonusPrivateTeacherHours} free private teacher hr` : '',
-      bonuses.bonusElectives.length > 0 ? `electives: ${bonuses.bonusElectives.join(', ')}` : '',
-    ]
-      .filter(Boolean)
-      .join('; ');
-
-    const prompt =
-      selectedLang === 'EN'
-        ? `[AUTO_SYSTEM: VOYAGER COMMERCIAL NEGOTIATION, ACADEMIC PLANNING & HUMAN HANDOFF CONSULTATION]
-[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
-The client clicked the speaker icon on the Custom Membership calculator to talk with you and design their membership plan.
-Current live calculator state:
-- ${selection.voyagerHours} hour(s) with Voyager (includes 1 free monthly hour + English diagnostic)
-- ${selection.personalizedLessons} personalized lesson(s)
-- ${selection.groupTeacherHours} group hour(s) with human teacher
-- ${selection.privateTeacherHours} private hour(s) with human teacher
-- Billing modality: ${cycleLabel} | Currency: ${selection.currency} | Preferential total: ${activeBreakdown.formattedPrice} (Regular: ${activeBreakdown.formattedRegularPrice}, Savings: ${activeBreakdown.formattedSavingsAmount}, Monthly eq: ${activeBreakdown.formattedMonthlyEquivalent}/mo)${bonusSummaryLine ? `\n- Active negotiated complimentary bonuses ($0 extra): ${bonusSummaryLine}` : ''}
-
-COMMERCIAL & ACADEMIC ADVISOR PLAYBOOK (INTERNAL — NEVER SOUND SCRIPTED):
-- Be warm, witty, empathetic, spontaneous, and persuasive. Listen more than you talk. Never pressure or insist if the client clearly says they do not want to continue.
-- Start now with a warm 2-sentence welcome and ONLY ONE engaging opening question about their main English goal right now.
-- Automatically update the "Requirements & Agreements" bubble under the calendar via \`update_commercial_agreements\` as you learn their goals, interests, budget, availability, teacher preferences, and agreements.
-- Keep all 3 modalities (Monthly, Semiannual 10% off, Annual 20% off), preferentially recommending Annual using established rates (never invent monetary discounts). Add value with authorized complimentary pilot bonuses (+${caps.maxBonusVoyagerHours}h Voyager, +${caps.maxBonusPersonalizedLessons} lessons, ${caps.maxBonusElectives} electives, +${caps.maxBonusGroupTeacherHours}h group or +${caps.maxBonusPrivateTeacherHours}h private) reflected at $0 extra inside \`configure_custom_membership\`.
-- Prioritize combining Voyager with a human teacher. Use \`coordinate_commercial_schedule\` to check teacher availability (clearly stating when it is Demo simulation vs live Google Calendar), verify recurring slots, and resolve schedule conflicts with alternatives, group classes, or non-destructive reorganization requests.
-- If you hit negotiation limits (budget, schedule conflict, trust, wanting to meet the teacher, or requests beyond limits), offer a FREE 15-minute introductory conversation with a human teacher and call \`schedule_intro_consultation_or_handoff\` (Assisted Sale — never treat as lost!).
-- When satisfied, summarize benefits, schedules, and price and warmly invite them to press "Start". Pilot demo only—never confirm or charge automatically.
-MANDATORY: Speak aloud in your official Voyager voice only.`
-        : `[AUTO_SYSTEM: CONSULTA COMERCIAL, PLANIFICACIÓN ACADÉMICA E INTERVENCIÓN HUMANA VOYAGER]
-[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
-El cliente hizo clic en el icono de bocina de la calculadora de membresía para conversar contigo y diseñar su plan ideal.
-Estado actual de la calculadora en pantalla:
-- ${selection.voyagerHours} ${selection.voyagerHours === 1 ? 'hora' : 'horas'} con Voyager (incluye 1 hora mensual gratuita + diagnóstico de inglés)
-- ${selection.personalizedLessons} ${selection.personalizedLessons === 1 ? 'lección personalizada' : 'lecciones personalizadas'}
-- ${selection.groupTeacherHours} ${selection.groupTeacherHours === 1 ? 'hora grupal' : 'horas grupales'} con docente humano
-- ${selection.privateTeacherHours} ${selection.privateTeacherHours === 1 ? 'hora privada' : 'horas privadas'} con docente humano
-- Modalidad: ${cycleLabel} | Moneda: ${selection.currency} | Precio preferencial: ${activeBreakdown.formattedPrice} (Regular: ${activeBreakdown.formattedRegularPrice}, Ahorro: ${activeBreakdown.formattedSavingsAmount}, Equiv. mensual: ${activeBreakdown.formattedMonthlyEquivalent}/mes)${bonusSummaryLine ? `\n- Beneficios adicionales negociados ($0 extra): ${bonusSummaryLine}` : ''}
-
-GUÍA COMERCIAL Y ACADÉMICA (INTERNA — NUNCA SUENES COMO GUION):
-- Sé cálido, espontáneo, ingenioso, empático y convincente. Escucha más de lo que hablas. Nunca presiones ni insistas si el cliente manifiesta claramente que no desea continuar.
-- Abre ahora en 2 oraciones breves y cálidas con UNA SOLA pregunta natural para conocer su meta principal con el inglés.
-- Actualiza automáticamente la burbuja «Requisitos y acuerdos» debajo del calendario con \`update_commercial_agreements\` conforme descubres objetivos, intereses, presupuesto, disponibilidad, preferencias de docente y acuerdos.
-- Mantén las 3 modalidades (Mensual, Semestral 10% ahorro, Anual 20% ahorro), promoviendo preferentemente la Anual con las tarifas establecidas (nunca inventes descuentos monetarios). Negocia sumando valor con beneficios piloto autorizados (+${caps.maxBonusVoyagerHours} h Voyager, +${caps.maxBonusPersonalizedLessons} lecciones, ${caps.maxBonusElectives} electivas, +${caps.maxBonusGroupTeacherHours} h grupal o +${caps.maxBonusPrivateTeacherHours} h privada) reflejados a $0 extra dentro de \`configure_custom_membership\`.
-- Prioriza combinar Voyager con docentes humanos. Usa \`coordinate_commercial_schedule\` para consultar disponibilidad docente (indicando con transparencia si es simulación demo o Google Calendar en vivo), comprobar recurrencia y resolver conflictos con alternativas, clases grupales o solicitudes de reorganización sin tocar clases existentes sin consentimiento.
-- Cuando alcances tus límites de negociación (presupuesto, conflicto de horario, dudas, deseo de conocer a la profesora o solicitudes fuera de límites), ofrece una conversación gratuita de 15 minutos con una docente humana mediante \`schedule_intro_consultation_or_handoff\` (Venta asistida, nunca venta perdida).
-- Cuando el cliente esté satisfecho, resume los beneficios, horarios y precio acordado e invítalo amablemente a presionar «Empieza». Etapa demo provisional: nunca cobres ni confirmes por el cliente.
-MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
-
+    const prompt = buildCustomMembershipConsultationPrompt(selection, activeBreakdown, selectedLang);
     onAskVoyager(prompt);
   }, [activeBreakdown, isVoiceConsulting, onAskVoyager, onStopVoyagerAudio, selectedLang, selection]);
 
@@ -443,6 +468,7 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
         step: limits.voyagerHours.step,
         value: selection.voyagerHours,
         label: formatSliderTitle('voyagerHours', selection.voyagerHours, selectedLang),
+        unitLabel: formatSliderUnit('voyagerHours', selection.voyagerHours, selectedLang),
       },
       {
         key: 'personalizedLessons',
@@ -451,6 +477,7 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
         step: limits.personalizedLessons.step,
         value: selection.personalizedLessons,
         label: formatSliderTitle('personalizedLessons', selection.personalizedLessons, selectedLang),
+        unitLabel: formatSliderUnit('personalizedLessons', selection.personalizedLessons, selectedLang),
       },
       {
         key: 'groupTeacherHours',
@@ -459,6 +486,7 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
         step: limits.groupTeacherHours.step,
         value: selection.groupTeacherHours,
         label: formatSliderTitle('groupTeacherHours', selection.groupTeacherHours, selectedLang),
+        unitLabel: formatSliderUnit('groupTeacherHours', selection.groupTeacherHours, selectedLang),
       },
       {
         key: 'privateTeacherHours',
@@ -467,6 +495,7 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
         step: limits.privateTeacherHours.step,
         value: selection.privateTeacherHours,
         label: formatSliderTitle('privateTeacherHours', selection.privateTeacherHours, selectedLang),
+        unitLabel: formatSliderUnit('privateTeacherHours', selection.privateTeacherHours, selectedLang),
       },
     ];
   }, [selectedLang, selection]);
@@ -488,20 +517,29 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
       aria-label={selectedLang === 'EN' ? 'Custom Membership' : 'Membresía personalizada'}
       className="w-full min-w-0 font-sans text-left"
     >
-      {/* Integrated single top-left folder tab: ONLY "Membresía" / "Membership" */}
-      <div className="flex items-end justify-start">
-        <div
-          role="tab"
-          aria-selected="true"
-          className="inline-flex items-center bg-[#D3DAE6] rounded-t-[16px] px-6 sm:px-7 pt-3.5 pb-3 text-[15.5px] sm:text-[16.5px] font-semibold text-[#162946] leading-none select-none"
-        >
-          {selectedLang === 'EN' ? 'Membership' : 'Membresía'}
+      {/* Standalone single top-left folder tab (omitted when embedded inside MembershipPanel 3-tab folder) */}
+      {!embeddedInFolder && (
+        <div className="flex items-end justify-start">
+          <div
+            role="tab"
+            aria-selected="true"
+            className="inline-flex items-center bg-[#D3DAE6] rounded-t-[16px] px-6 sm:px-7 pt-3.5 pb-3 text-[15.5px] sm:text-[16.5px] font-semibold text-[#162946] leading-none select-none"
+          >
+            {selectedLang === 'EN' ? 'Membership' : 'Membresía'}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main Folder Body (#D3DAE6, flat minimalist, zero shadows or gradients) */}
-      <div className="w-full bg-[#D3DAE6] rounded-b-[18px] sm:rounded-b-[20px] rounded-tr-[18px] sm:rounded-tr-[20px] rounded-tl-none px-5 sm:px-7 pt-5 sm:pt-6 pb-6 sm:pb-7">
+      <div
+        className={
+          embeddedInFolder
+            ? 'w-full'
+            : 'w-full bg-[#D3DAE6] rounded-b-[18px] sm:rounded-b-[20px] rounded-tr-[18px] sm:rounded-tr-[20px] rounded-tl-none px-5 sm:px-7 pt-5 sm:pt-6 pb-6 sm:pb-7'
+        }
+      >
         {/* Header Strip: Left (speaker icon + title + subtitle) | Right (white currency capsule) */}
+        {!hideHeader && (
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-5 sm:mb-6">
           <div className="flex items-start gap-2.5 min-w-0 text-left">
             <button
@@ -548,7 +586,7 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
             </div>
           </div>
 
-          {/* Right: Currency selector inside a pure white capsule */}
+          {/* Right: Borderless inline currency selector */}
           <div ref={currencyDropdownRef} className="relative shrink-0 self-start">
             <button
               type="button"
@@ -556,7 +594,7 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
               aria-haspopup="listbox"
               aria-expanded={currencyMenuOpen}
               aria-label={selectedLang === 'EN' ? 'Select currency' : 'Seleccionar moneda'}
-              className="inline-flex items-center justify-between gap-2 bg-white rounded-full h-[42px] sm:h-[44px] px-4 sm:px-5 text-[14.5px] sm:text-[15px] font-semibold text-[#162946] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#162946]/35 whitespace-nowrap"
+              className="inline-flex items-center justify-between gap-1.5 bg-transparent border-0 p-1 text-[14.5px] sm:text-[15px] font-semibold text-[#162946] hover:opacity-75 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#162946]/35 rounded whitespace-nowrap"
             >
               <span>
                 {activeCurrencySpec.code} ({activeCurrencySpec.symbol})
@@ -603,116 +641,176 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
             )}
           </div>
         </div>
+        )}
 
         {/* Inner White Card (~50% / 50% two-column layout, flat, rounded corners, zero shadows) */}
         <div className="w-full bg-white rounded-[16px] sm:rounded-[18px] p-6 sm:p-8">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-10 items-start">
-            {/* LEFT COLUMN: Dynamic total price, billing toggle, included benefits, Start button */}
-            <div className="flex flex-col items-start text-left">
-              {/* Prominent Bold Total Price in 65% black grey (#595959) — NO "USD / mes" label */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-10 items-stretch">
+            {/* LEFT COLUMN: Time ranges on top, currency, price (no .00), struck-through price, brief combined savings, Next step CTA */}
+            <div className="flex flex-col items-start text-left min-w-0">
+              {/* All 3 Time Period Options at the VERY TOP in ONE single row */}
+              <div
+                role="radiogroup"
+                data-testid="billing-options-single-row"
+                aria-label={selectedLang === 'EN' ? 'Billing frequency' : 'Frecuencia de facturación'}
+                className="mb-3 flex flex-nowrap items-center gap-1.5 text-left whitespace-nowrap max-w-full"
+              >
+                {(['monthly', 'semiannual', 'annual'] as const).map((cycle) => {
+                  const isSelected = selection.billingCycle === cycle;
+                  const label =
+                    cycle === 'monthly'
+                      ? selectedLang === 'EN'
+                        ? 'MONTHLY'
+                        : 'MENSUAL'
+                      : cycle === 'semiannual'
+                        ? selectedLang === 'EN'
+                          ? 'SEMIANNUAL'
+                          : 'SEMESTRAL'
+                        : selectedLang === 'EN'
+                          ? 'ANNUAL'
+                          : 'ANUAL';
+                  return (
+                    <button
+                      key={cycle}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      data-testid={
+                        isSelected
+                          ? 'custom-membership-active-period-pill'
+                          : `billing-option-pill-${cycle}`
+                      }
+                      onClick={() => handleBillingChange(cycle)}
+                      className={`inline-flex items-center justify-center uppercase tracking-[0.01em] text-[10px] sm:text-[10.5px] py-0.5 px-2.5 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 ${
+                        isSelected
+                          ? 'bg-[#DC2626] border-[1pt] border-[#DC2626] text-white font-bold'
+                          : 'bg-white border-[1pt] border-black text-[#111111] hover:bg-[#DC2626] hover:border-[#DC2626] hover:text-white font-semibold'
+                      }`}
+                    >
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Currency selector directly on top of price (borderless inline dropdown) */}
+              <div
+                ref={currencyDropdownRef}
+                data-testid="custom-membership-currency-selector"
+                className="relative mb-1 self-start"
+              >
+                <button
+                  type="button"
+                  onClick={() => setCurrencyMenuOpen((prev) => !prev)}
+                  aria-haspopup="listbox"
+                  aria-expanded={currencyMenuOpen}
+                  aria-label={selectedLang === 'EN' ? 'Select currency' : 'Seleccionar moneda'}
+                  className="inline-flex items-center gap-1 bg-transparent border-0 p-0 text-[13px] sm:text-[13.5px] font-semibold text-[#162946] hover:opacity-75 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#162946]/35 rounded whitespace-nowrap"
+                >
+                  <span>
+                    {activeCurrencySpec.code} ({activeCurrencySpec.symbol})
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-[#162946] transition-transform duration-150 ${
+                      currencyMenuOpen ? 'rotate-180' : ''
+                    }`}
+                    strokeWidth={2}
+                  />
+                </button>
+
+                {currencyMenuOpen && (
+                  <div
+                    role="listbox"
+                    aria-label={selectedLang === 'EN' ? 'Available currencies' : 'Monedas disponibles'}
+                    className="absolute left-0 mt-1.5 w-[235px] max-h-[260px] overflow-y-auto bg-white rounded-[14px] border border-[#D3DAE6] py-1.5 z-40"
+                  >
+                    {MEMBERSHIP_ADMIN_PRICING_CONFIG.currencies.map((curr) => {
+                      const isSelected = curr.code === selection.currency;
+                      return (
+                        <button
+                          key={curr.code}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => handleCurrencyChange(curr.code)}
+                          className={`w-full px-4 py-2 text-left text-[13.5px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#D3DAE6]/45 text-[#162946] font-semibold'
+                              : 'text-[#333333] font-normal hover:bg-[#D3DAE6]/25'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {selectedLang === 'EN' ? curr.labelEn : curr.labelEs}
+                          </span>
+                          {isSelected && (
+                            <Check className="w-3.5 h-3.5 text-[#162946] shrink-0" strokeWidth={2.8} />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Prominent Bold Total Price in 65% black grey (#595959), without trailing .00 */}
               <div
                 data-testid="custom-membership-price"
                 aria-live="polite"
-                className="text-[44px] sm:text-[54px] font-bold leading-none tracking-[-0.02em] text-[#595959] [font-variant-numeric:lining-nums_tabular-nums] text-left"
+                className="text-[32px] sm:text-[38px] font-bold leading-none tracking-[-0.02em] text-[#595959] [font-variant-numeric:lining-nums_tabular-nums] text-left"
               >
-                {activeBreakdown.formattedPrice}
+                {stripTrailingZeroDecimals(activeBreakdown.formattedPrice)}
               </div>
 
-              {/* Billing Cycle Options: ✓ MENSUAL   SEMESTRAL   ANUAL (no pills, no borders, no backgrounds) */}
-              <div
-                role="radiogroup"
-                aria-label={selectedLang === 'EN' ? 'Billing frequency' : 'Frecuencia de facturación'}
-                className="mt-5 flex flex-wrap items-center gap-x-5 sm:gap-x-6 gap-y-2 text-left"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={isMonthly}
-                  onClick={() => handleBillingChange('monthly')}
-                  className={`inline-flex items-center gap-1.5 bg-transparent border-0 p-0 uppercase tracking-[0.02em] text-[13px] sm:text-[14px] cursor-pointer outline-none focus-visible:underline ${
-                    isMonthly ? 'font-bold text-[#333333]' : 'font-semibold text-[#595959]'
-                  }`}
+              {/* Struck-through regular price directly under price when discounted (medium grey, without trailing .00) */}
+              {!activeBreakdown.isFreeTier && activeBreakdown.activeDiscountPercent > 0 && (
+                <span
+                  data-testid="custom-membership-regular-price"
+                  className="mt-1 text-[19px] sm:text-[20px] font-medium leading-tight text-[#8C8C8C] line-through [font-variant-numeric:lining-nums_tabular-nums] text-left"
                 >
-                  {isMonthly && (
-                    <Check
-                      className="w-[16px] h-[16px] text-[#333333] shrink-0"
-                      strokeWidth={3.2}
-                    />
-                  )}
-                  <span>{selectedLang === 'EN' ? 'MONTHLY' : 'MENSUAL'}</span>
-                </button>
+                  {stripTrailingZeroDecimals(activeBreakdown.formattedRegularPrice)}
+                </span>
+              )}
 
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={isSemiannual}
-                  onClick={() => handleBillingChange('semiannual')}
-                  className={`inline-flex items-center gap-1.5 bg-transparent border-0 p-0 uppercase tracking-[0.02em] text-[13px] sm:text-[14px] cursor-pointer outline-none focus-visible:underline ${
-                    isSemiannual ? 'font-bold text-[#333333]' : 'font-semibold text-[#595959]'
-                  }`}
-                >
-                  {isSemiannual && (
-                    <Check
-                      className="w-[16px] h-[16px] text-[#333333] shrink-0"
-                      strokeWidth={3.2}
-                    />
-                  )}
-                  <span>{selectedLang === 'EN' ? 'SEMIANNUAL' : 'SEMESTRAL'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={isAnnual}
-                  onClick={() => handleBillingChange('annual')}
-                  className={`inline-flex items-center gap-1.5 bg-transparent border-0 p-0 uppercase tracking-[0.02em] text-[13px] sm:text-[14px] cursor-pointer outline-none focus-visible:underline ${
-                    isAnnual ? 'font-bold text-[#333333]' : 'font-semibold text-[#595959]'
-                  }`}
-                >
-                  {isAnnual && (
-                    <Check
-                      className="w-[16px] h-[16px] text-[#333333] shrink-0"
-                      strokeWidth={3.2}
-                    />
-                  )}
-                  <span>{selectedLang === 'EN' ? 'ANNUAL' : 'ANUAL'}</span>
-                </button>
-              </div>
-
-              {/* Dynamic Regular / Preferential / Savings (#059669) / Monthly Equivalent / Negotiated Bonuses */}
+              {/* Combined brief savings message */}
               {!activeBreakdown.isFreeTier && (
                 <div
                   data-testid="custom-membership-savings"
-                  className="mt-3.5 space-y-1 text-left [font-variant-numeric:lining-nums_tabular-nums]"
+                  className="mt-2 space-y-0.5 text-left [font-variant-numeric:lining-nums_tabular-nums]"
                 >
-                  {activeBreakdown.activeDiscountPercent > 0 ? (
+                  {isMonthly ? (
                     <>
-                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[13px] sm:text-[13.5px]">
-                        <span className="text-[#595959] font-normal">
-                          {selectedLang === 'EN' ? 'Regular:' : 'Precio regular:'}{' '}
-                          <span className="line-through">{activeBreakdown.formattedRegularPrice}</span>
-                        </span>
-                        <span className="text-[#333333] font-semibold">
-                          {selectedLang === 'EN' ? 'Preferential:' : 'Preferencial:'}{' '}
-                          {activeBreakdown.formattedPrice}
-                        </span>
-                      </div>
-                      <p className="text-[13.5px] sm:text-[14px] font-bold text-[#059669]">
+                      <p
+                        data-testid="higher-period-savings-semiannual"
+                        className="text-[12.5px] sm:text-[13px] font-semibold text-[#DC2626] leading-snug"
+                      >
                         {selectedLang === 'EN'
-                          ? `You save ${activeBreakdown.formattedSavingsAmount} (${activeBreakdown.activeDiscountPercent}%)`
-                          : `Ahorras ${activeBreakdown.formattedSavingsAmount} (${activeBreakdown.activeDiscountPercent}%)`}
+                          ? `Semiannual: save ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualSavingsAmount)} (${Math.round(activeBreakdown.semiannualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualMonthlyEquivalent)}/mo`
+                          : `Semestral: ahorra ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualSavingsAmount)} (${Math.round(activeBreakdown.semiannualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualMonthlyEquivalent)}/mes`}
                       </p>
-                      <p className="text-[13px] text-[#595959] font-normal">
+                      <p
+                        data-testid="higher-period-savings-annual"
+                        className="text-[12.5px] sm:text-[13px] font-bold text-[#DC2626] leading-snug"
+                      >
                         {selectedLang === 'EN'
-                          ? `Monthly equivalent: ${activeBreakdown.formattedMonthlyEquivalent} / mo`
-                          : `Equivalente mensual: ${activeBreakdown.formattedMonthlyEquivalent} / mes`}
+                          ? `Annual: save ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualSavingsAmount)} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualMonthlyEquivalent)}/mo`
+                          : `Anual: ahorra ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualSavingsAmount)} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualMonthlyEquivalent)}/mes`}
                       </p>
                     </>
                   ) : (
-                    <p className="text-[13px] sm:text-[13.5px] font-semibold text-[#059669]">
-                      {selectedLang === 'EN'
-                        ? `Annual saves ${activeBreakdown.formattedAnnualSavingsAmount} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${activeBreakdown.formattedAnnualMonthlyEquivalent}/mo`
-                        : `Con Anual ahorras ${activeBreakdown.formattedAnnualSavingsAmount} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${activeBreakdown.formattedAnnualMonthlyEquivalent}/mes`}
+                    <p
+                      data-testid="combined-brief-savings-line"
+                      className="text-[13px] sm:text-[13.5px] leading-snug text-left"
+                    >
+                      <span className="font-bold text-[#DC2626]">
+                        {selectedLang === 'EN'
+                          ? `Save ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%)`
+                          : `Ahorras ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%)`}
+                      </span>
+                      <span className="font-normal text-[#595959]">
+                        {selectedLang === 'EN'
+                          ? ` · ${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)}/mo`
+                          : ` · ${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)}/mes`}
+                      </span>
                     </p>
                   )}
                 </div>
@@ -721,7 +819,7 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
               {negotiatedBenefitsList.length > 0 && (
                 <div
                   data-testid="custom-membership-negotiated-bonuses"
-                  className="mt-2.5 text-left text-[12.5px] sm:text-[13px] text-[#059669] leading-snug"
+                  className="mt-2.5 text-left text-[12.5px] sm:text-[13px] text-[#DC2626] leading-snug"
                 >
                   <span className="font-bold">
                     {selectedLang === 'EN' ? 'Negotiated benefits ($0 extra): ' : 'Beneficios negociados ($0 extra): '}
@@ -730,25 +828,54 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                 </div>
               )}
 
-              {/* Included Free Benefits Copy */}
-              <p className="mt-4 text-[13.5px] sm:text-[14.5px] font-normal text-[#595959] leading-[1.55] max-w-[330px] text-left">
-                {selectedLang === 'EN'
-                  ? 'Includes an English assessment and one free monthly hour with Voyager.'
-                  : 'Incluye un diagnóstico de inglés y una hora mensual gratuita con Voyager.'}
-              </p>
+              {/* Included Free Benefits Copy (only shown inside card when standalone; integrated into top header when embeddedInFolder) */}
+              {!embeddedInFolder && (
+                <p className="mt-4 text-[13.5px] sm:text-[14.5px] font-normal text-[#595959] leading-[1.55] max-w-[330px] text-left">
+                  {selectedLang === 'EN'
+                    ? 'Includes an English assessment and one free monthly hour with Voyager.'
+                    : 'Incluye un diagnóstico de inglés y una hora mensual gratuita con Voyager.'}
+                </p>
+              )}
 
-              {/* "Empieza" / "Start" Pill Button: white fill, thin navy border, fully rounded */}
+              {/* Non-pill, left-aligned 1-line demi-bold Next Step action (no colon) with red circular arrow underneath */}
               <button
                 type="button"
-                onClick={handleOpenStartModal}
-                className="mt-6 inline-flex items-center justify-center bg-white border-[1.5px] border-[#162946] text-[#162946] hover:bg-[#162946] hover:text-white transition-colors rounded-full px-8 sm:px-9 py-2.5 text-[15px] sm:text-[16px] font-semibold cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#162946]/40"
+                data-testid="membership-next-step-btn"
+                onClick={() => {
+                  syncSelectionIntoCommercialAgreements(selection, 'user');
+                  if (onStartPlan) {
+                    onStartPlan();
+                  } else {
+                    handleOpenStartModal();
+                  }
+                }}
+                className="group mt-5 inline-flex flex-col items-start justify-start gap-2 bg-transparent border-0 p-0 text-left text-[#0D224A] hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 rounded"
               >
-                {selectedLang === 'EN' ? 'Start' : 'Empieza'}
+                <span
+                  data-testid="membership-next-step-label-line"
+                  className="inline-flex items-baseline gap-1.5 text-left leading-tight whitespace-nowrap"
+                >
+                  <span className="text-[14px] sm:text-[14.5px] font-semibold text-[#595959]">
+                    {selectedLang === 'EN' ? 'Next step' : 'Próximo paso'}
+                  </span>
+                  <span className="text-[14.5px] sm:text-[15px] font-semibold text-[#0D224A]">
+                    {selectedLang === 'EN' ? 'Agreements' : 'Acuerdos'}
+                  </span>
+                </span>
+                <span
+                  data-testid="membership-next-step-arrow-circle"
+                  className="w-[28px] h-[28px] rounded-full bg-[#DC2626] group-hover:bg-[#B91C1C] text-white inline-flex items-center justify-center shrink-0 transition-colors"
+                >
+                  <ArrowRight className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                </span>
               </button>
             </div>
 
-            {/* RIGHT COLUMN: 4 evenly distributed horizontal sliders */}
-            <div className="flex flex-col justify-between gap-6 sm:gap-7 w-full pt-0.5 text-left">
+            {/* RIGHT COLUMN: 4 horizontal sliders vertically centered against the left column */}
+            <div
+              data-testid="membership-sliders-column"
+              className="flex flex-col justify-center gap-3.5 sm:gap-4 w-full text-left"
+            >
               {sliders.map((slider) => {
                 const span = Math.max(1, slider.max - slider.min);
                 const pct = ((slider.value - slider.min) / span) * 100;
@@ -756,20 +883,38 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
 
                 return (
                   <div key={slider.key} className="w-full text-left">
-                    {/* Quantity integrated directly inside demi-bold (600) title; NO right-side value */}
+                    {/* Quantity highlighted with underscore (bold); unit text after number in Roman (font-normal) */}
                     <label
                       htmlFor={inputId}
-                      className="block text-[14.5px] sm:text-[15.5px] font-semibold text-[#333333] [font-variant-numeric:lining-nums] leading-snug text-left cursor-pointer"
+                      className="block text-[14.5px] sm:text-[15.5px] font-normal text-[#333333] [font-variant-numeric:lining-nums] leading-tight text-left cursor-pointer"
                     >
-                      {slider.label}
+                      <span
+                        data-testid={`slider-value-underline-${slider.key}`}
+                        className="inline-block font-bold text-[#0D224A] underline decoration-[2px] underline-offset-[3px] decoration-[#0D224A] mr-1.5"
+                      >
+                        {slider.value}
+                      </span>
+                      <span
+                        data-testid={`slider-unit-roman-${slider.key}`}
+                        className="font-normal text-[#333333]"
+                      >
+                        {slider.unitLabel}
+                      </span>
                     </label>
 
-                    {/* Single thin golden yellow (#E5B936) rounded bar + small circular #595959 knob */}
-                    <div className="relative w-full h-[22px] flex items-center mt-2 select-none">
+                    {/* 25% thicker bar (9px): used portion yellow (#E5B936), unused portion light grey (#E5E7EB), cyan dot (#06B6D4) */}
+                    <div className="relative w-full h-[20px] flex items-center mt-1 select-none">
                       <div
                         aria-hidden="true"
-                        className="w-full h-[7px] rounded-full bg-[#E5B936]"
-                      />
+                        data-testid={`slider-track-${slider.key}`}
+                        className="relative w-full h-[9px] rounded-full bg-[#E5E7EB] overflow-hidden"
+                      >
+                        <div
+                          data-testid={`slider-fill-${slider.key}`}
+                          style={{ width: `${pct}%` }}
+                          className="h-full bg-[#E5B936] rounded-l-full transition-[width] duration-200 ease-out"
+                        />
+                      </div>
                       <input
                         id={inputId}
                         type="range"
@@ -786,10 +931,11 @@ MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                       />
                       <div
                         aria-hidden="true"
+                        data-testid={`slider-dot-${slider.key}`}
                         style={{
-                          left: `calc(${pct}% - ${(pct / 100) * 16}px)`,
+                          left: `calc(${pct}% - ${(pct / 100) * 18}px)`,
                         }}
-                        className="absolute top-1/2 -translate-y-1/2 w-[16px] h-[16px] rounded-full bg-[#595959] pointer-events-none transition-[left] duration-200 ease-out peer-focus-visible:ring-2 peer-focus-visible:ring-[#162946]/45 peer-focus-visible:ring-offset-2"
+                        className="absolute top-1/2 -translate-y-1/2 w-[18px] h-[18px] rounded-full bg-[#DC2626] pointer-events-none transition-[left] duration-200 ease-out peer-focus-visible:ring-2 peer-focus-visible:ring-[#DC2626]/55 peer-focus-visible:ring-offset-2"
                       />
                     </div>
                   </div>

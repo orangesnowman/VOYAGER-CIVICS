@@ -19,7 +19,8 @@ import {
   ChevronRight,
   LogOut,
   LogIn,
-  FileBadge
+  FileBadge,
+  CircleDollarSign
 } from 'lucide-react';
 import { translations } from './Translations';
 import { SavedChatSession, ActiveLessonItem } from './SavedChatsModal';
@@ -434,6 +435,20 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <FileBadge className="w-4 h-4 text-slate-500 shrink-0" />
                   <span className="text-xs">{selectedLang === 'EN' ? 'Certificates' : 'Certificados'}</span>
+                </div>
+              </button>
+
+              {/* Membership */}
+              <button
+                type="button"
+                onClick={() => onSelectTab('membership', '#/membership')}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                  rightPanelTab === 'membership' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CircleDollarSign className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span className="text-xs">{selectedLang === 'EN' ? 'Membership' : 'Membresía'}</span>
                 </div>
               </button>
 
