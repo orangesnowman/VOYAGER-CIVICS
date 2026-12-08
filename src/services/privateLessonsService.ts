@@ -36,6 +36,8 @@ export interface TeacherProfileConfig {
   bioEn: string;
   bioEs: string;
   weeklyAvailability: WeeklyAvailabilityWindow[];
+  /** If true, Voyager may auto-confirm open slots inside weeklyAvailability; otherwise slots remain pending teacher confirmation */
+  autoConfirmAuthorizedSlots?: boolean;
   googleCalendarConnected: boolean;
   googleCalendarLastSyncAt?: string;
   // Privacy rule: ONLY anonymous busy timestamps are stored, never event titles/details

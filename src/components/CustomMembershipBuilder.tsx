@@ -1,0 +1,1116 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Check, ChevronDown, Volume2, X } from 'lucide-react';
+import {
+  BillingCycle,
+  calculateCustomMembershipPrice,
+  calculatePartialSaleAutonomousBreakdown,
+  CustomMembershipPriceBreakdown,
+  CustomMembershipSelection,
+  MEMBERSHIP_ADMIN_PRICING_CONFIG,
+  MembershipCurrencyCode,
+  resolveMembershipCurrency,
+} from '../config/membershipPricingConfig';
+import {
+  ConfirmedDemoMembershipRecord,
+  CustomMembershipUpdateDetail,
+  readConfirmedDemoMembership,
+  readCustomMembershipDraft,
+  saveCustomMembershipDraft,
+  validateCustomMembershipOnBackend,
+  VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT,
+} from '../services/customMembershipStore';
+import {
+  activateCommercialProgramOnStart,
+  ActivationSummaryResult,
+  CommercialClosingMode,
+  CommercialRequirementsAgreements,
+  formatNegotiatedBenefitsList,
+  readCommercialAgreements,
+  scheduleIntroConsultationOrHandoff,
+  syncSelectionIntoCommercialAgreements,
+  VOYAGER_COMMERCIAL_AGREEMENTS_EVENT,
+} from '../services/commercialNegotiationService';
+
+interface CustomMembershipBuilderProps {
+  selectedLang: 'EN' | 'ES';
+  onAskVoyager: (prompt: string) => void;
+  onStopVoyagerAudio?: () => void;
+}
+
+interface SliderItemConfig {
+  key: 'voyagerHours' | 'personalizedLessons' | 'groupTeacherHours' | 'privateTeacherHours';
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  label: string;
+}
+
+function formatSliderTitle(
+  key: SliderItemConfig['key'],
+  value: number,
+  lang: 'EN' | 'ES'
+): string {
+  if (lang === 'EN') {
+    switch (key) {
+      case 'voyagerHours':
+        return `${value} ${value === 1 ? 'hour' : 'hours'} with Voyager`;
+      case 'personalizedLessons':
+        return `${value} ${value === 1 ? 'personalized lesson' : 'personalized lessons'}`;
+      case 'groupTeacherHours':
+        return `${value} ${value === 1 ? 'group hour' : 'group hours'} with teacher`;
+      case 'privateTeacherHours':
+        return `${value} ${value === 1 ? 'private hour' : 'private hours'} with teacher`;
+    }
+  }
+  switch (key) {
+    case 'voyagerHours':
+      return `${value} ${value === 1 ? 'hora' : 'horas'} con Voyager`;
+    case 'personalizedLessons':
+      return `${value} ${value === 1 ? 'lección personalizada' : 'lecciones personalizadas'}`;
+    case 'groupTeacherHours':
+      return `${value} ${value === 1 ? 'hora grupal' : 'horas grupales'} con docente`;
+    case 'privateTeacherHours':
+      return `${value} ${value === 1 ? 'hora privada' : 'horas privadas'} con docente`;
+  }
+}
+
+export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = ({
+  selectedLang,
+  onAskVoyager,
+  onStopVoyagerAudio,
+}) => {
+  const [selection, setSelection] = useState<CustomMembershipSelection>(() =>
+    readCustomMembershipDraft()
+  );
+  const [serverBreakdown, setServerBreakdown] = useState<CustomMembershipPriceBreakdown | null>(
+    null
+  );
+  const [currencyMenuOpen, setCurrencyMenuOpen] = useState(false);
+  const [isVoiceConsulting, setIsVoiceConsulting] = useState(false);
+
+  // Explicit student confirmation dialog (provisional demo mode, no real charges)
+  const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
+  const [isSubmittingDemo, setIsSubmittingDemo] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
+  const [confirmedRecord, setConfirmedRecord] = useState<ConfirmedDemoMembershipRecord | null>(() =>
+    readConfirmedDemoMembership()
+  );
+  const [justConfirmedRecord, setJustConfirmedRecord] =
+    useState<ConfirmedDemoMembershipRecord | null>(null);
+  const [activationResult, setActivationResult] = useState<ActivationSummaryResult | null>(null);
+  const [agreements, setAgreements] = useState<CommercialRequirementsAgreements>(() =>
+    readCommercialAgreements()
+  );
+  const [selectedClosingMode, setSelectedClosingMode] = useState<CommercialClosingMode>('full_sale');
+  const [acceptRefundPolicy, setAcceptRefundPolicy] = useState<boolean>(false);
+  const [introBookedNotice, setIntroBookedNotice] = useState<string>('');
+
+  const currencyDropdownRef = useRef<HTMLDivElement | null>(null);
+  const voicePulseTimerRef = useRef<number | null>(null);
+
+  // Instant synchronous calculation from centralized administrative config
+  const localBreakdown = useMemo(
+    () => calculateCustomMembershipPrice(selection, MEMBERSHIP_ADMIN_PRICING_CONFIG),
+    [selection]
+  );
+
+  // Use backend-validated breakdown when it matches the active selection (including bonuses), else instant local breakdown
+  const activeBreakdown = useMemo(() => {
+    const selB = selection.authorizedBonuses;
+    const srvB = serverBreakdown?.selection.authorizedBonuses;
+    const bonusesMatch =
+      (selB?.bonusVoyagerHours || 0) === (srvB?.bonusVoyagerHours || 0) &&
+      (selB?.bonusPersonalizedLessons || 0) === (srvB?.bonusPersonalizedLessons || 0) &&
+      (selB?.bonusGroupTeacherHours || 0) === (srvB?.bonusGroupTeacherHours || 0) &&
+      (selB?.bonusPrivateTeacherHours || 0) === (srvB?.bonusPrivateTeacherHours || 0) &&
+      JSON.stringify(selB?.bonusElectives || []) === JSON.stringify(srvB?.bonusElectives || []);
+
+    if (
+      serverBreakdown &&
+      bonusesMatch &&
+      serverBreakdown.selection.voyagerHours === selection.voyagerHours &&
+      serverBreakdown.selection.personalizedLessons === selection.personalizedLessons &&
+      serverBreakdown.selection.groupTeacherHours === selection.groupTeacherHours &&
+      serverBreakdown.selection.privateTeacherHours === selection.privateTeacherHours &&
+      serverBreakdown.selection.billingCycle === selection.billingCycle &&
+      serverBreakdown.selection.currency === selection.currency
+    ) {
+      return serverBreakdown;
+    }
+    return localBreakdown;
+  }, [localBreakdown, selection, serverBreakdown]);
+
+  const activeCurrencySpec = useMemo(
+    () => resolveMembershipCurrency(selection.currency, MEMBERSHIP_ADMIN_PRICING_CONFIG),
+    [selection.currency]
+  );
+
+  // Debounced backend authoritative price validation
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      validateCustomMembershipOnBackend(selection).then((validated) => {
+        if (!cancelled && validated) {
+          setServerBreakdown(validated);
+        }
+      });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [selection]);
+
+  // Listen to live updates triggered by Voyager's conversational voice tool
+  useEffect(() => {
+    const handleExternalUpdate = (evt: Event) => {
+      const customEvt = evt as CustomEvent<CustomMembershipUpdateDetail>;
+      const detail = customEvt.detail;
+      if (!detail?.selection) return;
+      setSelection((prev) => {
+        const next = detail.selection;
+        if (JSON.stringify(prev) === JSON.stringify(next)) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    window.addEventListener(VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT, handleExternalUpdate);
+    const handleAgreementsUpdate = (evt: Event) => {
+      const customEvt = evt as CustomEvent<CommercialRequirementsAgreements>;
+      if (customEvt.detail) {
+        setAgreements(customEvt.detail);
+      } else {
+        setAgreements(readCommercialAgreements());
+      }
+    };
+    window.addEventListener(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, handleAgreementsUpdate);
+    return () => {
+      window.removeEventListener(VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT, handleExternalUpdate);
+      window.removeEventListener(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, handleAgreementsUpdate);
+    };
+  }, []);
+
+  // Close currency menu on outside click or Escape
+  useEffect(() => {
+    if (!currencyMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        currencyDropdownRef.current &&
+        !currencyDropdownRef.current.contains(e.target as Node)
+      ) {
+        setCurrencyMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCurrencyMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [currencyMenuOpen]);
+
+  // Close confirmation modal on Escape
+  useEffect(() => {
+    if (!isConfirmModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmittingDemo) {
+        setIsConfirmModalOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isConfirmModalOpen, isSubmittingDemo]);
+
+  useEffect(() => {
+    return () => {
+      if (voicePulseTimerRef.current) {
+        window.clearTimeout(voicePulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const updateSelection = useCallback((patch: Partial<CustomMembershipSelection>) => {
+    const detail = saveCustomMembershipDraft(patch, { source: 'user' });
+    setSelection(detail.selection);
+    setAgreements(syncSelectionIntoCommercialAgreements(detail.selection, 'user'));
+  }, []);
+
+  const handleBillingChange = useCallback(
+    (cycle: BillingCycle) => {
+      if (selection.billingCycle === cycle) return;
+      updateSelection({ billingCycle: cycle });
+    },
+    [selection.billingCycle, updateSelection]
+  );
+
+  const handleCurrencyChange = useCallback(
+    (code: MembershipCurrencyCode) => {
+      updateSelection({ currency: code });
+      setCurrencyMenuOpen(false);
+    },
+    [updateSelection]
+  );
+
+  const handleStartVoiceConsultation = useCallback(() => {
+    if (isVoiceConsulting) {
+      setIsVoiceConsulting(false);
+      onStopVoyagerAudio?.();
+      return;
+    }
+
+    setIsVoiceConsulting(true);
+    if (voicePulseTimerRef.current) {
+      window.clearTimeout(voicePulseTimerRef.current);
+    }
+    voicePulseTimerRef.current = window.setTimeout(() => {
+      setIsVoiceConsulting(false);
+    }, 9000);
+
+    const cfg = MEMBERSHIP_ADMIN_PRICING_CONFIG;
+    const caps = cfg.authorizedDemoBonusCaps;
+    const bonuses = activeBreakdown.appliedBonuses;
+    const cycleLabel =
+      selection.billingCycle === 'annual'
+        ? selectedLang === 'EN'
+          ? 'Annual (20% savings)'
+          : 'Anual (20% de ahorro)'
+        : selection.billingCycle === 'semiannual'
+          ? selectedLang === 'EN'
+            ? 'Semiannual (10% savings)'
+            : 'Semestral (10% de ahorro)'
+          : selectedLang === 'EN'
+            ? 'Monthly'
+            : 'Mensual';
+
+    const bonusSummaryLine = [
+      bonuses.bonusVoyagerHours > 0 ? `+${bonuses.bonusVoyagerHours} free Voyager hr(s)` : '',
+      bonuses.bonusPersonalizedLessons > 0 ? `+${bonuses.bonusPersonalizedLessons} free personalized lesson(s)` : '',
+      bonuses.bonusGroupTeacherHours > 0 ? `+${bonuses.bonusGroupTeacherHours} free group teacher hr` : '',
+      bonuses.bonusPrivateTeacherHours > 0 ? `+${bonuses.bonusPrivateTeacherHours} free private teacher hr` : '',
+      bonuses.bonusElectives.length > 0 ? `electives: ${bonuses.bonusElectives.join(', ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('; ');
+
+    const prompt =
+      selectedLang === 'EN'
+        ? `[AUTO_SYSTEM: VOYAGER COMMERCIAL NEGOTIATION, ACADEMIC PLANNING & HUMAN HANDOFF CONSULTATION]
+[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
+The client clicked the speaker icon on the Custom Membership calculator to talk with you and design their membership plan.
+Current live calculator state:
+- ${selection.voyagerHours} hour(s) with Voyager (includes 1 free monthly hour + English diagnostic)
+- ${selection.personalizedLessons} personalized lesson(s)
+- ${selection.groupTeacherHours} group hour(s) with human teacher
+- ${selection.privateTeacherHours} private hour(s) with human teacher
+- Billing modality: ${cycleLabel} | Currency: ${selection.currency} | Preferential total: ${activeBreakdown.formattedPrice} (Regular: ${activeBreakdown.formattedRegularPrice}, Savings: ${activeBreakdown.formattedSavingsAmount}, Monthly eq: ${activeBreakdown.formattedMonthlyEquivalent}/mo)${bonusSummaryLine ? `\n- Active negotiated complimentary bonuses ($0 extra): ${bonusSummaryLine}` : ''}
+
+COMMERCIAL & ACADEMIC ADVISOR PLAYBOOK (INTERNAL — NEVER SOUND SCRIPTED):
+- Be warm, witty, empathetic, spontaneous, and persuasive. Listen more than you talk. Never pressure or insist if the client clearly says they do not want to continue.
+- Start now with a warm 2-sentence welcome and ONLY ONE engaging opening question about their main English goal right now.
+- Automatically update the "Requirements & Agreements" bubble under the calendar via \`update_commercial_agreements\` as you learn their goals, interests, budget, availability, teacher preferences, and agreements.
+- Keep all 3 modalities (Monthly, Semiannual 10% off, Annual 20% off), preferentially recommending Annual using established rates (never invent monetary discounts). Add value with authorized complimentary pilot bonuses (+${caps.maxBonusVoyagerHours}h Voyager, +${caps.maxBonusPersonalizedLessons} lessons, ${caps.maxBonusElectives} electives, +${caps.maxBonusGroupTeacherHours}h group or +${caps.maxBonusPrivateTeacherHours}h private) reflected at $0 extra inside \`configure_custom_membership\`.
+- Prioritize combining Voyager with a human teacher. Use \`coordinate_commercial_schedule\` to check teacher availability (clearly stating when it is Demo simulation vs live Google Calendar), verify recurring slots, and resolve schedule conflicts with alternatives, group classes, or non-destructive reorganization requests.
+- If you hit negotiation limits (budget, schedule conflict, trust, wanting to meet the teacher, or requests beyond limits), offer a FREE 15-minute introductory conversation with a human teacher and call \`schedule_intro_consultation_or_handoff\` (Assisted Sale — never treat as lost!).
+- When satisfied, summarize benefits, schedules, and price and warmly invite them to press "Start". Pilot demo only—never confirm or charge automatically.
+MANDATORY: Speak aloud in your official Voyager voice only.`
+        : `[AUTO_SYSTEM: CONSULTA COMERCIAL, PLANIFICACIÓN ACADÉMICA E INTERVENCIÓN HUMANA VOYAGER]
+[NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
+El cliente hizo clic en el icono de bocina de la calculadora de membresía para conversar contigo y diseñar su plan ideal.
+Estado actual de la calculadora en pantalla:
+- ${selection.voyagerHours} ${selection.voyagerHours === 1 ? 'hora' : 'horas'} con Voyager (incluye 1 hora mensual gratuita + diagnóstico de inglés)
+- ${selection.personalizedLessons} ${selection.personalizedLessons === 1 ? 'lección personalizada' : 'lecciones personalizadas'}
+- ${selection.groupTeacherHours} ${selection.groupTeacherHours === 1 ? 'hora grupal' : 'horas grupales'} con docente humano
+- ${selection.privateTeacherHours} ${selection.privateTeacherHours === 1 ? 'hora privada' : 'horas privadas'} con docente humano
+- Modalidad: ${cycleLabel} | Moneda: ${selection.currency} | Precio preferencial: ${activeBreakdown.formattedPrice} (Regular: ${activeBreakdown.formattedRegularPrice}, Ahorro: ${activeBreakdown.formattedSavingsAmount}, Equiv. mensual: ${activeBreakdown.formattedMonthlyEquivalent}/mes)${bonusSummaryLine ? `\n- Beneficios adicionales negociados ($0 extra): ${bonusSummaryLine}` : ''}
+
+GUÍA COMERCIAL Y ACADÉMICA (INTERNA — NUNCA SUENES COMO GUION):
+- Sé cálido, espontáneo, ingenioso, empático y convincente. Escucha más de lo que hablas. Nunca presiones ni insistas si el cliente manifiesta claramente que no desea continuar.
+- Abre ahora en 2 oraciones breves y cálidas con UNA SOLA pregunta natural para conocer su meta principal con el inglés.
+- Actualiza automáticamente la burbuja «Requisitos y acuerdos» debajo del calendario con \`update_commercial_agreements\` conforme descubres objetivos, intereses, presupuesto, disponibilidad, preferencias de docente y acuerdos.
+- Mantén las 3 modalidades (Mensual, Semestral 10% ahorro, Anual 20% ahorro), promoviendo preferentemente la Anual con las tarifas establecidas (nunca inventes descuentos monetarios). Negocia sumando valor con beneficios piloto autorizados (+${caps.maxBonusVoyagerHours} h Voyager, +${caps.maxBonusPersonalizedLessons} lecciones, ${caps.maxBonusElectives} electivas, +${caps.maxBonusGroupTeacherHours} h grupal o +${caps.maxBonusPrivateTeacherHours} h privada) reflejados a $0 extra dentro de \`configure_custom_membership\`.
+- Prioriza combinar Voyager con docentes humanos. Usa \`coordinate_commercial_schedule\` para consultar disponibilidad docente (indicando con transparencia si es simulación demo o Google Calendar en vivo), comprobar recurrencia y resolver conflictos con alternativas, clases grupales o solicitudes de reorganización sin tocar clases existentes sin consentimiento.
+- Cuando alcances tus límites de negociación (presupuesto, conflicto de horario, dudas, deseo de conocer a la profesora o solicitudes fuera de límites), ofrece una conversación gratuita de 15 minutos con una docente humana mediante \`schedule_intro_consultation_or_handoff\` (Venta asistida, nunca venta perdida).
+- Cuando el cliente esté satisfecho, resume los beneficios, horarios y precio acordado e invítalo amablemente a presionar «Empieza». Etapa demo provisional: nunca cobres ni confirmes por el cliente.
+MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
+
+    onAskVoyager(prompt);
+  }, [activeBreakdown, isVoiceConsulting, onAskVoyager, onStopVoyagerAudio, selectedLang, selection]);
+
+  const handleOpenStartModal = useCallback(() => {
+    const latestAgreements = readCommercialAgreements();
+    setAgreements(latestAgreements);
+    setConfirmError('');
+    setIntroBookedNotice('');
+    setJustConfirmedRecord(null);
+    setActivationResult(null);
+    setAcceptRefundPolicy(false);
+
+    const hasHumanHours = selection.groupTeacherHours > 0 || selection.privateTeacherHours > 0;
+    const hasConfirmedHuman = latestAgreements.agreedSchedules.some(
+      (s) => (s.kind === 'group_teacher' || s.kind === 'private_teacher') && s.status === 'confirmed'
+    );
+    const hasConflict = latestAgreements.agreedSchedules.some((s) => s.status === 'conflict_attention');
+
+    if (latestAgreements.closingMode === 'assisted_sale') {
+      setSelectedClosingMode('assisted_sale');
+    } else if (hasHumanHours && (!hasConfirmedHuman || hasConflict)) {
+      setSelectedClosingMode('partial_sale');
+    } else {
+      setSelectedClosingMode('full_sale');
+    }
+
+    setIsConfirmModalOpen(true);
+  }, [selection.groupTeacherHours, selection.privateTeacherHours]);
+
+  const handleConfirmDemoSelection = useCallback(async () => {
+    setIsSubmittingDemo(true);
+    setConfirmError('');
+    const result = await activateCommercialProgramOnStart({
+      selection,
+      closingMode: selectedClosingMode,
+      refundPolicyAcceptedForUnconfirmed: acceptRefundPolicy,
+      selectedLang,
+    });
+    setIsSubmittingDemo(false);
+
+    if (!result.success) {
+      setConfirmError(
+        result.error ||
+          (selectedLang === 'EN'
+            ? 'Could not validate your demo selection. Please try again.'
+            : 'No pudimos validar tu selección de prueba. Intenta de nuevo.')
+      );
+      return;
+    }
+
+    setActivationResult(result);
+    if (result.agreements) {
+      setAgreements(result.agreements);
+    }
+    const latestConfirmed = readConfirmedDemoMembership();
+    if (latestConfirmed) {
+      setConfirmedRecord(latestConfirmed);
+      setJustConfirmedRecord(latestConfirmed);
+    }
+  }, [acceptRefundPolicy, selectedClosingMode, selectedLang, selection]);
+
+  const handleBook15MinTeacherIntro = useCallback(async () => {
+    setIsSubmittingDemo(true);
+    setConfirmError('');
+    try {
+      const res = await scheduleIntroConsultationOrHandoff({
+        mode: 'intro_consultation_15min',
+        handoffReason:
+          selectedLang === 'EN'
+            ? 'Client requested a free 15-minute introductory conversation with a human teacher from the membership summary.'
+            : 'El cliente solicitó una conversación introductoria gratuita de 15 minutos con una docente desde la calculadora de membresía.',
+        followUpAuthorized: true,
+      });
+      setAgreements(res.agreements);
+      setSelectedClosingMode('assisted_sale');
+      setIntroBookedNotice(
+        selectedLang === 'EN'
+          ? `Free 15-min consultation scheduled (${res.introConsultation?.dateKey} at ${res.introConsultation?.startTime}). Your requirements and calculator settings were shared with ${res.opportunity.teacherName}.`
+          : `Consulta gratuita de 15 min registrada (${res.introConsultation?.dateKey} a las ${res.introConsultation?.startTime}). Compartimos tus requisitos y configuración de calculadora con ${res.opportunity.teacherName}.`
+      );
+    } catch {
+      setConfirmError(
+        selectedLang === 'EN'
+          ? 'Could not register the 15-minute consultation. Please try again.'
+          : 'No pudimos registrar la consulta de 15 minutos. Intenta de nuevo.'
+      );
+    } finally {
+      setIsSubmittingDemo(false);
+    }
+  }, [selectedLang]);
+
+  const sliders: SliderItemConfig[] = useMemo(() => {
+    const limits = MEMBERSHIP_ADMIN_PRICING_CONFIG.limits;
+    return [
+      {
+        key: 'voyagerHours',
+        min: limits.voyagerHours.min,
+        max: limits.voyagerHours.max,
+        step: limits.voyagerHours.step,
+        value: selection.voyagerHours,
+        label: formatSliderTitle('voyagerHours', selection.voyagerHours, selectedLang),
+      },
+      {
+        key: 'personalizedLessons',
+        min: limits.personalizedLessons.min,
+        max: limits.personalizedLessons.max,
+        step: limits.personalizedLessons.step,
+        value: selection.personalizedLessons,
+        label: formatSliderTitle('personalizedLessons', selection.personalizedLessons, selectedLang),
+      },
+      {
+        key: 'groupTeacherHours',
+        min: limits.groupTeacherHours.min,
+        max: limits.groupTeacherHours.max,
+        step: limits.groupTeacherHours.step,
+        value: selection.groupTeacherHours,
+        label: formatSliderTitle('groupTeacherHours', selection.groupTeacherHours, selectedLang),
+      },
+      {
+        key: 'privateTeacherHours',
+        min: limits.privateTeacherHours.min,
+        max: limits.privateTeacherHours.max,
+        step: limits.privateTeacherHours.step,
+        value: selection.privateTeacherHours,
+        label: formatSliderTitle('privateTeacherHours', selection.privateTeacherHours, selectedLang),
+      },
+    ];
+  }, [selectedLang, selection]);
+
+  const isMonthly = selection.billingCycle === 'monthly';
+  const isSemiannual = selection.billingCycle === 'semiannual';
+  const isAnnual = selection.billingCycle === 'annual';
+  const negotiatedBenefitsList = useMemo(
+    () => formatNegotiatedBenefitsList(selection, selectedLang),
+    [selection, selectedLang]
+  );
+  const partialAutonomousBreakdown = useMemo(
+    () => calculatePartialSaleAutonomousBreakdown(selection, MEMBERSHIP_ADMIN_PRICING_CONFIG),
+    [selection]
+  );
+
+  return (
+    <section
+      aria-label={selectedLang === 'EN' ? 'Custom Membership' : 'Membresía personalizada'}
+      className="w-full min-w-0 font-sans text-left"
+    >
+      {/* Integrated single top-left folder tab: ONLY "Membresía" / "Membership" */}
+      <div className="flex items-end justify-start">
+        <div
+          role="tab"
+          aria-selected="true"
+          className="inline-flex items-center bg-[#D3DAE6] rounded-t-[16px] px-6 sm:px-7 pt-3.5 pb-3 text-[15.5px] sm:text-[16.5px] font-semibold text-[#162946] leading-none select-none"
+        >
+          {selectedLang === 'EN' ? 'Membership' : 'Membresía'}
+        </div>
+      </div>
+
+      {/* Main Folder Body (#D3DAE6, flat minimalist, zero shadows or gradients) */}
+      <div className="w-full bg-[#D3DAE6] rounded-b-[18px] sm:rounded-b-[20px] rounded-tr-[18px] sm:rounded-tr-[20px] rounded-tl-none px-5 sm:px-7 pt-5 sm:pt-6 pb-6 sm:pb-7">
+        {/* Header Strip: Left (speaker icon + title + subtitle) | Right (white currency capsule) */}
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-5 sm:mb-6">
+          <div className="flex items-start gap-2.5 min-w-0 text-left">
+            <button
+              type="button"
+              onClick={handleStartVoiceConsultation}
+              title={
+                selectedLang === 'EN'
+                  ? 'Talk with Voyager to customize your membership plan'
+                  : 'Habla con Voyager para personalizar tu plan de membresía'
+              }
+              aria-label={
+                selectedLang === 'EN'
+                  ? 'Talk with Voyager to customize your membership plan'
+                  : 'Habla con Voyager para personalizar tu plan de membresía'
+              }
+              aria-pressed={isVoiceConsulting}
+              className="mt-[3px] p-0 bg-transparent border-0 text-[#162946] hover:opacity-75 transition-opacity cursor-pointer shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-[#162946]/40 rounded"
+            >
+              <Volume2
+                className={`w-[20px] h-[20px] sm:w-[22px] sm:h-[22px] ${
+                  isVoiceConsulting ? 'animate-pulse' : ''
+                }`}
+                strokeWidth={1.85}
+              />
+            </button>
+
+            <div className="min-w-0 text-left">
+              <h3 className="text-[19px] sm:text-[21px] font-bold text-[#162946] leading-snug tracking-[-0.01em] text-left">
+                <button
+                  type="button"
+                  onClick={handleStartVoiceConsultation}
+                  className="bg-transparent border-0 p-0 m-0 text-left font-bold text-[#162946] hover:opacity-80 transition-opacity cursor-pointer outline-none"
+                >
+                  {selectedLang === 'EN'
+                    ? 'Customize your membership plan'
+                    : 'Personaliza tu plan de membresía'}
+                </button>
+              </h3>
+              <p className="mt-1.5 text-[13.5px] sm:text-[14.5px] font-normal text-[#1E2E47] leading-relaxed text-left">
+                {selectedLang === 'EN'
+                  ? 'Talk with Voyager and build a plan that fits your budget, your time, and your goals.'
+                  : 'Habla con Voyager y crea un plan que se ajuste a tu presupuesto, tu tiempo y tus metas.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Right: Currency selector inside a pure white capsule */}
+          <div ref={currencyDropdownRef} className="relative shrink-0 self-start">
+            <button
+              type="button"
+              onClick={() => setCurrencyMenuOpen((prev) => !prev)}
+              aria-haspopup="listbox"
+              aria-expanded={currencyMenuOpen}
+              aria-label={selectedLang === 'EN' ? 'Select currency' : 'Seleccionar moneda'}
+              className="inline-flex items-center justify-between gap-2 bg-white rounded-full h-[42px] sm:h-[44px] px-4 sm:px-5 text-[14.5px] sm:text-[15px] font-semibold text-[#162946] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#162946]/35 whitespace-nowrap"
+            >
+              <span>
+                {activeCurrencySpec.code} ({activeCurrencySpec.symbol})
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-[#162946] transition-transform duration-150 ${
+                  currencyMenuOpen ? 'rotate-180' : ''
+                }`}
+                strokeWidth={2}
+              />
+            </button>
+
+            {currencyMenuOpen && (
+              <div
+                role="listbox"
+                aria-label={selectedLang === 'EN' ? 'Available currencies' : 'Monedas disponibles'}
+                className="absolute right-0 mt-2 w-[235px] max-h-[260px] overflow-y-auto bg-white rounded-[14px] border border-[#D3DAE6] py-1.5 z-30"
+              >
+                {MEMBERSHIP_ADMIN_PRICING_CONFIG.currencies.map((curr) => {
+                  const isSelected = curr.code === selection.currency;
+                  return (
+                    <button
+                      key={curr.code}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      onClick={() => handleCurrencyChange(curr.code)}
+                      className={`w-full px-4 py-2 text-left text-[13.5px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#D3DAE6]/45 text-[#162946] font-semibold'
+                          : 'text-[#333333] font-normal hover:bg-[#D3DAE6]/25'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {selectedLang === 'EN' ? curr.labelEn : curr.labelEs}
+                      </span>
+                      {isSelected && (
+                        <Check className="w-3.5 h-3.5 text-[#162946] shrink-0" strokeWidth={2.8} />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Inner White Card (~50% / 50% two-column layout, flat, rounded corners, zero shadows) */}
+        <div className="w-full bg-white rounded-[16px] sm:rounded-[18px] p-6 sm:p-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-10 items-start">
+            {/* LEFT COLUMN: Dynamic total price, billing toggle, included benefits, Start button */}
+            <div className="flex flex-col items-start text-left">
+              {/* Prominent Bold Total Price in 65% black grey (#595959) — NO "USD / mes" label */}
+              <div
+                data-testid="custom-membership-price"
+                aria-live="polite"
+                className="text-[44px] sm:text-[54px] font-bold leading-none tracking-[-0.02em] text-[#595959] [font-variant-numeric:lining-nums_tabular-nums] text-left"
+              >
+                {activeBreakdown.formattedPrice}
+              </div>
+
+              {/* Billing Cycle Options: ✓ MENSUAL   SEMESTRAL   ANUAL (no pills, no borders, no backgrounds) */}
+              <div
+                role="radiogroup"
+                aria-label={selectedLang === 'EN' ? 'Billing frequency' : 'Frecuencia de facturación'}
+                className="mt-5 flex flex-wrap items-center gap-x-5 sm:gap-x-6 gap-y-2 text-left"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={isMonthly}
+                  onClick={() => handleBillingChange('monthly')}
+                  className={`inline-flex items-center gap-1.5 bg-transparent border-0 p-0 uppercase tracking-[0.02em] text-[13px] sm:text-[14px] cursor-pointer outline-none focus-visible:underline ${
+                    isMonthly ? 'font-bold text-[#333333]' : 'font-semibold text-[#595959]'
+                  }`}
+                >
+                  {isMonthly && (
+                    <Check
+                      className="w-[16px] h-[16px] text-[#333333] shrink-0"
+                      strokeWidth={3.2}
+                    />
+                  )}
+                  <span>{selectedLang === 'EN' ? 'MONTHLY' : 'MENSUAL'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={isSemiannual}
+                  onClick={() => handleBillingChange('semiannual')}
+                  className={`inline-flex items-center gap-1.5 bg-transparent border-0 p-0 uppercase tracking-[0.02em] text-[13px] sm:text-[14px] cursor-pointer outline-none focus-visible:underline ${
+                    isSemiannual ? 'font-bold text-[#333333]' : 'font-semibold text-[#595959]'
+                  }`}
+                >
+                  {isSemiannual && (
+                    <Check
+                      className="w-[16px] h-[16px] text-[#333333] shrink-0"
+                      strokeWidth={3.2}
+                    />
+                  )}
+                  <span>{selectedLang === 'EN' ? 'SEMIANNUAL' : 'SEMESTRAL'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={isAnnual}
+                  onClick={() => handleBillingChange('annual')}
+                  className={`inline-flex items-center gap-1.5 bg-transparent border-0 p-0 uppercase tracking-[0.02em] text-[13px] sm:text-[14px] cursor-pointer outline-none focus-visible:underline ${
+                    isAnnual ? 'font-bold text-[#333333]' : 'font-semibold text-[#595959]'
+                  }`}
+                >
+                  {isAnnual && (
+                    <Check
+                      className="w-[16px] h-[16px] text-[#333333] shrink-0"
+                      strokeWidth={3.2}
+                    />
+                  )}
+                  <span>{selectedLang === 'EN' ? 'ANNUAL' : 'ANUAL'}</span>
+                </button>
+              </div>
+
+              {/* Dynamic Regular / Preferential / Savings (#059669) / Monthly Equivalent / Negotiated Bonuses */}
+              {!activeBreakdown.isFreeTier && (
+                <div
+                  data-testid="custom-membership-savings"
+                  className="mt-3.5 space-y-1 text-left [font-variant-numeric:lining-nums_tabular-nums]"
+                >
+                  {activeBreakdown.activeDiscountPercent > 0 ? (
+                    <>
+                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[13px] sm:text-[13.5px]">
+                        <span className="text-[#595959] font-normal">
+                          {selectedLang === 'EN' ? 'Regular:' : 'Precio regular:'}{' '}
+                          <span className="line-through">{activeBreakdown.formattedRegularPrice}</span>
+                        </span>
+                        <span className="text-[#333333] font-semibold">
+                          {selectedLang === 'EN' ? 'Preferential:' : 'Preferencial:'}{' '}
+                          {activeBreakdown.formattedPrice}
+                        </span>
+                      </div>
+                      <p className="text-[13.5px] sm:text-[14px] font-bold text-[#059669]">
+                        {selectedLang === 'EN'
+                          ? `You save ${activeBreakdown.formattedSavingsAmount} (${activeBreakdown.activeDiscountPercent}%)`
+                          : `Ahorras ${activeBreakdown.formattedSavingsAmount} (${activeBreakdown.activeDiscountPercent}%)`}
+                      </p>
+                      <p className="text-[13px] text-[#595959] font-normal">
+                        {selectedLang === 'EN'
+                          ? `Monthly equivalent: ${activeBreakdown.formattedMonthlyEquivalent} / mo`
+                          : `Equivalente mensual: ${activeBreakdown.formattedMonthlyEquivalent} / mes`}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-[13px] sm:text-[13.5px] font-semibold text-[#059669]">
+                      {selectedLang === 'EN'
+                        ? `Annual saves ${activeBreakdown.formattedAnnualSavingsAmount} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${activeBreakdown.formattedAnnualMonthlyEquivalent}/mo`
+                        : `Con Anual ahorras ${activeBreakdown.formattedAnnualSavingsAmount} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${activeBreakdown.formattedAnnualMonthlyEquivalent}/mes`}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {negotiatedBenefitsList.length > 0 && (
+                <div
+                  data-testid="custom-membership-negotiated-bonuses"
+                  className="mt-2.5 text-left text-[12.5px] sm:text-[13px] text-[#059669] leading-snug"
+                >
+                  <span className="font-bold">
+                    {selectedLang === 'EN' ? 'Negotiated benefits ($0 extra): ' : 'Beneficios negociados ($0 extra): '}
+                  </span>
+                  <span className="font-normal">{negotiatedBenefitsList.join(' · ')}</span>
+                </div>
+              )}
+
+              {/* Included Free Benefits Copy */}
+              <p className="mt-4 text-[13.5px] sm:text-[14.5px] font-normal text-[#595959] leading-[1.55] max-w-[330px] text-left">
+                {selectedLang === 'EN'
+                  ? 'Includes an English assessment and one free monthly hour with Voyager.'
+                  : 'Incluye un diagnóstico de inglés y una hora mensual gratuita con Voyager.'}
+              </p>
+
+              {/* "Empieza" / "Start" Pill Button: white fill, thin navy border, fully rounded */}
+              <button
+                type="button"
+                onClick={handleOpenStartModal}
+                className="mt-6 inline-flex items-center justify-center bg-white border-[1.5px] border-[#162946] text-[#162946] hover:bg-[#162946] hover:text-white transition-colors rounded-full px-8 sm:px-9 py-2.5 text-[15px] sm:text-[16px] font-semibold cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#162946]/40"
+              >
+                {selectedLang === 'EN' ? 'Start' : 'Empieza'}
+              </button>
+            </div>
+
+            {/* RIGHT COLUMN: 4 evenly distributed horizontal sliders */}
+            <div className="flex flex-col justify-between gap-6 sm:gap-7 w-full pt-0.5 text-left">
+              {sliders.map((slider) => {
+                const span = Math.max(1, slider.max - slider.min);
+                const pct = ((slider.value - slider.min) / span) * 100;
+                const inputId = `voyager-membership-slider-${slider.key}`;
+
+                return (
+                  <div key={slider.key} className="w-full text-left">
+                    {/* Quantity integrated directly inside demi-bold (600) title; NO right-side value */}
+                    <label
+                      htmlFor={inputId}
+                      className="block text-[14.5px] sm:text-[15.5px] font-semibold text-[#333333] [font-variant-numeric:lining-nums] leading-snug text-left cursor-pointer"
+                    >
+                      {slider.label}
+                    </label>
+
+                    {/* Single thin golden yellow (#E5B936) rounded bar + small circular #595959 knob */}
+                    <div className="relative w-full h-[22px] flex items-center mt-2 select-none">
+                      <div
+                        aria-hidden="true"
+                        className="w-full h-[7px] rounded-full bg-[#E5B936]"
+                      />
+                      <input
+                        id={inputId}
+                        type="range"
+                        min={slider.min}
+                        max={slider.max}
+                        step={slider.step}
+                        value={slider.value}
+                        aria-label={slider.label}
+                        onChange={(e) => {
+                          const nextVal = Number(e.target.value);
+                          updateSelection({ [slider.key]: nextVal });
+                        }}
+                        className="peer absolute inset-0 w-full h-full opacity-0 cursor-pointer m-0"
+                      />
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          left: `calc(${pct}% - ${(pct / 100) * 16}px)`,
+                        }}
+                        className="absolute top-1/2 -translate-y-1/2 w-[16px] h-[16px] rounded-full bg-[#595959] pointer-events-none transition-[left] duration-200 ease-out peer-focus-visible:ring-2 peer-focus-visible:ring-[#162946]/45 peer-focus-visible:ring-offset-2"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Explicit Student Confirmation Dialog (Demo Mode — Provisional Rates, No Real Charges) */}
+      {isConfirmModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[10000] bg-[#162946]/40 flex items-center justify-center p-4 font-sans"
+            role="dialog"
+            aria-modal="true"
+            aria-label={
+              selectedLang === 'EN'
+                ? 'Confirm custom membership selection'
+                : 'Confirmar selección de membresía personalizada'
+            }
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !isSubmittingDemo) {
+                setIsConfirmModalOpen(false);
+              }
+            }}
+          >
+            <div className="w-full max-w-[520px] max-h-[90vh] overflow-y-auto bg-white rounded-[18px] p-6 sm:p-7 text-left border border-[#D3DAE6]">
+              <div className="flex items-start justify-between gap-4">
+                <h4 className="text-[18px] sm:text-[19px] font-bold text-[#162946] leading-snug">
+                  {activationResult
+                    ? selectedLang === 'EN'
+                      ? 'Demo program activated'
+                      : 'Programa demo activado'
+                    : selectedLang === 'EN'
+                      ? 'Confirm your custom plan'
+                      : 'Confirma tu plan personalizado'}
+                </h4>
+                <button
+                  type="button"
+                  disabled={isSubmittingDemo}
+                  onClick={() => setIsConfirmModalOpen(false)}
+                  aria-label={selectedLang === 'EN' ? 'Close' : 'Cerrar'}
+                  className="p-1 text-[#595959] hover:text-[#162946] bg-transparent border-0 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-1.5 text-[14px] text-[#333333]">
+                {sliders.map((item) => (
+                  <p key={item.key} className="font-semibold text-[#333333] [font-variant-numeric:lining-nums]">
+                    {item.label}
+                  </p>
+                ))}
+                {negotiatedBenefitsList.length > 0 && (
+                  <p className="pt-1 text-[13.5px] font-semibold text-[#059669]">
+                    {selectedLang === 'EN' ? 'Negotiated benefits ($0 extra): ' : 'Beneficios negociados ($0 extra): '}
+                    <span className="font-normal">{negotiatedBenefitsList.join(' · ')}</span>
+                  </p>
+                )}
+                <p className="pt-1 text-[13px] font-normal text-[#595959]">
+                  {selectedLang === 'EN'
+                    ? 'Includes an English assessment and one free monthly hour with Voyager.'
+                    : 'Incluye un diagnóstico de inglés y una hora mensual gratuita con Voyager.'}
+                </p>
+              </div>
+
+              {/* Commercial closing mode selector (Full / Partial / Assisted) */}
+              {!activationResult && (
+                <div className="mt-4 pt-3.5 border-t border-[#D3DAE6] space-y-2">
+                  <p className="text-[12.5px] font-bold uppercase tracking-[0.03em] text-[#162946]">
+                    {selectedLang === 'EN' ? 'Activation mode' : 'Modalidad de activación'}
+                  </p>
+                  <div className="space-y-1.5 text-[13px]">
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="closingMode"
+                        checked={selectedClosingMode === 'full_sale'}
+                        onChange={() => setSelectedClosingMode('full_sale')}
+                        className="mt-0.5 accent-[#162946]"
+                      />
+                      <span>
+                        <strong className="font-semibold text-[#162946]">
+                          {selectedLang === 'EN' ? 'Complete activation' : 'Venta completa'}:
+                        </strong>{' '}
+                        <span className="text-[#595959]">
+                          {selectedLang === 'EN'
+                            ? 'Activate membership and all agreed services.'
+                            : 'Activa la membresía y todos los servicios acordados.'}
+                        </span>
+                      </span>
+                    </label>
+                    {(selection.groupTeacherHours > 0 || selection.privateTeacherHours > 0) && (
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="closingMode"
+                          checked={selectedClosingMode === 'partial_sale'}
+                          onChange={() => setSelectedClosingMode('partial_sale')}
+                          className="mt-0.5 accent-[#162946]"
+                        />
+                        <span>
+                          <strong className="font-semibold text-[#162946]">
+                            {selectedLang === 'EN' ? 'Partial activation (recommended while teacher confirms)' : 'Venta parcial (sin cobrar clases humanas por confirmar)'}:
+                          </strong>{' '}
+                          <span className="text-[#595959]">
+                            {selectedLang === 'EN'
+                              ? `Activate Voyager services now (${partialAutonomousBreakdown.formattedPrice}) and keep human classes pending teacher confirmation at $0 due today.`
+                              : `Activa Voyager hoy (${partialAutonomousBreakdown.formattedPrice}) y deja las clases con docente pendientes de confirmación sin cobro anticipado.`}
+                          </span>
+                        </span>
+                      </label>
+                    )}
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="closingMode"
+                        checked={selectedClosingMode === 'assisted_sale'}
+                        onChange={() => setSelectedClosingMode('assisted_sale')}
+                        className="mt-0.5 accent-[#162946]"
+                      />
+                      <span>
+                        <strong className="font-semibold text-[#162946]">
+                          {selectedLang === 'EN' ? 'Assisted handoff to teacher' : 'Venta asistida con docente'}:
+                        </strong>{' '}
+                        <span className="text-[#595959]">
+                          {selectedLang === 'EN'
+                            ? 'Preserve your full plan & agreements so a human teacher continues personally.'
+                            : 'Conserva tu plan y acuerdos completos para continuar personalmente con la docente.'}
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+
+                  {selectedClosingMode === 'full_sale' &&
+                    (selection.groupTeacherHours > 0 || selection.privateTeacherHours > 0) &&
+                    !agreements.agreedSchedules.some(
+                      (s) =>
+                        (s.kind === 'group_teacher' || s.kind === 'private_teacher') &&
+                        s.status === 'confirmed'
+                    ) && (
+                      <label className="mt-2 flex items-start gap-2 text-[12px] text-[#595959] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={acceptRefundPolicy}
+                          onChange={(e) => setAcceptRefundPolicy(e.target.checked)}
+                          className="mt-0.5 accent-[#162946]"
+                        />
+                        <span>
+                          {selectedLang === 'EN'
+                            ? 'I acknowledge teacher schedules are pending confirmation and accept the demo provisional refund/reassignment policy.'
+                            : 'Entiendo que los horarios docentes están pendientes de confirmación y acepto las condiciones provisionales de reembolso o reasignación demo.'}
+                        </span>
+                      </label>
+                    )}
+                </div>
+              )}
+
+              {/* Scheduled sessions color-coded summary (Green / Yellow / Red) */}
+              {agreements.agreedSchedules.length > 0 && (
+                <div className="mt-3.5 pt-3 border-t border-[#D3DAE6] space-y-1.5">
+                  <p className="text-[12px] font-bold uppercase tracking-[0.03em] text-[#595959]">
+                    {selectedLang === 'EN' ? 'Coordinated schedule status' : 'Estado de horarios coordinados'}
+                  </p>
+                  {agreements.agreedSchedules.slice(0, 5).map((item) => {
+                    const dotColor =
+                      item.status === 'confirmed'
+                        ? 'bg-[#059669]'
+                        : item.status === 'conflict_attention'
+                          ? 'bg-[#DC2626]'
+                          : 'bg-[#D97706]';
+                    const statusText =
+                      item.status === 'confirmed'
+                        ? selectedLang === 'EN'
+                          ? 'Confirmed'
+                          : 'Confirmado'
+                        : item.status === 'conflict_attention'
+                          ? selectedLang === 'EN'
+                            ? 'Conflict'
+                            : 'Conflicto'
+                          : selectedLang === 'EN'
+                            ? 'Pending'
+                            : 'Pendiente';
+                    return (
+                      <div key={item.id} className="flex items-center gap-2 text-[12.5px] text-[#333333]">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
+                        <span className="font-semibold">{item.title}</span>
+                        <span className="text-[#595959]">
+                          ({item.dateKey} {item.startTime} · {statusText})
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="mt-4 pt-3.5 border-t border-[#D3DAE6] flex items-baseline justify-between gap-3">
+                <div>
+                  <span className="block text-[13px] font-semibold uppercase tracking-[0.02em] text-[#595959]">
+                    {selectedClosingMode === 'partial_sale' && !acceptRefundPolicy
+                      ? selectedLang === 'EN'
+                        ? 'Immediate demo total (autonomous)'
+                        : 'Total demo inmediato (autónomo)'
+                      : isAnnual
+                        ? selectedLang === 'EN'
+                          ? 'Annual preferential total'
+                          : 'Total anual preferencial'
+                        : isSemiannual
+                          ? selectedLang === 'EN'
+                            ? 'Semiannual preferential total'
+                            : 'Total semestral preferencial'
+                          : selectedLang === 'EN'
+                            ? 'Monthly total'
+                            : 'Total mensual'}
+                  </span>
+                  {activeBreakdown.activeDiscountPercent > 0 && (
+                    <span className="block text-[12px] font-semibold text-[#059669]">
+                      {selectedLang === 'EN'
+                        ? `Saves ${activeBreakdown.formattedSavingsAmount} (${activeBreakdown.activeDiscountPercent}%) · ${activeBreakdown.formattedMonthlyEquivalent}/mo`
+                        : `Ahorras ${activeBreakdown.formattedSavingsAmount} (${activeBreakdown.activeDiscountPercent}%) · ${activeBreakdown.formattedMonthlyEquivalent}/mes`}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[28px] font-bold text-[#595959] [font-variant-numeric:lining-nums_tabular-nums]">
+                  {selectedClosingMode === 'partial_sale' && !acceptRefundPolicy
+                    ? partialAutonomousBreakdown.formattedPrice
+                    : activeBreakdown.formattedPrice}
+                </span>
+              </div>
+
+              <p className="mt-2.5 text-[12px] font-normal text-[#595959] leading-relaxed">
+                {selectedLang === 'EN'
+                  ? 'Demo mode: provisional rates and simulated teacher notifications. No real charge will be processed.'
+                  : 'Modo demo: tarifas provisionales y notificaciones docentes simuladas. No se realizará ningún cobro real.'}
+              </p>
+
+              {introBookedNotice && (
+                <p className="mt-3 text-[13px] font-semibold text-[#059669]">{introBookedNotice}</p>
+              )}
+
+              {activationResult && (
+                <div className="mt-3 space-y-1 text-[13px] text-[#162946]">
+                  <p className="font-bold text-[#059669]">
+                    {selectedLang === 'EN'
+                      ? `Plan demo saved (${activationResult.confirmationId}).`
+                      : `Plan demo guardado (${activationResult.confirmationId}).`}
+                  </p>
+                  <p className="text-[12.5px] text-[#333333]">
+                    {selectedLang === 'EN'
+                      ? `Calendar populated (${activationResult.autonomousTasksCreated} autonomous activities, ${activationResult.confirmedHumanClassesCount} confirmed, ${activationResult.pendingHumanClassesCount} pending, ${activationResult.conflictsCount} conflicts). Agreements attached to student record and teacher notified.`
+                      : `Calendario actualizado (${activationResult.autonomousTasksCreated} actividades autónomas, ${activationResult.confirmedHumanClassesCount} confirmadas, ${activationResult.pendingHumanClassesCount} pendientes, ${activationResult.conflictsCount} conflictos). Requisitos incorporados a tu expediente y docente notificada.`}
+                  </p>
+                </div>
+              )}
+
+              {!activationResult && confirmedRecord && (
+                <p className="mt-2 text-[12px] font-normal text-[#595959]">
+                  {selectedLang === 'EN'
+                    ? `Last saved demo selection: ${confirmedRecord.confirmationId}`
+                    : `Última selección demo guardada: ${confirmedRecord.confirmationId}`}
+                </p>
+              )}
+
+              {confirmError && (
+                <p className="mt-3 text-[13px] font-semibold text-red-700">{confirmError}</p>
+              )}
+
+              <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                {activationResult ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsConfirmModalOpen(false)}
+                    className="inline-flex items-center justify-center bg-[#162946] text-white border-[1.5px] border-[#162946] rounded-full px-7 py-2.5 text-[14.5px] font-semibold cursor-pointer"
+                  >
+                    {selectedLang === 'EN' ? 'Done' : 'Listo'}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isSubmittingDemo}
+                      onClick={handleConfirmDemoSelection}
+                      className="inline-flex items-center justify-center bg-[#162946] text-white border-[1.5px] border-[#162946] hover:opacity-90 transition-opacity rounded-full px-7 py-2.5 text-[14.5px] font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      {isSubmittingDemo
+                        ? selectedLang === 'EN'
+                          ? 'Activating...'
+                          : 'Activando...'
+                        : selectedLang === 'EN'
+                          ? 'Confirm selection'
+                          : 'Confirmar selección'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmittingDemo}
+                      onClick={handleBook15MinTeacherIntro}
+                      className="inline-flex items-center justify-center bg-white text-[#059669] border-[1.5px] border-[#059669] hover:bg-[#059669] hover:text-white transition-colors rounded-full px-4 py-2 text-[13px] font-semibold cursor-pointer"
+                    >
+                      {selectedLang === 'EN' ? 'Free 15-min teacher chat' : 'Cita gratis 15 min con docente'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmittingDemo}
+                      onClick={() => setIsConfirmModalOpen(false)}
+                      className="inline-flex items-center justify-center bg-white text-[#162946] border-[1.5px] border-[#162946] hover:bg-[#D3DAE6]/30 transition-colors rounded-full px-5 py-2 text-[13.5px] font-semibold cursor-pointer"
+                    >
+                      {selectedLang === 'EN' ? 'Keep adjusting' : 'Seguir ajustando'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </section>
+  );
+};
+
+export default CustomMembershipBuilder;

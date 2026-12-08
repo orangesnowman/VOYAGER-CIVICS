@@ -406,6 +406,7 @@ export const PrivateLessonsWorkflow: React.FC<PrivateLessonsWorkflowProps> = ({
             endISO: slot.endISO,
             timeZone: slot.timeZone,
             attendeeEmail: reqTarget.studentEmail,
+            preferredCalendarSummary: 'Voyager Student',
           });
           if (ev.success && ev.eventId) {
             createdEventIds.push(ev.eventId);

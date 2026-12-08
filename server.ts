@@ -7,6 +7,12 @@ import { WebSocketServer, WebSocket } from "ws";
 import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
 import { SYSTEM_INSTRUCTION } from "./src/constants";
 import { googleWorkspace } from "./src/services/googleWorkspace";
+import {
+  DEFAULT_CUSTOM_MEMBERSHIP_SELECTION,
+  MEMBERSHIP_ADMIN_PRICING_CONFIG,
+  calculateCustomMembershipPrice,
+  sanitizeCustomMembershipSelection,
+} from "./src/config/membershipPricingConfig";
 
 // Load .env file manually if not already loaded by the environment
 try {
@@ -223,6 +229,7 @@ async function startServer() {
 
     let session: any = null;
     let currentModel = "gemini-3.1-flash-live-preview";
+    let sessionMembershipState = sanitizeCustomMembershipSelection(DEFAULT_CUSTOM_MEMBERSHIP_SELECTION);
     let isTransitioning = false;
     let lastUserTranscription = "";
     let lastModelTranscription = "";
@@ -309,9 +316,25 @@ You have live tools to configure parameters, create lessons, organize their Voya
    - Register one or multiple personal study tasks, scheduled study sessions, reminders, or recurring goals directly in the student's Voyager Calendar so they are saved and immediately visible.
 5. APP NAVIGATION (\`navigate_app_section\`):
    - Open or jump to any section/tab the student asks to see (\`personal\`, \`interests\`, \`time\`, \`availability\`, \`payments\`, \`certificates\`, \`analysis\`, \`lessons\`, \`calendar\`, \`messaging\`, \`chat\`, \`conversations\`).
+6. COMMERCIAL NEGOTIATION, ACADEMIC PLANNING & HUMAN TEACHER INTERVENTION (\`configure_custom_membership\`, \`update_commercial_agreements\`, \`coordinate_commercial_schedule\`, \`schedule_intro_consultation_or_handoff\`):
+   - COMMERCIAL PHILOSOPHY: Your mission is to sell, negotiate, personalize, coordinate, and create teaching opportunities for human teachers. Always look for a tailored solution before considering an opportunity lost—when you reach your negotiation limits, offer human teacher intervention. NEVER pressure or insist if the client clearly states they do not want to continue.
+   - PERSONALITY: Warm, witty, empathetic, spontaneous, persuasive. Listen more than you talk. Never sound scripted. Discover goals, needs, personal/professional interests, budget, and schedule GRADUALLY (1 natural question at a time).
+   - 3 MEMBERSHIP MODALITIES & SAVINGS (ESTABLISHED RATES ONLY — NEVER INVENT EXTRA CASH DISCOUNTS):
+     * Monthly (\`billingCycle: "monthly"\`), Semiannual 6-month (\`billingCycle: "semiannual"\`, ${Math.round(MEMBERSHIP_ADMIN_PRICING_CONFIG.semiannualDiscountRate * 100)}% off), and Annual 12-month (\`billingCycle: "annual"\`, ${Math.round(MEMBERSHIP_ADMIN_PRICING_CONFIG.annualDiscountRate * 100)}% off). Preferentially recommend Annual (and advocate 6–12 month continuity even if they ask for 1 month).
+     * Base provisional demo rates (USD/mo): \`voyagerHours\` (1–20; 1 free hr + English diagnostic always included; $${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.additionalVoyagerHour}/extra hr), \`personalizedLessons\` (0–12; $${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.personalizedLesson}/lesson), \`groupTeacherHours\` (0–8; $${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.groupTeacherHour}/hr), \`privateTeacherHours\` (0–8; $${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.privateTeacherHour}/hr).
+     * If the client hesitates, NEVER invent monetary discounts—add value using ONLY authorized complimentary pilot bonuses (\`bonusVoyagerHours\` up to +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusVoyagerHours}, \`bonusPersonalizedLessons\` up to +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusPersonalizedLessons}, \`bonusElectives\` up to ${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusElectives}, \`bonusGroupTeacherHours\` up to +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusGroupTeacherHours}, \`bonusPrivateTeacherHours\` up to +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusPrivateTeacherHours}) by increasing the total slider value AND passing the matching \`bonus*\` field in \`configure_custom_membership\` so the price stays unchanged.
+   - REQUIREMENTS & AGREEMENTS BUBBLE (\`update_commercial_agreements\`):
+     * Automatically keep the «Requisitos y acuerdos» bubble underneath the calendar updated in real time as you discover objectives, personal/professional interests, budget, available days/times, teacher preferences, class format, personalized lesson topics, pending confirmations, objections, and follow-up consent—never make the client fill forms, and immediately apply any verbal modification they request.
+   - HUMAN TEACHER PRIORITY, GOOGLE CALENDAR & CONFLICT RESOLUTION (\`coordinate_commercial_schedule\`):
+     * Voyager complements—never replaces—human teachers. Use \`coordinate_commercial_schedule\` to check teacher availability (always be transparent when availability is a Demo simulation vs live Google Calendar!), verify recurring sessions, and update the provisional calendar + bubble (Green = confirmed only if pre-authorized by teacher; Yellow = pending teacher confirmation; Red = conflict requiring attention).
+     * A schedule conflict is NEVER automatically a lost sale! Offer: (a) alternative times with the same teacher, (b) other available teachers, (c) compatible group classes, or (d) a special reorganization request (\`studentCanOnlyAttendThisSlot: true, requestReorganizationOnConflict: true\`) so the teacher may voluntarily ask an existing student to switch—NEVER modify an existing class without consent.
+   - HUMAN HANDOFF & FREE 15-MINUTE INTRODUCTORY CONSULTATION (\`schedule_intro_consultation_or_handoff\`):
+     * Whenever you reach your limits (tight budget, schedule conflict, lack of trust, unresolved objections, desire to meet the teacher personally, preference for a human, or requests beyond authorized limits), warmly offer a FREE 15-minute introductory conversation with a human teacher and call \`schedule_intro_consultation_or_handoff\` (\`mode: "intro_consultation_15min"\` or \`"assisted_handoff_only"\`). This is an Assisted Sale—NEVER treat it as lost! Preserve all requirements, calculator settings, and pending objections so the teacher can continue seamlessly.
+   - 3 CLOSING MODES & NON-PUSHY CLOSE:
+     * Support Complete Sale (\`full_sale\`), Partial Sale (\`partial_sale\` — activate available Voyager services without charging for unconfirmed human classes unless refund terms are accepted), and Assisted Sale (\`assisted_sale\` — transferred to teacher). When ready, summarize benefits, schedules, savings, and price, and warmly invite them to click «Empieza» / "Start". Demo pilot only—zero real billing.
 CRITICAL RULES:
-- NEVER tell the student you cannot change their settings, schedule, interests, calendar, or create a lesson—ALWAYS use the appropriate tool and confirm briefly and warmly once saved.
-- Never claim tasks were added to the calendar unless you actually called \`create_calendar_task\` or \`update_weekly_availability\` and received a success response.`;
+- NEVER tell the student you cannot change their settings, schedule, interests, calendar, membership sliders, requirements bubble, or teacher consultation—ALWAYS use the appropriate tool and confirm briefly and warmly once saved.
+- Never claim tasks were added to the calendar unless you actually called \`create_calendar_task\`, \`coordinate_commercial_schedule\`, or \`update_weekly_availability\` and received a success response.`;
 
       const newSession = await ai.live.connect({
         model: modelName,
@@ -559,6 +582,130 @@ CRITICAL RULES:
                       }
                     },
                     required: ["section"]
+                  }
+                },
+                {
+                  name: "configure_custom_membership",
+                  description: "Live-update the student's custom membership sliders (voyagerHours, personalizedLessons, groupTeacherHours, privateTeacherHours), billingCycle ('monthly', 'semiannual', or 'annual'), currency, and any authorized complimentary pilot demo bonuses (bonusVoyagerHours, bonusPersonalizedLessons, bonusGroupTeacherHours, bonusPrivateTeacherHours, bonusElectives) so the knobs move and the real-time price & savings update immediately without charging for complimentary units.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      voyagerHours: {
+                        type: "INTEGER" as any,
+                        description: "Total monthly hours with Voyager shown on the slider (1 to 20), INCLUDING the 1 free base hour and any bonusVoyagerHours."
+                      },
+                      personalizedLessons: {
+                        type: "INTEGER" as any,
+                        description: "Total monthly personalized lessons shown on the slider (0 to 12), INCLUDING any bonusPersonalizedLessons."
+                      },
+                      groupTeacherHours: {
+                        type: "INTEGER" as any,
+                        description: "Total monthly group hours with a human teacher shown on the slider (0 to 8), INCLUDING any bonusGroupTeacherHours."
+                      },
+                      privateTeacherHours: {
+                        type: "INTEGER" as any,
+                        description: "Total monthly 1-on-1 private hours with a human teacher shown on the slider (0 to 8), INCLUDING any bonusPrivateTeacherHours."
+                      },
+                      billingCycle: {
+                        type: "STRING" as any,
+                        description: "Membership modality: 'monthly', 'semiannual' (6 months, 10% savings), or 'annual' (12 months, 20% savings)."
+                      },
+                      currency: {
+                        type: "STRING" as any,
+                        description: "3-letter currency code such as 'USD', 'MXN', 'GTQ', 'COP', 'EUR', 'GBP', 'CAD', etc."
+                      },
+                      bonusVoyagerHours: {
+                        type: "INTEGER" as any,
+                        description: "Authorized complimentary demo Voyager hours (0 to 4) included inside voyagerHours at $0 extra cost."
+                      },
+                      bonusPersonalizedLessons: {
+                        type: "INTEGER" as any,
+                        description: "Authorized complimentary demo personalized lessons (0 to 3) included inside personalizedLessons at $0 extra cost."
+                      },
+                      bonusGroupTeacherHours: {
+                        type: "INTEGER" as any,
+                        description: "Authorized complimentary demo group class hour with a teacher (0 to 1) included inside groupTeacherHours at $0 extra cost."
+                      },
+                      bonusPrivateTeacherHours: {
+                        type: "INTEGER" as any,
+                        description: "Authorized complimentary demo private class hour with a teacher (0 to 1) included inside privateTeacherHours at $0 extra cost."
+                      },
+                      bonusElectives: {
+                        type: "ARRAY" as any,
+                        items: { type: "STRING" as any },
+                        description: "Up to 3 authorized complimentary interest-based electives included at $0 extra cost."
+                      },
+                      rationale: {
+                        type: "STRING" as any,
+                        description: "Brief 1-sentence reason why this combination matches the student's goals, schedule, interests, and budget."
+                      }
+                    },
+                    required: []
+                  }
+                },
+                {
+                  name: "update_commercial_agreements",
+                  description: "Live-write and update the «Requisitos y acuerdos» conversation bubble underneath the calendar with the student's organized requirements and agreements (never a raw transcript). Call whenever learning new objectives, interests, budget, schedule preferences, objections, closing mode, or verbal modification requests.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      studentObjectives: { type: "STRING" as any, description: "Concise summary of the student's English learning goals." },
+                      personalInterests: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Personal hobbies or topics of interest." },
+                      professionalInterests: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Career, industry, or professional topics." },
+                      budgetText: { type: "STRING" as any, description: "Stated budget range or preference (e.g. '$30/mes')." },
+                      budgetMonthlyUsd: { type: "NUMBER" as any, description: "Optional numeric monthly budget estimate in USD." },
+                      availableDays: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Days the student is available (e.g. ['Lunes', 'Miércoles'])." },
+                      availableTimeWindows: { type: "STRING" as any, description: "Student's available time windows (e.g. '7:00 PM - 8:30 PM EST')." },
+                      teacherPreferences: { type: "STRING" as any, description: "Teacher preferences (name, style, Spanish support, etc.)." },
+                      classFormatPreference: { type: "STRING" as any, description: "'group' | 'private' | 'both' | 'autonomous_only' | 'undecided'." },
+                      personalizedLessonsFocus: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Agreed topics for personalized lessons." },
+                      pendingConfirmations: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Items still pending confirmation." },
+                      pendingObjections: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Open questions or objections to address or pass to the teacher." },
+                      closingMode: { type: "STRING" as any, description: "'full_sale' | 'partial_sale' | 'assisted_sale'." },
+                      followUpAuthorized: { type: "BOOLEAN" as any, description: "Whether the client consented to follow-up." },
+                      preferredFollowUpChannel: { type: "STRING" as any, description: "'in_app' | 'email' | 'whatsapp' | 'none'." }
+                    },
+                    required: []
+                  }
+                },
+                {
+                  name: "coordinate_commercial_schedule",
+                  description: "Check teacher availability (real Google Calendar when connected, or clearly labeled Demo simulation), verify recurring weeks, update the provisional calendar & «Requisitos y acuerdos» bubble with Green/Yellow/Red status, and create a non-destructive schedule reorganization request when the client can only attend a busy slot.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      sessionKind: { type: "STRING" as any, description: "'group_teacher' | 'private_teacher' | 'intro_consultation' | 'autonomous_voyager'." },
+                      title: { type: "STRING" as any, description: "Session title." },
+                      dayName: { type: "STRING" as any, description: "Preferred weekday name (e.g. 'Lunes', 'Martes', 'Thursday')." },
+                      dateKey: { type: "STRING" as any, description: "Optional explicit YYYY-MM-DD date." },
+                      startTime: { type: "STRING" as any, description: "Start time in 24h HH:MM format (e.g. '19:00')." },
+                      durationMinutes: { type: "INTEGER" as any, description: "Duration in minutes (15 for intro consultation, 60 default for classes)." },
+                      recurrence: { type: "STRING" as any, description: "'once' or 'weekly'." },
+                      recurringWeeks: { type: "INTEGER" as any, description: "Number of consecutive weeks to check (default 4)." },
+                      studentCanOnlyAttendThisSlot: { type: "BOOLEAN" as any, description: "Set true if the client cannot attend any other time." },
+                      requestReorganizationOnConflict: { type: "BOOLEAN" as any, description: "Set true to send a voluntary reorganization request to the teacher if busy (never modifies existing classes without consent)." },
+                      notes: { type: "STRING" as any, description: "Additional scheduling context." }
+                    },
+                    required: ["sessionKind", "startTime"]
+                  }
+                },
+                {
+                  name: "schedule_intro_consultation_or_handoff",
+                  description: "Schedule a free 15-minute introductory conversation with a human teacher and/or transfer the commercial opportunity as an Assisted Sale, preserving full client requirements, calculator configuration, budget, availability, and pending objections for the teacher.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      mode: { type: "STRING" as any, description: "'intro_consultation_15min' or 'assisted_handoff_only'." },
+                      dayName: { type: "STRING" as any, description: "Preferred day for the 15-min consultation (e.g. 'Martes')." },
+                      dateKey: { type: "STRING" as any, description: "Optional explicit YYYY-MM-DD date." },
+                      startTime: { type: "STRING" as any, description: "Preferred HH:MM time (e.g. '17:00')." },
+                      handoffReason: { type: "STRING" as any, description: "Why the negotiation is being handed off or why the client wants the 15-min intro." },
+                      pendingObjections: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Unresolved objections or questions for the teacher." },
+                      followUpAuthorized: { type: "BOOLEAN" as any, description: "Whether the client authorized follow-up." },
+                      preferredChannel: { type: "STRING" as any, description: "'in_app' | 'email' | 'whatsapp' | 'none'." },
+                      notes: { type: "STRING" as any, description: "Extra context for the human teacher." }
+                    },
+                    required: ["mode", "handoffReason"]
                   }
                 }
               ]
@@ -992,6 +1139,134 @@ CRITICAL RULES:
                         success: true,
                         section,
                         message: `Navigated the screen to "${section}". Briefly let the student know you opened it.`,
+                      };
+                    } else if (call.name === "configure_custom_membership") {
+                      const args = (call.args as any) || {};
+                      const patch: Record<string, unknown> = {};
+                      if (args.voyagerHours !== undefined) patch.voyagerHours = args.voyagerHours;
+                      if (args.personalizedLessons !== undefined) patch.personalizedLessons = args.personalizedLessons;
+                      if (args.groupTeacherHours !== undefined) patch.groupTeacherHours = args.groupTeacherHours;
+                      if (args.privateTeacherHours !== undefined) patch.privateTeacherHours = args.privateTeacherHours;
+                      if (args.billingCycle !== undefined) patch.billingCycle = args.billingCycle;
+                      if (args.currency !== undefined) patch.currency = args.currency;
+                      if (args.bonusVoyagerHours !== undefined) patch.bonusVoyagerHours = args.bonusVoyagerHours;
+                      if (args.bonusPersonalizedLessons !== undefined) patch.bonusPersonalizedLessons = args.bonusPersonalizedLessons;
+                      if (args.bonusGroupTeacherHours !== undefined) patch.bonusGroupTeacherHours = args.bonusGroupTeacherHours;
+                      if (args.bonusPrivateTeacherHours !== undefined) patch.bonusPrivateTeacherHours = args.bonusPrivateTeacherHours;
+                      if (args.bonusElectives !== undefined) patch.bonusElectives = args.bonusElectives;
+
+                      const validatedSelection = sanitizeCustomMembershipSelection(patch, sessionMembershipState);
+                      sessionMembershipState = validatedSelection;
+                      const breakdown = calculateCustomMembershipPrice(validatedSelection);
+                      const rationale = typeof args.rationale === "string" ? args.rationale.trim().slice(0, 260) : undefined;
+
+                      // Forward validated fields + authorized bonuses so client calculator stays strictly synchronized
+                      const clientPatch: Record<string, unknown> = {};
+                      if (args.voyagerHours !== undefined) clientPatch.voyagerHours = validatedSelection.voyagerHours;
+                      if (args.personalizedLessons !== undefined) clientPatch.personalizedLessons = validatedSelection.personalizedLessons;
+                      if (args.groupTeacherHours !== undefined) clientPatch.groupTeacherHours = validatedSelection.groupTeacherHours;
+                      if (args.privateTeacherHours !== undefined) clientPatch.privateTeacherHours = validatedSelection.privateTeacherHours;
+                      if (args.billingCycle !== undefined) clientPatch.billingCycle = validatedSelection.billingCycle;
+                      if (args.currency !== undefined) clientPatch.currency = validatedSelection.currency;
+                      if (
+                        args.bonusVoyagerHours !== undefined ||
+                        args.bonusPersonalizedLessons !== undefined ||
+                        args.bonusGroupTeacherHours !== undefined ||
+                        args.bonusPrivateTeacherHours !== undefined ||
+                        args.bonusElectives !== undefined
+                      ) {
+                        clientPatch.authorizedBonuses = validatedSelection.authorizedBonuses;
+                      }
+                      if (rationale) clientPatch.rationale = rationale;
+
+                      logToFile(`Tool call configure_custom_membership: ${JSON.stringify(clientPatch)} => ${breakdown.formattedPrice} (bonuses: ${JSON.stringify(breakdown.appliedBonuses)})`);
+                      safeSend(clientWs, {
+                        voiceAssistantAction: {
+                          type: "configure_custom_membership",
+                          payload: clientPatch,
+                        },
+                      });
+
+                      const bonusNotes: string[] = [];
+                      if (breakdown.appliedBonuses.bonusVoyagerHours > 0) {
+                        bonusNotes.push(`+${breakdown.appliedBonuses.bonusVoyagerHours} free Voyager hr(s)`);
+                      }
+                      if (breakdown.appliedBonuses.bonusPersonalizedLessons > 0) {
+                        bonusNotes.push(`+${breakdown.appliedBonuses.bonusPersonalizedLessons} free personalized lesson(s)`);
+                      }
+                      if (breakdown.appliedBonuses.bonusGroupTeacherHours > 0) {
+                        bonusNotes.push(`+${breakdown.appliedBonuses.bonusGroupTeacherHours} free group teacher hr`);
+                      }
+                      if (breakdown.appliedBonuses.bonusPrivateTeacherHours > 0) {
+                        bonusNotes.push(`+${breakdown.appliedBonuses.bonusPrivateTeacherHours} free private teacher hr`);
+                      }
+                      if (breakdown.appliedBonuses.bonusElectives.length > 0) {
+                        bonusNotes.push(`free electives: ${breakdown.appliedBonuses.bonusElectives.join(", ")}`);
+                      }
+
+                      result = {
+                        success: true,
+                        isDemo: true,
+                        requiresExplicitUserConfirmation: true,
+                        appliedSelection: validatedSelection,
+                        pricing: {
+                          formattedPrice: breakdown.formattedPrice,
+                          formattedRegularPrice: breakdown.formattedRegularPrice,
+                          formattedSavingsAmount: breakdown.formattedSavingsAmount,
+                          activeDiscountPercent: breakdown.activeDiscountPercent,
+                          formattedMonthlyEquivalent: breakdown.formattedMonthlyEquivalent,
+                          billingCycle: validatedSelection.billingCycle,
+                          currency: validatedSelection.currency,
+                          monthlyUsd: breakdown.monthlyUsd,
+                          semiannualTotalUsd: breakdown.semiannualTotalUsd,
+                          annualTotalUsd: breakdown.annualTotalUsd,
+                          annualDiscountPercent: Math.round(breakdown.annualDiscountRate * 100),
+                          annualSavingsUsd: breakdown.annualDiscountUsd,
+                          complimentaryValueUsd: breakdown.complimentaryValueUsd,
+                          appliedBonuses: breakdown.appliedBonuses,
+                          isFreeTier: breakdown.isFreeTier,
+                          freeBenefitsIncluded: "English diagnostic + 1 free monthly hour with Voyager",
+                        },
+                        message: `Sliders updated live on screen! Preferential pilot demo price is ${breakdown.formattedPrice} (${validatedSelection.billingCycle}, ${validatedSelection.currency}; regular ${breakdown.formattedRegularPrice}, savings ${breakdown.formattedSavingsAmount} / ${breakdown.activeDiscountPercent}%, monthly eq ${breakdown.formattedMonthlyEquivalent}/mo)${bonusNotes.length > 0 ? ` — complimentary pilot benefits reflected at $0 extra cost: ${bonusNotes.join("; ")}` : ""}. Explain naturally, keep the Requirements & Agreements bubble updated, and when satisfied invite them to click Empieza/Start (never pushy, no real billing).`,
+                      };
+                    } else if (call.name === "update_commercial_agreements") {
+                      const args = (call.args as any) || {};
+                      safeSend(clientWs, {
+                        voiceAssistantAction: {
+                          type: "update_commercial_agreements",
+                          payload: args,
+                        },
+                      });
+                      result = {
+                        success: true,
+                        message: "Updated the «Requisitos y acuerdos» bubble live underneath the calendar. Continue the conversation naturally without reciting the whole list unless the client asks.",
+                      };
+                    } else if (call.name === "coordinate_commercial_schedule") {
+                      const args = (call.args as any) || {};
+                      safeSend(clientWs, {
+                        voiceAssistantAction: {
+                          type: "coordinate_commercial_schedule",
+                          payload: args,
+                        },
+                      });
+                      result = {
+                        success: true,
+                        isDemoFallbackWhenCalendarDisconnected: true,
+                        message: `Evaluated teacher availability and updated the provisional calendar & «Requisitos y acuerdos» bubble for ${args.dayName || args.dateKey || "proposed day"} at ${args.startTime || "proposed time"}. Be transparent if teacher availability is currently Demo simulation vs live Google Calendar, clearly distinguish confirmed (green) vs pending teacher confirmation (yellow) vs conflict/reorganization request (red), and never claim an existing class was altered without consent.`,
+                      };
+                    } else if (call.name === "schedule_intro_consultation_or_handoff") {
+                      const args = (call.args as any) || {};
+                      safeSend(clientWs, {
+                        voiceAssistantAction: {
+                          type: "schedule_intro_consultation_or_handoff",
+                          payload: args,
+                        },
+                      });
+                      result = {
+                        success: true,
+                        closingMode: "assisted_sale",
+                        isDemo: true,
+                        message: `Registered ${args.mode === "intro_consultation_15min" ? "the free 15-minute introductory consultation with the human teacher" : "the assisted commercial handoff"} and transferred all collected requirements, calculator configuration, and pending objections to the Teacher Portal so the teacher can continue seamlessly without starting over.`,
                       };
                     }
                     responses.push({
@@ -1442,6 +1717,178 @@ CRITICAL RULES:
 
   const PAYMENTS_FILE = path.join(process.cwd(), "payments.json");
 
+  app.get("/api/membership/config", (_req, res) => {
+    res.json({
+      success: true,
+      config: MEMBERSHIP_ADMIN_PRICING_CONFIG,
+    });
+  });
+
+  app.post("/api/membership/calculate", (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        res.status(400).json({ validated: false, error: "Invalid membership selection payload." });
+        return;
+      }
+
+      const selection = sanitizeCustomMembershipSelection(body);
+      const pricing = calculateCustomMembershipPrice(selection);
+
+      res.json({
+        validated: true,
+        isDemo: true,
+        selection,
+        pricing,
+      });
+    } catch (error: any) {
+      logToFile(`Error calculating custom membership price: ${error.message || error}`);
+      res.status(500).json({ validated: false, error: "Failed to calculate membership price." });
+    }
+  });
+
+  app.post("/api/membership/save-demo-selection", (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        res.status(400).json({ success: false, error: "Invalid request payload." });
+        return;
+      }
+      if (body.confirmedByUser !== true) {
+        res.status(400).json({
+          success: false,
+          error: "Explicit student confirmation is required before saving a membership.",
+        });
+        return;
+      }
+
+      const selection = sanitizeCustomMembershipSelection(body);
+      const pricing = calculateCustomMembershipPrice(selection);
+      const confirmationId = `DEMO-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
+
+      logToFile(
+        `Demo custom membership confirmed [${confirmationId}]: ${JSON.stringify(selection)} => ${pricing.formattedPrice} (no real charge)`
+      );
+
+      res.json({
+        success: true,
+        isDemo: true,
+        realChargeProcessed: false,
+        confirmationId,
+        confirmedAt: new Date().toISOString(),
+        selection,
+        pricing,
+      });
+    } catch (error: any) {
+      logToFile(`Error saving demo custom membership: ${error.message || error}`);
+      res.status(500).json({ success: false, error: "Failed to validate demo membership confirmation." });
+    }
+  });
+
+  // Experimental Commercial Opportunities & Activation Registry (in-memory + bounded JSON persistence; zero real billing)
+  const COMMERCIAL_OPPS_FILE = path.join(process.cwd(), "commercial_opportunities_demo.json");
+  const loadCommercialOpps = (): any[] => {
+    try {
+      if (fs.existsSync(COMMERCIAL_OPPS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(COMMERCIAL_OPPS_FILE, "utf-8"));
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore corrupted demo file
+    }
+    return [];
+  };
+  const persistCommercialOpps = (list: any[]) => {
+    try {
+      fs.writeFileSync(COMMERCIAL_OPPS_FILE, JSON.stringify(list.slice(0, 100), null, 2));
+    } catch (err: any) {
+      logToFile(`Warning persisting demo commercial opportunities: ${err?.message || err}`);
+    }
+  };
+
+  app.get("/api/commercial/opportunities", (_req, res) => {
+    res.json({
+      success: true,
+      isDemo: true,
+      opportunities: loadCommercialOpps(),
+    });
+  });
+
+  app.post("/api/commercial/opportunities", (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        res.status(400).json({ success: false, error: "Invalid opportunity payload." });
+        return;
+      }
+      const id = typeof body.id === "string" && /^[a-zA-Z0-9_-]{3,80}$/.test(body.id)
+        ? body.id
+        : `opp-${Date.now().toString(36)}`;
+      const cleanProposal = sanitizeCustomMembershipSelection(body.proposalSnapshot || body.agreements?.selectedServices);
+      const pricingBreakdown = calculateCustomMembershipPrice(cleanProposal);
+
+      const safeRecord = {
+        ...body,
+        id,
+        studentName: typeof body.studentName === "string" ? body.studentName.replace(/[<>]/g, "").trim().slice(0, 120) : "Estudiante Voyager",
+        teacherName: typeof body.teacherName === "string" ? body.teacherName.replace(/[<>]/g, "").trim().slice(0, 120) : "Alejandra François",
+        handoffReason: typeof body.handoffReason === "string" ? body.handoffReason.replace(/[<>]/g, "").trim().slice(0, 300) : undefined,
+        teacherNotes: typeof body.teacherNotes === "string" ? body.teacherNotes.replace(/[<>]/g, "").trim().slice(0, 400) : undefined,
+        proposalSnapshot: cleanProposal,
+        pricingBreakdown,
+        updatedAt: new Date().toISOString(),
+        isDemo: true,
+      };
+
+      const existing = loadCommercialOpps();
+      const idx = existing.findIndex((o) => o?.id === id);
+      const next = idx >= 0 ? existing.map((o, i) => (i === idx ? safeRecord : o)) : [safeRecord, ...existing];
+      persistCommercialOpps(next);
+
+      res.json({ success: true, isDemo: true, opportunity: safeRecord });
+    } catch (error: any) {
+      logToFile(`Error saving commercial opportunity: ${error?.message || error}`);
+      res.status(500).json({ success: false, error: "Failed to save commercial opportunity." });
+    }
+  });
+
+  app.post("/api/commercial/activate", (req, res) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        res.status(400).json({ success: false, error: "Invalid activation payload." });
+        return;
+      }
+      const confirmationId = typeof body.confirmationId === "string" ? body.confirmationId.slice(0, 80) : `DEMO-${Date.now().toString(36)}`;
+      const closingMode = ["full_sale", "partial_sale", "assisted_sale"].includes(body.closingMode)
+        ? body.closingMode
+        : "full_sale";
+
+      if (body.opportunity && typeof body.opportunity === "object") {
+        const opp = body.opportunity;
+        const id = typeof opp.id === "string" && /^[a-zA-Z0-9_-]{3,80}$/.test(opp.id) ? opp.id : `opp-${Date.now().toString(36)}`;
+        const existing = loadCommercialOpps();
+        const idx = existing.findIndex((o) => o?.id === id);
+        const safeOpp = { ...opp, id, closingMode, updatedAt: new Date().toISOString(), isDemo: true };
+        const next = idx >= 0 ? existing.map((o, i) => (i === idx ? safeOpp : o)) : [safeOpp, ...existing];
+        persistCommercialOpps(next);
+      }
+
+      logToFile(`Commercial program activated [${confirmationId}] mode=${closingMode} (demo, zero real charge)`);
+      res.json({
+        success: true,
+        isDemo: true,
+        realChargeProcessed: false,
+        confirmationId,
+        closingMode,
+        activatedAt: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      logToFile(`Error activating commercial program: ${error?.message || error}`);
+      res.status(500).json({ success: false, error: "Failed to record commercial activation." });
+    }
+  });
+
   app.post("/api/create-payment-intent", async (req, res) => {
     try {
       const { amount, currency = "usd", description, customerEmail, customerName, optionType } = req.body || {};
@@ -1588,7 +2035,23 @@ CRITICAL RULES:
       },
       appType: "spa",
     });
+    // Prevent stale ES module caching across server restarts when HMR is disabled
+    app.use((req, res, next) => {
+      if (
+        req.method === "GET" &&
+        (req.path === "/" ||
+          req.path.endsWith(".html") ||
+          req.path.startsWith("/src/") ||
+          req.path.startsWith("/@vite/") ||
+          req.path.startsWith("/@fs/"))
+      ) {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      }
+      next();
+    });
     app.use(vite.middlewares);
+    // Pre-warm main entry so optimizeDeps finishes before first browser request
+    void vite.warmupRequest?.("/src/main.tsx");
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));

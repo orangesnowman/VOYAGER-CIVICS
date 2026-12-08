@@ -18,7 +18,8 @@ import {
   ShieldCheck, 
   ChevronRight,
   LogOut,
-  LogIn
+  LogIn,
+  FileBadge
 } from 'lucide-react';
 import { translations } from './Translations';
 import { SavedChatSession, ActiveLessonItem } from './SavedChatsModal';
@@ -419,6 +420,20 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                   <span className="text-xs truncate">
                     {cleanDeduplicatedName((visitorFullName || userName || (selectedLang === 'EN' ? 'My Journey' : 'Mi Ruta')).replace(/\s*\([a-z0-9\s_-]+\)/gi, ''))}
                   </span>
+                </div>
+              </button>
+
+              {/* Certificates */}
+              <button
+                type="button"
+                onClick={() => onSelectTab('certificates', '#/certificates')}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                  rightPanelTab === 'certificates' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FileBadge className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span className="text-xs">{selectedLang === 'EN' ? 'Certificates' : 'Certificados'}</span>
                 </div>
               </button>
 

@@ -40,7 +40,10 @@ import {
   fetchUnifiedStudentAssignments, 
   updateUnifiedAssignmentStatus,
   FetchAssignmentsResult,
-  DEMO_ASSIGNMENTS
+  DEMO_ASSIGNMENTS,
+  getCanonicalAssignmentKey,
+  isDeletedLegacyDuplicateAssignment,
+  consolidateUnifiedAssignments,
 } from '../services/teacherStudentService';
 import { buildSpokenLessonIntroductionPrompt } from '../services/voyagerAccessTracker';
 import { UnifiedLessonDetailCard } from './UnifiedLessonDetailCard';
@@ -170,7 +173,12 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
     if (typeof window === 'undefined') return [];
     try {
       const saved = localStorage.getItem('voyager_active_lessons');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((l: ActiveLesson) => !isDeletedLegacyDuplicateAssignment(l));
+        }
+      }
     } catch (e) {}
     return [];
   });
@@ -253,7 +261,12 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
       if (typeof window !== 'undefined') {
         try {
           const saved = localStorage.getItem('voyager_active_lessons');
-          if (saved) setMyLessons(JSON.parse(saved));
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed)) {
+              setMyLessons(parsed.filter((l: ActiveLesson) => !isDeletedLegacyDuplicateAssignment(l)));
+            }
+          }
         } catch (e) {}
       }
     };
@@ -783,12 +796,27 @@ ${lesson.objective}
     };
   };
 
-  // 1. Assigned by My Teacher (live/active assignments + curriculum fallback so Asignadas always displays lessons)
-  const teacherAssignedItems: CatalogItem[] = assignmentData.assignments.map(mapAssignmentToCatalogItem);
-  const assignedItems: CatalogItem[] =
-    teacherAssignedItems.length > 0
-      ? teacherAssignedItems
-      : DEMO_ASSIGNMENTS.map(mapAssignmentToCatalogItem);
+  // 1. Assigned by My Teacher (consolidated so duplicate classes are merged into 1 and legacy deleted items stay excluded)
+  const consolidatedAssignments = consolidateUnifiedAssignments(assignmentData.assignments).items;
+  const teacherAssignedItems: CatalogItem[] = consolidatedAssignments.map(mapAssignmentToCatalogItem);
+  const assignedItems: CatalogItem[] = (() => {
+    const baseList =
+      teacherAssignedItems.length > 0
+        ? teacherAssignedItems
+        : DEMO_ASSIGNMENTS.map(mapAssignmentToCatalogItem);
+    const seenCanonical = new Set<string>();
+    return baseList.filter((item) => {
+      if (isDeletedLegacyDuplicateAssignment(item)) return false;
+      const key = getCanonicalAssignmentKey({
+        id: item.id,
+        lessonId: item.originalAssignment?.lessonId,
+        title: item.title,
+      });
+      if (key && seenCanonical.has(key)) return false;
+      if (key) seenCanonical.add(key);
+      return true;
+    });
+  })();
 
   const isAssignedUpToDate =
     !isAssignmentsLoading &&

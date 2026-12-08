@@ -55,6 +55,147 @@ export interface CalendarEventCreationResult {
   reason?: string;
 }
 
+export interface GoogleCalendarEventItem {
+  id: string;
+  calendarId: string;
+  summary: string;
+  description?: string;
+  location?: string;
+  startISO: string;
+  endISO: string;
+  dateKey: string;    // YYYY-MM-DD
+  endDateKey: string; // inclusive YYYY-MM-DD
+  isAllDay: boolean;
+  startTimeLabel?: string; // HH:MM (24h local)
+  endTimeLabel?: string;   // HH:MM (24h local)
+  timeZone?: string;
+  htmlLink?: string;
+  status?: string;
+  hangoutLink?: string;
+}
+
+export interface FetchGoogleCalendarEventsResult {
+  connected: boolean;
+  unauthorized: boolean;
+  events: GoogleCalendarEventItem[];
+  syncedAt?: string;
+  error?: string;
+}
+
+export interface GoogleCalendarListEntry {
+  id: string;
+  summary: string;
+  description?: string;
+  primary?: boolean;
+  accessRole: 'freeBusyReader' | 'reader' | 'writer' | 'owner' | string;
+  timeZone?: string;
+  backgroundColor?: string;
+}
+
+export interface FetchGoogleCalendarsResult {
+  connected: boolean;
+  unauthorized: boolean;
+  calendars: GoogleCalendarListEntry[];
+  error?: string;
+}
+
+export interface GoogleCalendarMutationResult {
+  success: boolean;
+  unauthorized?: boolean;
+  event?: GoogleCalendarEventItem;
+  error?: string;
+}
+
+function toLocalDateKey(d: Date): string {
+  const yr = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const dy = String(d.getDate()).padStart(2, '0');
+  return `${yr}-${mo}-${dy}`;
+}
+
+function toLocalTimeHHMM(d: Date): string {
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function subtractOneDayFromDateKey(dateKey: string): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return dateKey;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  dt.setDate(dt.getDate() - 1);
+  return toLocalDateKey(dt);
+}
+
+function addOneDayToDateKey(dateKey: string): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return dateKey;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  dt.setDate(dt.getDate() + 1);
+  return toLocalDateKey(dt);
+}
+
+function normalizeGoogleCalendarEvent(raw: any, calendarId: string): GoogleCalendarEventItem | null {
+  if (!raw || typeof raw !== 'object' || !raw.id) return null;
+  if (raw.status === 'cancelled') return null;
+
+  const isAllDay = Boolean(raw.start?.date && !raw.start?.dateTime);
+  let dateKey = '';
+  let endDateKey = '';
+  let startISO = '';
+  let endISO = '';
+  let startTimeLabel: string | undefined;
+  let endTimeLabel: string | undefined;
+
+  if (isAllDay) {
+    dateKey = String(raw.start.date);
+    startISO = dateKey;
+    const rawEndDate = raw.end?.date ? String(raw.end.date) : dateKey;
+    endISO = rawEndDate;
+    // Google Calendar all-day end.date is exclusive
+    const inclusiveEnd = rawEndDate > dateKey ? subtractOneDayFromDateKey(rawEndDate) : dateKey;
+    endDateKey = inclusiveEnd >= dateKey ? inclusiveEnd : dateKey;
+  } else {
+    startISO = String(raw.start?.dateTime || '');
+    endISO = String(raw.end?.dateTime || startISO);
+    const startDt = new Date(startISO);
+    const endDt = new Date(endISO);
+    if (isNaN(startDt.getTime())) return null;
+    dateKey = toLocalDateKey(startDt);
+    startTimeLabel = toLocalTimeHHMM(startDt);
+    if (!isNaN(endDt.getTime())) {
+      const endsAtMidnight =
+        endDt.getTime() > startDt.getTime() &&
+        endDt.getHours() === 0 &&
+        endDt.getMinutes() === 0 &&
+        endDt.getSeconds() === 0;
+      endDateKey = toLocalDateKey(endsAtMidnight ? new Date(endDt.getTime() - 1) : endDt);
+      endTimeLabel = toLocalTimeHHMM(endDt);
+    } else {
+      endDateKey = dateKey;
+    }
+  }
+
+  return {
+    id: String(raw.id),
+    calendarId,
+    summary: typeof raw.summary === 'string' && raw.summary.trim() ? raw.summary.trim() : '(Untitled event)',
+    description: typeof raw.description === 'string' ? raw.description : undefined,
+    location: typeof raw.location === 'string' ? raw.location : undefined,
+    startISO,
+    endISO,
+    dateKey,
+    endDateKey,
+    isAllDay,
+    startTimeLabel,
+    endTimeLabel,
+    timeZone: raw.start?.timeZone || undefined,
+    htmlLink: typeof raw.htmlLink === 'string' ? raw.htmlLink : undefined,
+    status: typeof raw.status === 'string' ? raw.status : undefined,
+    hangoutLink: typeof raw.hangoutLink === 'string' ? raw.hangoutLink : undefined,
+  };
+}
+
 /**
  * Checks whether an in-memory Google Workspace OAuth access token is currently active.
  */
@@ -79,6 +220,397 @@ export async function connectGoogleCalendarInteractive(): Promise<{
     return { connected: true, email: result.user?.email || null };
   } catch (err: any) {
     return { connected: false, error: err?.message || 'Google sign-in failed.' };
+  }
+}
+
+/**
+ * Retrieves the signed-in user's accessible Google Calendars so Voyager can locate
+ * a specific named calendar (e.g. "Voyager Student") by its unique Google Calendar ID.
+ */
+export async function fetchUserGoogleCalendars(): Promise<FetchGoogleCalendarsResult> {
+  const token = await getAccessToken();
+  if (!token) {
+    return {
+      connected: false,
+      unauthorized: true,
+      calendars: [],
+      error: 'Google Calendar is not connected in this session.',
+    };
+  }
+
+  try {
+    const calendars: GoogleCalendarListEntry[] = [];
+    let pageToken: string | undefined;
+    let guard = 0;
+
+    do {
+      const url = new URL('https://www.googleapis.com/calendar/v3/users/me/calendarList');
+      url.searchParams.set('minAccessRole', 'reader');
+      url.searchParams.set('maxResults', '250');
+      if (pageToken) {
+        url.searchParams.set('pageToken', pageToken);
+      }
+
+      const response = await fetch(url.toString(), {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (response.status === 401 || response.status === 403) {
+        const errText = await response.text().catch(() => '');
+        return {
+          connected: false,
+          unauthorized: true,
+          calendars: [],
+          error: `Google Calendar list authorization required (${response.status}): ${errText.slice(0, 160)}`,
+        };
+      }
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        return {
+          connected: true,
+          unauthorized: false,
+          calendars: [],
+          error: `Failed to retrieve Google Calendars (${response.status}): ${errText.slice(0, 160)}`,
+        };
+      }
+
+      const data = await response.json();
+      const rawItems = Array.isArray(data?.items) ? data.items : [];
+      rawItems.forEach((item: any) => {
+        if (!item?.id) return;
+        calendars.push({
+          id: String(item.id),
+          summary: typeof item.summaryOverride === 'string' && item.summaryOverride.trim()
+            ? item.summaryOverride.trim()
+            : typeof item.summary === 'string' && item.summary.trim()
+              ? item.summary.trim()
+              : '(Untitled calendar)',
+          description: typeof item.description === 'string' ? item.description : undefined,
+          primary: Boolean(item.primary),
+          accessRole: typeof item.accessRole === 'string' ? item.accessRole : 'reader',
+          timeZone: typeof item.timeZone === 'string' ? item.timeZone : undefined,
+          backgroundColor: typeof item.backgroundColor === 'string' ? item.backgroundColor : undefined,
+        });
+      });
+
+      pageToken = typeof data?.nextPageToken === 'string' && data.nextPageToken ? data.nextPageToken : undefined;
+      guard += 1;
+    } while (pageToken && guard < 10);
+
+    return {
+      connected: true,
+      unauthorized: false,
+      calendars,
+    };
+  } catch (err: any) {
+    return {
+      connected: true,
+      unauthorized: false,
+      calendars: [],
+      error: err?.message || 'Network error retrieving Google Calendars.',
+    };
+  }
+}
+
+/**
+ * Fetches events from the specified Google Calendar ID within [timeMinISO, timeMaxISO].
+ */
+export async function fetchGoogleCalendarEvents(
+  timeMinISO: string,
+  timeMaxISO: string,
+  calendarId: string
+): Promise<FetchGoogleCalendarEventsResult> {
+  const token = await getAccessToken();
+  if (!token) {
+    return {
+      connected: false,
+      unauthorized: true,
+      events: [],
+      error: 'Google Calendar is not connected in this session.',
+    };
+  }
+
+  const targetCalendarId = (calendarId || '').trim();
+  if (!targetCalendarId) {
+    return {
+      connected: true,
+      unauthorized: false,
+      events: [],
+      error: 'No target Google Calendar selected.',
+    };
+  }
+
+  try {
+    const events: GoogleCalendarEventItem[] = [];
+    let pageToken: string | undefined;
+    let guard = 0;
+
+    do {
+      const url = new URL(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(targetCalendarId)}/events`
+      );
+      url.searchParams.set('timeMin', timeMinISO);
+      url.searchParams.set('timeMax', timeMaxISO);
+      url.searchParams.set('singleEvents', 'true');
+      url.searchParams.set('orderBy', 'startTime');
+      url.searchParams.set('maxResults', '250');
+      if (pageToken) {
+        url.searchParams.set('pageToken', pageToken);
+      }
+
+      const response = await fetch(url.toString(), {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (response.status === 401 || response.status === 403) {
+        const errText = await response.text().catch(() => '');
+        return {
+          connected: false,
+          unauthorized: true,
+          events: [],
+          error: `Google Calendar authorization required (${response.status}): ${errText.slice(0, 160)}`,
+        };
+      }
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        return {
+          connected: true,
+          unauthorized: false,
+          events: [],
+          error: `Failed to fetch Google Calendar events (${response.status}): ${errText.slice(0, 160)}`,
+        };
+      }
+
+      const data = await response.json();
+      const rawItems = Array.isArray(data?.items) ? data.items : [];
+      rawItems.forEach((item: any) => {
+        const normalized = normalizeGoogleCalendarEvent(item, targetCalendarId);
+        if (normalized) events.push(normalized);
+      });
+
+      pageToken = typeof data?.nextPageToken === 'string' && data.nextPageToken ? data.nextPageToken : undefined;
+      guard += 1;
+    } while (pageToken && guard < 10);
+
+    return {
+      connected: true,
+      unauthorized: false,
+      events,
+      syncedAt: new Date().toISOString(),
+    };
+  } catch (err: any) {
+    return {
+      connected: true,
+      unauthorized: false,
+      events: [],
+      error: err?.message || 'Network error fetching Google Calendar events.',
+    };
+  }
+}
+
+/**
+ * Creates a new event in the explicitly selected Google Calendar.
+ */
+export async function createGoogleCalendarEvent(params: {
+  calendarId: string;
+  summary: string;
+  description?: string;
+  location?: string;
+  dateKey: string; // YYYY-MM-DD
+  isAllDay?: boolean;
+  startTime?: string; // HH:MM
+  endTime?: string;   // HH:MM
+  timeZone?: string;
+}): Promise<GoogleCalendarMutationResult> {
+  const token = await getAccessToken();
+  if (!token) {
+    return { success: false, unauthorized: true, error: 'Google Calendar is not connected in this session.' };
+  }
+
+  const calendarId = (params.calendarId || '').trim();
+  if (!calendarId) {
+    return { success: false, error: 'No target Google Calendar selected.' };
+  }
+  const timeZone = params.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+  const payload: Record<string, any> = {
+    summary: params.summary.trim(),
+    reminders: { useDefault: true },
+  };
+  if (params.description?.trim()) payload.description = params.description.trim();
+  if (params.location?.trim()) payload.location = params.location.trim();
+
+  if (params.isAllDay) {
+    payload.start = { date: params.dateKey };
+    payload.end = { date: addOneDayToDateKey(params.dateKey) };
+  } else {
+    const startHHMM = params.startTime || '09:00';
+    const endHHMM = params.endTime || minutesToTime(timeToMinutes(startHHMM) + 60);
+    const startISO = buildIsoFromDateAndTime(params.dateKey, startHHMM);
+    const endDateKey =
+      timeToMinutes(endHHMM) <= timeToMinutes(startHHMM)
+        ? addOneDayToDateKey(params.dateKey)
+        : params.dateKey;
+    const endISO = buildIsoFromDateAndTime(endDateKey, endHHMM);
+    payload.start = { dateTime: startISO, timeZone };
+    payload.end = { dateTime: endISO, timeZone };
+  }
+
+  try {
+    const res = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+
+    if (res.status === 401 || res.status === 403) {
+      return { success: false, unauthorized: true, error: `Google Calendar authorization expired (${res.status}).` };
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return { success: false, error: `Failed to create Google Calendar event (${res.status}): ${errText.slice(0, 160)}` };
+    }
+
+    const created = await res.json();
+    const normalized = normalizeGoogleCalendarEvent(created, calendarId);
+    return { success: true, event: normalized || undefined };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Could not reach Google Calendar API.' };
+  }
+}
+
+/**
+ * Updates an existing event in the explicitly selected Google Calendar via PATCH.
+ * Caller MUST obtain explicit user confirmation in UI before invoking this mutation.
+ */
+export async function updateGoogleCalendarEvent(params: {
+  calendarId: string;
+  eventId: string;
+  summary: string;
+  description?: string;
+  location?: string;
+  dateKey: string;
+  isAllDay?: boolean;
+  startTime?: string;
+  endTime?: string;
+  timeZone?: string;
+}): Promise<GoogleCalendarMutationResult> {
+  const token = await getAccessToken();
+  if (!token) {
+    return { success: false, unauthorized: true, error: 'Google Calendar is not connected in this session.' };
+  }
+
+  const calendarId = (params.calendarId || '').trim();
+  if (!calendarId) {
+    return { success: false, error: 'No target Google Calendar selected.' };
+  }
+  const timeZone = params.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+  const payload: Record<string, any> = {
+    summary: params.summary.trim(),
+    description: params.description?.trim() ?? '',
+    location: params.location?.trim() ?? '',
+  };
+
+  if (params.isAllDay) {
+    payload.start = { date: params.dateKey, dateTime: null };
+    payload.end = { date: addOneDayToDateKey(params.dateKey), dateTime: null };
+  } else {
+    const startHHMM = params.startTime || '09:00';
+    const endHHMM = params.endTime || minutesToTime(timeToMinutes(startHHMM) + 60);
+    const startISO = buildIsoFromDateAndTime(params.dateKey, startHHMM);
+    const endDateKey =
+      timeToMinutes(endHHMM) <= timeToMinutes(startHHMM)
+        ? addOneDayToDateKey(params.dateKey)
+        : params.dateKey;
+    const endISO = buildIsoFromDateAndTime(endDateKey, endHHMM);
+    payload.start = { dateTime: startISO, timeZone, date: null };
+    payload.end = { dateTime: endISO, timeZone, date: null };
+  }
+
+  try {
+    const res = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(params.eventId)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+
+    if (res.status === 401 || res.status === 403) {
+      return { success: false, unauthorized: true, error: `Google Calendar authorization expired (${res.status}).` };
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return { success: false, error: `Failed to update Google Calendar event (${res.status}): ${errText.slice(0, 160)}` };
+    }
+
+    const updated = await res.json();
+    const normalized = normalizeGoogleCalendarEvent(updated, calendarId);
+    return { success: true, event: normalized || undefined };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Could not reach Google Calendar API.' };
+  }
+}
+
+/**
+ * Deletes an event from the explicitly selected Google Calendar.
+ * Caller MUST obtain explicit user confirmation in UI before invoking this destructive call.
+ */
+export async function deleteGoogleCalendarEvent(
+  eventId: string,
+  calendarId: string
+): Promise<GoogleCalendarMutationResult> {
+  const token = await getAccessToken();
+  if (!token) {
+    return { success: false, unauthorized: true, error: 'Google Calendar is not connected in this session.' };
+  }
+
+  const targetCalendarId = (calendarId || '').trim();
+  if (!targetCalendarId) {
+    return { success: false, error: 'No target Google Calendar selected.' };
+  }
+
+  try {
+    const res = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(targetCalendarId)}/events/${encodeURIComponent(eventId)}`,
+      {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+
+    if (res.status === 401 || res.status === 403) {
+      return { success: false, unauthorized: true, error: `Google Calendar authorization expired (${res.status}).` };
+    }
+    if (!res.ok && res.status !== 204) {
+      const errText = await res.text().catch(() => '');
+      return { success: false, error: `Failed to delete Google Calendar event (${res.status}): ${errText.slice(0, 160)}` };
+    }
+
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Could not reach Google Calendar API.' };
   }
 }
 
@@ -162,6 +694,8 @@ export async function createPrivateLessonCalendarEvent(params: {
   endISO: string;
   timeZone: string;
   attendeeEmail?: string;
+  calendarId?: string;
+  preferredCalendarSummary?: string;
 }): Promise<CalendarEventCreationResult> {
   const token = await getAccessToken();
   if (!token) {
@@ -170,6 +704,36 @@ export async function createPrivateLessonCalendarEvent(params: {
       syncedToGoogleCalendar: false,
       reason: 'Google Calendar is not connected. Teacher manual confirmation/calendar entry required.',
     };
+  }
+
+  let targetCalendarId = (params.calendarId || '').trim();
+  if (!targetCalendarId && params.preferredCalendarSummary) {
+    const calRes = await fetchUserGoogleCalendars();
+    if (!calRes.connected || calRes.unauthorized) {
+      return {
+        success: false,
+        syncedToGoogleCalendar: false,
+        reason: calRes.error || 'Google Calendar authorization required to locate target calendar.',
+      };
+    }
+    const needle = params.preferredCalendarSummary.trim().toLowerCase();
+    const matches = calRes.calendars.filter(
+      (c) =>
+        c.summary.trim().toLowerCase() === needle &&
+        (c.accessRole === 'owner' || c.accessRole === 'writer')
+    );
+    if (matches.length === 0) {
+      return {
+        success: false,
+        syncedToGoogleCalendar: false,
+        reason: `Calendar "${params.preferredCalendarSummary}" was not found with write permission. Primary calendar was not modified.`,
+      };
+    }
+    targetCalendarId = matches[0].id;
+  }
+
+  if (!targetCalendarId) {
+    targetCalendarId = 'primary';
   }
 
   try {
@@ -184,14 +748,17 @@ export async function createPrivateLessonCalendarEvent(params: {
       eventPayload.attendees = [{ email: params.attendeeEmail }];
     }
 
-    const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(eventPayload),
-    });
+    const res = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(targetCalendarId)}/events`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(eventPayload),
+      }
+    );
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');

@@ -142,7 +142,17 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
 }) => {
   const [cert, setCert] = useState<CertificateRecord | null>(null);
   const [historyList, setHistoryList] = useState<CertificateRecord[]>([]);
-  const [selectedLevel, setSelectedLevel] = useState<TabCefrLevel>('C1');
+  const [selectedLevel, setSelectedLevel] = useState<TabCefrLevel>(() => {
+    try {
+      const pending = sessionStorage.getItem('voyager_pending_certificate_level') as TabCefrLevel | null;
+      if (pending && (['A2', 'B1', 'B2', 'C1', 'CITIZENSHIP'] as const).includes(pending)) {
+        return pending;
+      }
+    } catch {
+      // ignore storage access issues
+    }
+    return 'C1';
+  });
   const [civicsProgress, setCivicsProgress] = useState(() => CivicsProgressTracker.calculateMasteryMetrics());
   const [dragOffsetPx, setDragOffsetPx] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -153,7 +163,18 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
     data: CertificateRecord;
     config: LevelCertificateConfig;
   } | null>(null);
-  const hasManualSelectionRef = useRef(false);
+  const hasManualSelectionRef = useRef((() => {
+    try {
+      const pending = sessionStorage.getItem('voyager_pending_certificate_level') as TabCefrLevel | null;
+      if (pending && (['A2', 'B1', 'B2', 'C1', 'CITIZENSHIP'] as const).includes(pending)) {
+        sessionStorage.removeItem('voyager_pending_certificate_level');
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  })());
   const wasDraggedRef = useRef(false);
   const shareMenuRef = useRef<HTMLDivElement | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; dx: number; active: boolean; isHorizontal: boolean | null }>({

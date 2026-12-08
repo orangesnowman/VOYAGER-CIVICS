@@ -1,5 +1,69 @@
-import React, { useState, useEffect } from 'react';
+import React, { Component, ErrorInfo, ReactNode, useState, useEffect } from 'react';
 import LiveAgent from './components/LiveAgent';
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+class VoyagerErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, errorMessage: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      errorMessage: error?.message || String(error || 'Unexpected rendering error'),
+    };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.warn('Voyager UI recovered from render error:', error, info?.componentStack);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen w-full bg-[#0D224A] text-white flex items-center justify-center p-6 font-sans">
+          <div className="max-w-md w-full bg-white text-[#1A1816] rounded-2xl p-6 shadow-2xl space-y-4">
+            <h1 className="text-base font-bold uppercase tracking-wide">USA Voyager</h1>
+            <p className="text-sm text-[#4B443C]">
+              Something interrupted rendering this view. Reloading usually resolves it.
+            </p>
+            {this.state.errorMessage && (
+              <p className="text-xs font-mono bg-neutral-100 text-neutral-700 p-3 rounded-lg break-words">
+                {this.state.errorMessage}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-full bg-[#0D224A] text-white text-xs font-semibold cursor-pointer hover:opacity-90"
+              >
+                Reload
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    window.location.hash = '';
+                  } catch {
+                    // ignore
+                  }
+                  window.location.reload();
+                }}
+                className="px-4 py-2 rounded-full border border-neutral-300 text-[#1A1816] text-xs font-medium cursor-pointer hover:bg-neutral-50"
+              >
+                Return Home
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const App: React.FC = () => {
   const [isWidgetMode, setIsWidgetMode] = useState(false);
@@ -13,7 +77,11 @@ const App: React.FC = () => {
   }, []);
 
   if (!isWidgetMode) {
-    return <LiveAgent isWidgetMode={false} />;
+    return (
+      <VoyagerErrorBoundary>
+        <LiveAgent isWidgetMode={false} />
+      </VoyagerErrorBoundary>
+    );
   }
 
   return (

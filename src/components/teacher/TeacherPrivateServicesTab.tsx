@@ -1247,7 +1247,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                               {scheduleMetrics.overGoalWarningEs}
                             </p>
                           ) : scheduleMetrics.remainingMinutes > 0 ? (
-                            <p className="text-[10.5pt] font-normal not-italic text-neutral-600 font-sans leading-snug text-left">
+                            <p className="text-[10.5pt] font-semibold not-italic text-neutral-600 font-sans leading-snug text-left">
                               Faltan {formatHoursSpanishPhrase(scheduleMetrics.remainingMinutes)} para alcanzar tu meta semanal.
                             </p>
                           ) : (

@@ -194,6 +194,10 @@ if (typeof window !== 'undefined') {
   };
 }
 
+if (typeof window !== 'undefined') {
+  (window as any).__VOYAGER_MOUNTED__ = true;
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

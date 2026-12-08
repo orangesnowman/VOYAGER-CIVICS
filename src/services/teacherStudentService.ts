@@ -1,5 +1,5 @@
-import { db } from './firebaseAuth';
-import { collection, query, where, getDocs, addDoc, doc, updateDoc, serverTimestamp, getDoc } from 'firebase/firestore';
+import { db, auth } from './firebaseAuth';
+import { collection, query, where, getDocs, addDoc, doc, updateDoc, deleteDoc, serverTimestamp, getDoc } from 'firebase/firestore';
 import { isFirestoreQuotaExceeded, handleFirestoreWriteError } from './userProfileService';
 
 export interface StudentSummary {
@@ -107,7 +107,7 @@ const DEFAULT_DEMO_STUDENTS: StudentSummary[] = [
 
 export async function fetchAssignedStudents(teacherUid?: string, teacherEmail?: string): Promise<StudentSummary[]> {
   try {
-    if (db && !isFirestoreQuotaExceeded()) {
+    if (db && auth.currentUser && !isFirestoreQuotaExceeded()) {
       const usersRef = collection(db, 'users');
       const snapshot = await getDocs(usersRef);
       if (!snapshot.empty) {
@@ -142,7 +142,7 @@ export async function fetchAssignedStudents(teacherUid?: string, teacherEmail?: 
 
 export async function fetchStudentHomework(studentId: string): Promise<HomeworkItem[]> {
   try {
-    if (db && !isFirestoreQuotaExceeded()) {
+    if (db && auth.currentUser && !isFirestoreQuotaExceeded()) {
       const hwRef = collection(db, 'homework');
       const q = query(hwRef, where('studentId', '==', studentId));
       const snapshot = await getDocs(q);
@@ -151,7 +151,45 @@ export async function fetchStudentHomework(studentId: string): Promise<HomeworkI
         snapshot.forEach(docSnap => {
           items.push({ id: docSnap.id, ...docSnap.data() } as HomeworkItem);
         });
-        return items;
+        const { items: consolidated } = consolidateUnifiedAssignments(
+          items.map(a => ({
+            id: a.id,
+            studentId: a.studentId || studentId,
+            teacherName: (a as any).teacherName || a.assignedBy || 'Voyager Tutor',
+            lessonId: (a as any).lessonId || '',
+            title: a.title,
+            instructions: (a as any).instructions || a.description || '',
+            objective: (a as any).objective || a.description || '',
+            category: (a as any).category || 'General',
+            level: (a as any).level || 'B1',
+            estimatedMinutes: Number((a as any).estimatedMinutes) || 15,
+            assignedDate: (a as any).assignedDate || a.createdAt || '',
+            dueDate: a.dueDate || '',
+            status: (a.status as any) || 'PENDING',
+            progressPercentage: typeof (a as any).progressPercentage === 'number'
+              ? (a as any).progressPercentage
+              : (a.status === 'COMPLETED' ? 100 : 0),
+            grade: a.grade,
+            feedback: a.feedback,
+            origin: (a as any).origin,
+          }))
+        );
+        return consolidated.map(a => ({
+          id: a.id,
+          studentId: a.studentId,
+          title: a.title,
+          description: a.instructions || a.objective,
+          objective: a.objective,
+          level: a.level,
+          status: a.status,
+          dueDate: a.dueDate,
+          assignedBy: a.teacherName,
+          teacherName: a.teacherName,
+          progressPercentage: a.progressPercentage,
+          grade: a.grade,
+          feedback: a.feedback,
+          createdAt: a.assignedDate || new Date().toLocaleDateString()
+        }));
       }
     }
   } catch (err) {
@@ -163,7 +201,11 @@ export async function fetchStudentHomework(studentId: string): Promise<HomeworkI
   if (typeof window !== 'undefined') {
     try {
       const cached = localStorage.getItem('voyager_demo_assignments_state');
-      const list: UnifiedAssignment[] = cached ? JSON.parse(cached) : DEMO_ASSIGNMENTS;
+      const rawList: UnifiedAssignment[] = cached ? JSON.parse(cached) : DEMO_ASSIGNMENTS;
+      const { items: list, changed } = consolidateUnifiedAssignments(rawList);
+      if (changed && cached) {
+        localStorage.setItem('voyager_demo_assignments_state', JSON.stringify(list));
+      }
       const filtered = list.filter(a => !studentId || a.studentId === studentId || studentId === 'STU-001');
       if (filtered.length > 0) {
         return filtered.map(a => ({
@@ -204,7 +246,7 @@ export async function fetchStudentHomework(studentId: string): Promise<HomeworkI
 
 export async function fetchStudentFeedback(studentId: string): Promise<TeacherFeedbackItem[]> {
   try {
-    if (db && !isFirestoreQuotaExceeded()) {
+    if (db && auth.currentUser && !isFirestoreQuotaExceeded()) {
       const fbRef = collection(db, 'feedback');
       const q = query(fbRef, where('studentId', '==', studentId));
       const snapshot = await getDocs(q);
@@ -284,8 +326,18 @@ export async function assignHomeworkToStudent(item: Omit<HomeworkItem, 'id'>): P
         isDemo: true,
         origin: (item as any).origin || 'teacher'
       };
-      const alreadyExists = currentList.some(a => a.lessonId && a.lessonId === newUnified.lessonId);
-      const nextList = alreadyExists ? currentList : [newUnified, ...currentList];
+      if (isDeletedLegacyDuplicateAssignment(newUnified)) {
+        return newItem;
+      }
+      const newCanonicalKey = getCanonicalAssignmentKey(newUnified);
+      const alreadyExists = currentList.some(
+        a =>
+          (a.lessonId && a.lessonId === newUnified.lessonId) ||
+          getCanonicalAssignmentKey(a) === newCanonicalKey
+      );
+      const { items: nextList } = consolidateUnifiedAssignments(
+        alreadyExists ? currentList : [newUnified, ...currentList]
+      );
       localStorage.setItem('voyager_demo_assignments_state', JSON.stringify(nextList));
       window.dispatchEvent(new Event('voyager_assignments_updated'));
     } catch (e) {}
@@ -402,6 +454,170 @@ export function parseDateToKey(dateStr?: string): string | null {
     return `${year}-${month}-${day}`;
   }
   return null;
+}
+
+function normalizeAssignmentText(value?: string): string {
+  return (value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isDeletedLegacyDuplicateAssignment(item: { title?: string }): boolean {
+  const norm = normalizeAssignmentText(item.title);
+  return norm === 'call center interview practice 2' || norm === 'call center interview 2';
+}
+
+export function getCanonicalAssignmentKey(item: {
+  id?: string;
+  lessonId?: string;
+  title?: string;
+}): string {
+  const normTitle = normalizeAssignmentText(item.title);
+  if (
+    normTitle.includes('call center') &&
+    (normTitle.includes('interview') || normTitle.includes('entrevista'))
+  ) {
+    return 'canonical-call-center-interview';
+  }
+  const lid = (item.lessonId || '').trim().toLowerCase();
+  if (
+    lid &&
+    !lid.startsWith('custom-') &&
+    !lid.startsWith('lesson-') &&
+    !lid.startsWith('hw-')
+  ) {
+    return lid;
+  }
+  if (normTitle) {
+    return `title:${normTitle}`;
+  }
+  return (item.id || '').trim().toLowerCase();
+}
+
+function getAssignmentStatusRank(status?: string): number {
+  const s = (status || '').toUpperCase();
+  if (s === 'COMPLETED' || s === 'GRADED') return 3;
+  if (s === 'IN_PROGRESS') return 2;
+  return 1;
+}
+
+function isBoilerplateVoiceInstruction(text?: string): boolean {
+  const norm = normalizeAssignmentText(text);
+  return (
+    !norm ||
+    norm.startsWith('practica guiada por voz con usa voyager sobre') ||
+    norm.startsWith('practicar conversacion practica en ingles enfocada en')
+  );
+}
+
+export function consolidateUnifiedAssignments(
+  rawItems: ReadonlyArray<UnifiedAssignment>
+): { items: UnifiedAssignment[]; changed: boolean } {
+  let changed = false;
+  const result: UnifiedAssignment[] = [];
+  const keyToIndex = new Map<string, number>();
+
+  for (const item of rawItems) {
+    if (!item || isDeletedLegacyDuplicateAssignment(item)) {
+      changed = true;
+      continue;
+    }
+
+    const canonicalKey = getCanonicalAssignmentKey(item);
+    const existingIdx = canonicalKey ? keyToIndex.get(canonicalKey) : undefined;
+
+    if (existingIdx === undefined) {
+      if (canonicalKey) {
+        keyToIndex.set(canonicalKey, result.length);
+      }
+      result.push(item);
+      continue;
+    }
+
+    changed = true;
+    const existing = result[existingIdx];
+    const existingRank = getAssignmentStatusRank(existing.status);
+    const incomingRank = getAssignmentStatusRank(item.status);
+    const mergedProgress = Math.max(
+      existing.progressPercentage ?? 0,
+      item.progressPercentage ?? 0,
+      existingRank === 3 || incomingRank === 3 ? 100 : 0
+    );
+
+    const existingIsBoilerplate = isBoilerplateVoiceInstruction(existing.instructions);
+    const incomingIsBoilerplate = isBoilerplateVoiceInstruction(item.instructions);
+
+    // Prefer the richer primary class metadata (e.g. 'Call Center Interview' over generic voice wrapper)
+    const preferIncoming =
+      (existingIsBoilerplate && !incomingIsBoilerplate) ||
+      (existingIsBoilerplate === incomingIsBoilerplate &&
+        (incomingRank > existingRank ||
+          (incomingRank === existingRank &&
+            (item.progressPercentage ?? 0) > (existing.progressPercentage ?? 0))));
+
+    const primary = preferIncoming ? item : existing;
+    const secondary = preferIncoming ? existing : item;
+
+    result[existingIdx] = {
+      ...secondary,
+      ...primary,
+      status:
+        mergedProgress >= 100
+          ? 'COMPLETED'
+          : Math.max(existingRank, incomingRank) >= 2 || mergedProgress > 0
+            ? 'IN_PROGRESS'
+            : primary.status,
+      progressPercentage: mergedProgress,
+      instructions: !isBoilerplateVoiceInstruction(primary.instructions)
+        ? primary.instructions
+        : secondary.instructions,
+      objective: !isBoilerplateVoiceInstruction(primary.objective)
+        ? primary.objective
+        : secondary.objective,
+      grade: primary.grade || secondary.grade,
+      feedback: primary.feedback || secondary.feedback,
+      dueDate: primary.dueDate || secondary.dueDate,
+      origin: primary.origin || secondary.origin,
+    };
+  }
+
+  return { items: result, changed };
+}
+
+function cleanLegacyActiveLessonsInStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem('voyager_active_lessons');
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    let changed = false;
+    const seenKeys = new Set<string>();
+    const cleaned: any[] = [];
+    for (const entry of parsed) {
+      if (!entry || isDeletedLegacyDuplicateAssignment(entry)) {
+        changed = true;
+        continue;
+      }
+      const key = getCanonicalAssignmentKey(entry);
+      if (key && seenKeys.has(key)) {
+        changed = true;
+        continue;
+      }
+      if (key) seenKeys.add(key);
+      cleaned.push(entry);
+    }
+    if (changed) {
+      localStorage.setItem('voyager_active_lessons', JSON.stringify(cleaned));
+      window.dispatchEvent(new Event('voyager_active_lessons_updated'));
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export const DEMO_ASSIGNMENTS: UnifiedAssignment[] = [
@@ -741,8 +957,8 @@ export async function fetchUnifiedStudentAssignments(
   const normEmail = (studentEmail || '').toLowerCase().trim();
   const isDemoAccount = options?.forceDemo || normEmail === 'theorangesnowman@gmail.com' || studentId === 'STU-001' || !studentId;
 
-  // If real Firestore is available and this is NOT a demo account:
-  if (db && !isFirestoreQuotaExceeded() && !options?.forceDemo && normEmail !== 'theorangesnowman@gmail.com') {
+  // If real Firestore is available, user is authenticated, and this is NOT a demo account:
+  if (db && auth.currentUser && !isFirestoreQuotaExceeded() && !options?.forceDemo && normEmail !== 'theorangesnowman@gmail.com') {
     try {
       const hwRef = collection(db, 'homework');
       let q = query(hwRef, where('studentId', '==', studentId || ''));
@@ -779,8 +995,10 @@ export async function fetchUnifiedStudentAssignments(
             isDemo: false
           });
         });
+        const { items: consolidatedProd } = consolidateUnifiedAssignments(prodItems);
+        cleanLegacyActiveLessonsInStorage();
         return {
-          assignments: prodItems,
+          assignments: consolidatedProd,
           source: 'production',
           isDemoMode: false
         };
@@ -807,12 +1025,15 @@ export async function fetchUnifiedStudentAssignments(
   // Demonstration Mode: load local edits if user modified demo items, else default demo list
   if (typeof window !== 'undefined') {
     try {
+      cleanLegacyActiveLessonsInStorage();
       const cached = localStorage.getItem('voyager_demo_assignments_state');
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          let hydrated: UnifiedAssignment[] = [...parsed];
-          let didMutate = false;
+          const { items: consolidatedInitial, changed: consolidatedChanged } =
+            consolidateUnifiedAssignments(parsed);
+          let hydrated: UnifiedAssignment[] = [...consolidatedInitial];
+          let didMutate = consolidatedChanged;
 
           if (hydrated.length < 4) {
             const existingIds = new Set(hydrated.map((a: any) => a.id));
@@ -961,10 +1182,36 @@ export async function deleteUnifiedAssignment(
     try {
       const cached = localStorage.getItem('voyager_demo_assignments_state');
       const currentList: UnifiedAssignment[] = cached ? JSON.parse(cached) : [...DEMO_ASSIGNMENTS];
-      const updated = currentList.filter((a) => a.id !== assignment.id);
+      const targetKey = getCanonicalAssignmentKey(assignment);
+      const updated = currentList.filter(
+        (a) => a.id !== assignment.id && (!targetKey || getCanonicalAssignmentKey(a) !== targetKey)
+      );
       localStorage.setItem('voyager_demo_assignments_state', JSON.stringify(updated));
+
+      const activeRaw = localStorage.getItem('voyager_active_lessons');
+      if (activeRaw) {
+        const activeParsed = JSON.parse(activeRaw);
+        if (Array.isArray(activeParsed)) {
+          const nextActive = activeParsed.filter(
+            (l: any) =>
+              l.id !== assignment.id &&
+              l.lessonId !== assignment.lessonId &&
+              (!targetKey || getCanonicalAssignmentKey(l) !== targetKey)
+          );
+          localStorage.setItem('voyager_active_lessons', JSON.stringify(nextActive));
+          window.dispatchEvent(new Event('voyager_active_lessons_updated'));
+        }
+      }
     } catch (e) {
       console.error('Failed to delete local assignment:', e);
+    }
+  }
+
+  if (db && auth.currentUser && !isFirestoreQuotaExceeded() && assignment.id && !assignment.id.startsWith('demo-')) {
+    try {
+      await deleteDoc(doc(db, 'homework', assignment.id));
+    } catch (err) {
+      handleFirestoreWriteError(err, 'delete assignment');
     }
   }
 

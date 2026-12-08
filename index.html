@@ -127,6 +127,47 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function () {
+        var RETRY_KEY = 'voyager_boot_retry_ts';
+        var showRecovery = function () {
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0 || window.__VOYAGER_MOUNTED__) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0D224A;color:#fff;font-family:Raleway,Inter,system-ui,sans-serif;">' +
+              '<div style="max-width:420px;width:100%;background:#fff;color:#162946;border-radius:18px;padding:24px;text-align:left;">' +
+                '<div style="font-weight:700;font-size:15px;letter-spacing:0.04em;text-transform:uppercase;">USA Voyager</div>' +
+                '<p style="margin:10px 0 18px;font-size:14px;line-height:1.45;color:#4B5563;">La sesión se está actualizando tras los cambios recientes. Pulsa recargar para abrir la versión más reciente.</p>' +
+                '<button id="voyager-boot-reload-btn" type="button" style="padding:10px 20px;border-radius:9999px;border:none;background:#0D224A;color:#fff;font-size:13px;font-weight:600;cursor:pointer;">Recargar / Reload</button>' +
+              '</div>' +
+            '</div>';
+          var btn = document.getElementById('voyager-boot-reload-btn');
+          if (btn) {
+            btn.addEventListener('click', function () {
+              try { sessionStorage.removeItem(RETRY_KEY); } catch (_) {}
+              window.location.reload();
+            });
+          }
+        };
+
+        window.setTimeout(function () {
+          var root = document.getElementById('root');
+          if (window.__VOYAGER_MOUNTED__ || (root && root.childElementCount > 0)) {
+            try { sessionStorage.removeItem(RETRY_KEY); } catch (_) {}
+            return;
+          }
+          try {
+            var lastRetry = Number(sessionStorage.getItem(RETRY_KEY) || '0');
+            if (!lastRetry || Date.now() - lastRetry > 15000) {
+              sessionStorage.setItem(RETRY_KEY, String(Date.now()));
+              window.location.reload();
+              return;
+            }
+          } catch (_) {}
+          showRecovery();
+        }, 5500);
+      })();
+    </script>
   </body>
 </html>
 

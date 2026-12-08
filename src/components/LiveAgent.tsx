@@ -15,6 +15,7 @@ import {
 
 import { ProgressDashboard } from './ProgressDashboard';
 import { RoadmapPanel } from './RoadmapPanel';
+import { CertificatesPanel } from './CertificatesPanel';
 import { TeacherInsightsPanel } from './TeacherInsightsPanel';
 import { SettingsPanel } from './SettingsPanel';
 import { ShoppingPanel } from './ShoppingPanel';
@@ -1625,7 +1626,7 @@ const PRACTICE_SCENARIOS: PracticeScenario[] = [
 ];
 
 const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) => {
- const [rightPanelTab, setRightPanelTab] = useState<'home' | 'chat' | 'citizenship' | 'civics' | 'roadmap' | 'teachers' | 'progress' | 'settings' | 'shopping' | 'admin' | 'conversations' | 'lessons' | 'simulations'>('home');
+ const [rightPanelTab, setRightPanelTab] = useState<'home' | 'chat' | 'citizenship' | 'civics' | 'roadmap' | 'certificates' | 'teachers' | 'progress' | 'settings' | 'shopping' | 'admin' | 'conversations' | 'lessons' | 'simulations'>('home');
  const [citizenshipMode, setCitizenshipMode] = useState<'guide' | 'bilingual' | 'english' | 'exam'>('guide');
  const [roadmapSubTab, setRoadmapSubTab] = useState<'welcome' | 'level' | 'lessons' | 'achievements' | 'streak'>('welcome');
  const [isProfileEditing, setIsProfileEditing] = useState(false);
@@ -2506,6 +2507,11 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
         setHasInteracted(true);
         setIsLiveVoiceActive(false);
         setRightPanelTab('simulations');
+      } else if (h === '#/certificates' || h === '#certificates') {
+        setHasClickedConnect(true);
+        setHasInteracted(true);
+        setIsLiveVoiceActive(false);
+        setRightPanelTab('certificates');
       } else if (!h || h === '#' || h === '#/') {
         setRightPanelTab('home');
       }
@@ -3353,6 +3359,9 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     if (rightPanelTab === 'roadmap' || rightPanelTab === 'welcome' || rightPanelTab === 'profile') {
       return selectedLang === 'EN' ? 'MY PROFILE' : 'MI PERFIL';
     }
+    if (rightPanelTab === 'certificates') {
+      return selectedLang === 'EN' ? 'CERTIFICATES' : 'CERTIFICADOS';
+    }
     if (rightPanelTab === 'settings') {
       return selectedLang === 'EN' ? 'SYSTEM' : 'SISTEMA';
     }
@@ -3429,6 +3438,9 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
         return firstName.toUpperCase();
       }
       return selectedLang === 'EN' ? 'MY PROFILE' : 'MI PERFIL';
+    }
+    if (rightPanelTab === 'certificates') {
+      return selectedLang === 'EN' ? 'CERTIFICATES' : 'CERTIFICADOS';
     }
     if (rightPanelTab === 'settings') {
       return selectedLang === 'EN' ? 'SETTINGS' : 'CONFIGURACIÓN';
@@ -6443,9 +6455,16 @@ ${greetingPrompt}`;
         return;
       }
 
+      if (section === 'certificates') {
+        setRightPanelTab('certificates');
+        if (typeof window !== 'undefined') {
+          window.location.hash = '#/certificates';
+        }
+        return;
+      }
+
       const sectionDomIdMap: Partial<Record<VoiceAssistantSection, string>> = {
         payments: 'voyager-payments-index-card',
-        certificates: 'voyager-certificates-section',
         analysis: 'voyager-analysis-progress-section',
         lessons: 'voyager-lessons-section',
         messaging: 'voyager-messaging-section',
@@ -6853,7 +6872,7 @@ ${greetingPrompt}`;
               </svg>
             </div>
           ) : (
-            <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-[70px] md:h-[70px] rounded-full overflow-hidden relative bg-[var(--passport-surface)] flex items-center justify-center transition-all duration-300 border-2 border-[#CBD4E6]/70 group-hover:scale-105 group-hover:border-[#E8B931] active:scale-95 p-0">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-[70px] md:h-[70px] rounded-full overflow-hidden relative bg-[var(--passport-surface)] flex items-center justify-center transition-all duration-300 border-0 group-hover:scale-105 active:scale-95 p-0">
               {(authUser?.photoURL || adminPhotoUrl) && !adminImgError ? (
                 <img 
                   src={authUser?.photoURL || adminPhotoUrl} 
@@ -7325,19 +7344,6 @@ ${greetingPrompt}`;
             aria-label={selectedLang === 'EN' ? 'Payments' : 'Pagos'}
           >
             <CircleDollarSign className="w-[22px] h-[22px] text-current stroke-[2.2] group-hover:scale-110 transition-all" />
-          </button>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              scrollToProfileSection('voyager-certificates-section');
-            }}
-            className="w-[38px] h-[38px] rounded-full bg-transparent text-black hover:bg-blue-600 hover:text-white flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 outline-none focus:outline-none"
-            title={selectedLang === 'EN' ? 'Certificates' : 'Certificados'}
-            aria-label={selectedLang === 'EN' ? 'Certificates' : 'Certificados'}
-          >
-            <FileBadge className="w-[22px] h-[22px] text-current stroke-[2.2] group-hover:scale-110 transition-all" />
           </button>
 
           <button
@@ -9684,6 +9690,22 @@ Pregunta del usuario: "${text}"]`;
  }}
  />
  </div>
+ ) : rightPanelTab === 'certificates' ? (
+  <CertificatesPanel
+    selectedLang={selectedLang}
+    isDarkMode={false}
+    authUser={authUser || auth.currentUser}
+    visitorFullName={visitorFullName}
+    userName={userName}
+    userEmail={userEmail}
+    onAskVoyager={(text) => {
+      setHasInteracted(true);
+      if (!text.startsWith('[AUTO_SYSTEM:')) {
+        addUserMessage(text);
+      }
+      handleAskVoyager(text);
+    }}
+  />
  ) : rightPanelTab === 'simulations' ? (
  <SimulationScenariosWorkspace
    selectedLang={selectedLang}

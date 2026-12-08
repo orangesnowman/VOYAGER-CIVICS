@@ -19,6 +19,18 @@ import {
   calculateWindowDurationMinutes,
   formatDurationShort,
 } from './WeeklyTimeManagement';
+import {
+  BillingCycle,
+  MembershipCurrencyCode,
+} from '../config/membershipPricingConfig';
+import { saveCustomMembershipDraft } from '../services/customMembershipStore';
+import {
+  CommercialClosingMode,
+  evaluateAndRecordCommercialSchedule,
+  saveCommercialAgreements,
+  scheduleIntroConsultationOrHandoff,
+  syncSelectionIntoCommercialAgreements,
+} from '../services/commercialNegotiationService';
 
 export const VOYAGER_ASSISTANT_NAVIGATE_EVENT = 'voyager:assistant-navigate';
 export const VOYAGER_ASSISTANT_START_LESSON_EVENT = 'voyager:assistant-start-lesson';
@@ -86,11 +98,84 @@ export interface VoiceNavigationPayload {
   section: VoiceAssistantSection;
 }
 
+export interface VoiceConfigureCustomMembershipPayload {
+  voyagerHours?: number;
+  personalizedLessons?: number;
+  groupTeacherHours?: number;
+  privateTeacherHours?: number;
+  billingCycle?: BillingCycle;
+  currency?: MembershipCurrencyCode | string;
+  bonusVoyagerHours?: number;
+  bonusPersonalizedLessons?: number;
+  bonusGroupTeacherHours?: number;
+  bonusPrivateTeacherHours?: number;
+  bonusElectives?: string[];
+  authorizedBonuses?: {
+    bonusVoyagerHours?: number;
+    bonusPersonalizedLessons?: number;
+    bonusGroupTeacherHours?: number;
+    bonusPrivateTeacherHours?: number;
+    bonusElectives?: string[];
+  };
+  rationale?: string;
+}
+
+export interface VoiceUpdateCommercialAgreementsPayload {
+  studentObjectives?: string;
+  personalInterests?: string[];
+  professionalInterests?: string[];
+  budgetText?: string;
+  budgetMonthlyUsd?: number;
+  availableDays?: string[];
+  availableTimeWindows?: string;
+  teacherPreferences?: string;
+  classFormatPreference?: 'group' | 'private' | 'both' | 'autonomous_only' | 'undecided';
+  personalizedLessonsFocus?: string[];
+  pendingConfirmations?: string[];
+  pendingObjections?: string[];
+  closingMode?: CommercialClosingMode;
+  followUpAuthorized?: boolean;
+  preferredFollowUpChannel?: 'in_app' | 'email' | 'whatsapp' | 'none';
+}
+
+export interface VoiceCoordinateCommercialSchedulePayload {
+  sessionKind: 'group_teacher' | 'private_teacher' | 'intro_consultation' | 'autonomous_voyager';
+  title?: string;
+  teacherId?: string;
+  dayOfWeek?: number;
+  dayName?: string;
+  dateKey?: string;
+  startTime: string;
+  durationMinutes?: number;
+  recurrence?: 'once' | 'weekly';
+  recurringWeeks?: number;
+  studentCanOnlyAttendThisSlot?: boolean;
+  requestReorganizationOnConflict?: boolean;
+  notes?: string;
+}
+
+export interface VoiceScheduleIntroOrHandoffPayload {
+  mode: 'intro_consultation_15min' | 'assisted_handoff_only';
+  teacherId?: string;
+  dateKey?: string;
+  dayName?: string;
+  startTime?: string;
+  handoffReason: string;
+  pendingObjections?: string[];
+  followUpAuthorized?: boolean;
+  preferredChannel?: 'in_app' | 'email' | 'whatsapp' | 'none';
+  notes?: string;
+}
+
 export type VoiceAssistantAction =
   | { type: 'update_student_profile'; payload: VoiceProfileUpdatePayload }
   | { type: 'create_custom_lesson'; payload: VoiceCreateCustomLessonPayload }
   | { type: 'create_calendar_task'; payload: VoiceCreateCalendarTaskPayload }
-  | { type: 'navigate_app_section'; payload: VoiceNavigationPayload };
+  | { type: 'navigate_app_section'; payload: VoiceNavigationPayload }
+  | { type: 'configure_custom_membership'; payload: VoiceConfigureCustomMembershipPayload }
+  | { type: 'update_commercial_agreements'; payload: VoiceUpdateCommercialAgreementsPayload }
+  | { type: 'coordinate_commercial_schedule'; payload: VoiceCoordinateCommercialSchedulePayload }
+  | { type: 'schedule_intro_consultation_or_handoff'; payload: VoiceScheduleIntroOrHandoffPayload };
 
 function formatLocalDateKey(date: Date = new Date()): string {
   const yr = date.getFullYear();
@@ -633,6 +718,117 @@ export function dispatchVoiceNavigation(payload: VoiceNavigationPayload): void {
   );
 }
 
+export function applyVoiceConfigureCustomMembership(
+  payload: VoiceConfigureCustomMembershipPayload
+): void {
+  if (typeof window === 'undefined' || !payload || typeof payload !== 'object') return;
+  const bonusPatch: Record<string, unknown> = {};
+  if (payload.authorizedBonuses && typeof payload.authorizedBonuses === 'object') {
+    bonusPatch.authorizedBonuses = payload.authorizedBonuses;
+  }
+  if (payload.bonusVoyagerHours !== undefined) bonusPatch.bonusVoyagerHours = payload.bonusVoyagerHours;
+  if (payload.bonusPersonalizedLessons !== undefined) bonusPatch.bonusPersonalizedLessons = payload.bonusPersonalizedLessons;
+  if (payload.bonusGroupTeacherHours !== undefined) bonusPatch.bonusGroupTeacherHours = payload.bonusGroupTeacherHours;
+  if (payload.bonusPrivateTeacherHours !== undefined) bonusPatch.bonusPrivateTeacherHours = payload.bonusPrivateTeacherHours;
+  if (payload.bonusElectives !== undefined) bonusPatch.bonusElectives = payload.bonusElectives;
+
+  const detail = saveCustomMembershipDraft(
+    {
+      voyagerHours: payload.voyagerHours,
+      personalizedLessons: payload.personalizedLessons,
+      groupTeacherHours: payload.groupTeacherHours,
+      privateTeacherHours: payload.privateTeacherHours,
+      billingCycle: payload.billingCycle,
+      currency: payload.currency as MembershipCurrencyCode | undefined,
+      ...(bonusPatch as any),
+    },
+    {
+      source: 'voyager',
+      rationale: payload.rationale,
+    }
+  );
+
+  // Ensure the Membership calculator is visible so the student watches the knobs move live
+  const paymentsEl = document.getElementById('voyager-payments-index-card');
+  if (paymentsEl) {
+    paymentsEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } else {
+    dispatchVoiceNavigation({ section: 'payments' });
+  }
+
+  const bonuses = detail.breakdown.appliedBonuses;
+  const bonusParts: string[] = [];
+  if (bonuses.bonusVoyagerHours > 0) bonusParts.push(`+${bonuses.bonusVoyagerHours}h Voyager gratis`);
+  if (bonuses.bonusPersonalizedLessons > 0) bonusParts.push(`+${bonuses.bonusPersonalizedLessons} lecciones gratis`);
+  if (bonuses.bonusGroupTeacherHours > 0) bonusParts.push(`+${bonuses.bonusGroupTeacherHours}h grupal gratis`);
+  if (bonuses.bonusPrivateTeacherHours > 0) bonusParts.push(`+${bonuses.bonusPrivateTeacherHours}h privada gratis`);
+  if (bonuses.bonusElectives.length > 0) bonusParts.push(`electivas: ${bonuses.bonusElectives.join(', ')}`);
+  const bonusSuffix = bonusParts.length > 0 ? ` [${bonusParts.join('; ')}]` : '';
+
+  syncSelectionIntoCommercialAgreements(detail.selection, 'voyager');
+
+  const cycleEs =
+    detail.selection.billingCycle === 'annual'
+      ? 'anual'
+      : detail.selection.billingCycle === 'semiannual'
+        ? 'semestral'
+        : 'mensual';
+
+  emitVoyagerEcosystemEvent({
+    kind: 'index_card_explored',
+    sourceCard: 'custom_membership',
+    summaryEn: `Voyager adjusted custom membership sliders live: ${detail.selection.voyagerHours}h Voyager, ${detail.selection.personalizedLessons} personalized lessons, ${detail.selection.groupTeacherHours}h group teacher, ${detail.selection.privateTeacherHours}h private teacher (${detail.selection.billingCycle}, ${detail.breakdown.formattedPrice})${bonusSuffix}.`,
+    summaryEs: `Voyager ajustó los deslizadores de membresía en vivo: ${detail.selection.voyagerHours} h Voyager, ${detail.selection.personalizedLessons} lecciones personalizadas, ${detail.selection.groupTeacherHours} h grupales con docente, ${detail.selection.privateTeacherHours} h privadas con docente (${cycleEs}, ${detail.breakdown.formattedPrice})${bonusSuffix}.`,
+  });
+}
+
+export function applyVoiceUpdateCommercialAgreements(
+  payload: VoiceUpdateCommercialAgreementsPayload
+): void {
+  if (!payload || typeof payload !== 'object') return;
+  saveCommercialAgreements(
+    {
+      ...(payload.studentObjectives !== undefined ? { studentObjectives: payload.studentObjectives } : {}),
+      ...(payload.personalInterests !== undefined ? { personalInterests: payload.personalInterests } : {}),
+      ...(payload.professionalInterests !== undefined ? { professionalInterests: payload.professionalInterests } : {}),
+      ...(payload.budgetText !== undefined ? { budgetText: payload.budgetText } : {}),
+      ...(payload.budgetMonthlyUsd !== undefined ? { budgetMonthlyUsd: payload.budgetMonthlyUsd } : {}),
+      ...(payload.availableDays !== undefined ? { availableDays: payload.availableDays } : {}),
+      ...(payload.availableTimeWindows !== undefined ? { availableTimeWindows: payload.availableTimeWindows } : {}),
+      ...(payload.teacherPreferences !== undefined ? { teacherPreferences: payload.teacherPreferences } : {}),
+      ...(payload.classFormatPreference !== undefined ? { classFormatPreference: payload.classFormatPreference } : {}),
+      ...(payload.personalizedLessonsFocus !== undefined ? { personalizedLessonsFocus: payload.personalizedLessonsFocus } : {}),
+      ...(payload.pendingConfirmations !== undefined ? { pendingConfirmations: payload.pendingConfirmations } : {}),
+      ...(payload.pendingObjections !== undefined ? { pendingObjections: payload.pendingObjections } : {}),
+      ...(payload.closingMode !== undefined ? { closingMode: payload.closingMode } : {}),
+      ...(payload.followUpAuthorized !== undefined || payload.preferredFollowUpChannel !== undefined
+        ? {
+            followUpConsent: {
+              authorized: payload.followUpAuthorized !== false,
+              preferredChannel: payload.preferredFollowUpChannel || 'in_app',
+              declinedFurtherContact: payload.followUpAuthorized === false,
+            },
+          }
+        : {}),
+    },
+    { updatedBy: 'voyager' }
+  );
+}
+
+export async function applyVoiceCoordinateCommercialSchedule(
+  payload: VoiceCoordinateCommercialSchedulePayload
+): Promise<void> {
+  if (!payload || typeof payload !== 'object') return;
+  await evaluateAndRecordCommercialSchedule(payload);
+}
+
+export async function applyVoiceScheduleIntroOrHandoff(
+  payload: VoiceScheduleIntroOrHandoffPayload
+): Promise<void> {
+  if (!payload || typeof payload !== 'object') return;
+  await scheduleIntroConsultationOrHandoff(payload);
+}
+
 /**
  * Unified dispatcher called by useConversationEngine when server.ts forwards a
  * personal-assistant tool call from Gemini Live.
@@ -651,6 +847,18 @@ export async function executeVoiceAssistantAction(action: VoiceAssistantAction):
       return;
     case 'navigate_app_section':
       dispatchVoiceNavigation(action.payload);
+      return;
+    case 'configure_custom_membership':
+      applyVoiceConfigureCustomMembership(action.payload || {});
+      return;
+    case 'update_commercial_agreements':
+      applyVoiceUpdateCommercialAgreements(action.payload || {});
+      return;
+    case 'coordinate_commercial_schedule':
+      await applyVoiceCoordinateCommercialSchedule(action.payload);
+      return;
+    case 'schedule_intro_consultation_or_handoff':
+      await applyVoiceScheduleIntroOrHandoff(action.payload);
       return;
   }
 }

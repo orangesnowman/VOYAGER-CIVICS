@@ -5,6 +5,11 @@ import {
   formatDurationShort,
   StudentScheduleWindow,
 } from '../domain/WeeklyTimeManagement';
+import {
+  calculateCustomMembershipPrice,
+  DEFAULT_CUSTOM_MEMBERSHIP_SELECTION,
+  sanitizeCustomMembershipSelection,
+} from '../config/membershipPricingConfig';
 
 export type NormalizedPlanId = 'FREE' | 'BASIC' | 'PRO';
 
@@ -381,15 +386,58 @@ export function buildVoyagerLiveSystemSnapshot(params?: {
     // ignore storage errors
   }
 
+  let customMembershipSummary = 'Default draft: 4h Voyager, 3 personalized lessons, 1h group teacher, 0h private teacher (monthly, $25.00 demo)';
+  try {
+    if (typeof window !== 'undefined') {
+      const rawDraft = localStorage.getItem('voyager_custom_membership_draft');
+      const selection = rawDraft
+        ? sanitizeCustomMembershipSelection(JSON.parse(rawDraft), DEFAULT_CUSTOM_MEMBERSHIP_SELECTION)
+        : DEFAULT_CUSTOM_MEMBERSHIP_SELECTION;
+      const calc = calculateCustomMembershipPrice(selection);
+      const b = calc.appliedBonuses;
+      const bonusItems: string[] = [];
+      if (b.bonusVoyagerHours > 0) bonusItems.push(`+${b.bonusVoyagerHours}h Voyager free`);
+      if (b.bonusPersonalizedLessons > 0) bonusItems.push(`+${b.bonusPersonalizedLessons} lessons free`);
+      if (b.bonusGroupTeacherHours > 0) bonusItems.push(`+${b.bonusGroupTeacherHours}h group teacher free`);
+      if (b.bonusPrivateTeacherHours > 0) bonusItems.push(`+${b.bonusPrivateTeacherHours}h private teacher free`);
+      if (b.bonusElectives.length > 0) bonusItems.push(`electives: ${b.bonusElectives.join(', ')}`);
+      const bonusText = bonusItems.length > 0 ? ` | Complimentary Pilot Bonuses ($0 extra): ${bonusItems.join('; ')}` : '';
+      customMembershipSummary = `${selection.voyagerHours}h Voyager (1h free included), ${selection.personalizedLessons} personalized lessons, ${selection.groupTeacherHours}h group teacher, ${selection.privateTeacherHours}h private teacher | Modality: ${selection.billingCycle} | Currency: ${selection.currency} | Preferential Demo Price: ${calc.formattedPrice} (Regular: ${calc.formattedRegularPrice}, Savings: ${calc.formattedSavingsAmount} / ${calc.activeDiscountPercent}%, Monthly Eq: ${calc.formattedMonthlyEquivalent}/mo)${bonusText}`;
+    }
+  } catch {
+    // ignore
+  }
+
+  let commercialAgreementsSummary = 'No commercial requirements recorded yet.';
+  try {
+    if (typeof window !== 'undefined') {
+      const rawAgr = localStorage.getItem('voyager_commercial_agreements_v1');
+      if (rawAgr) {
+        const agr = JSON.parse(rawAgr);
+        if (agr && typeof agr === 'object') {
+          const schedCount = Array.isArray(agr.agreedSchedules) ? agr.agreedSchedules.length : 0;
+          const reorgCount = Array.isArray(agr.specialRequests) ? agr.specialRequests.length : 0;
+          const introText = agr.introConsultation
+            ? ` | 15-min Intro: ${agr.introConsultation.dateKey} ${agr.introConsultation.startTime} (${agr.introConsultation.status})`
+            : '';
+          commercialAgreementsSummary = `Mode: ${agr.closingMode || 'full_sale'} | Availability Source: ${agr.availabilitySource || 'demo_simulation'} | Budget: ${agr.budgetText || 'TBD'} | Schedules: ${schedCount} | Reorganization Requests: ${reorgCount}${introText}`;
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+
   return `[LIVE_VOYAGER_ECOSYSTEM_STATE — SYNCHRONIZED ACROSS ALL INDEX CARDS:
 - Student: ${studentName} | CEFR/Level: ${cefrLevel} | Goal: ${goal} | Interests: ${interests}
 - Weekly Study Goal & Availability: ${weeklyAvailabilitySummary}
-- Active Membership Plan: ${planSpec.labelEs} (${planSpec.id} — $${planSpec.priceUsd}/mo)
+- Custom Membership Calculator (Live Provisional Demo — Monthly / Semiannual 10% / Annual 20%): ${customMembershipSummary}
+- Requirements & Agreements Bubble: ${commercialAgreementsSummary}
+- Active Membership Record: ${planSpec.labelEs} (${planSpec.id})
 - Monthly Voyager Access: ${usedMinutes}/${planSpec.monthlyVoyagerMinutes} min used (${remainingMinutes} min remaining out of ${planSpec.monthlyVoyagerHours}h plan total)
-- Personalized / Suggested Active Lesson Allowance: up to ${planSpec.maxActiveVoyagerLessons} active lessons (${planSpec.groupTeacherHoursPerMonth}h/mo group teacher guidance)
 - Lesson Analysis Scores: Pronunciation ${pron}%, Fluency ${flu}%, Vocabulary ${vocab}%, Confidence ${conf}%
 - Lessons & Calendar State: ${activeLessonsCount} in-progress lessons, ${completedLessonsCount} completed lessons, ${pendingCalendarTasks} pending calendar tasks
 - Private Teacher Lessons: ${privateStatusText}
 - Current UI Section: ${params?.activeTab || 'profile'}
-MANDATORY AWARENESS RULE: All Index Cards (Personal Info, Availability, Payments/Membership, Custom Classes, Certificates, Lesson Analysis/Suggestions, Lessons, Calendar, Messaging, Teachers) are connected in real time. Always reference the student's CURRENT live plan (${planSpec.labelEs}/${planSpec.id}), exact limits (${planSpec.maxActiveVoyagerLessons} personalized lessons, ${planSpec.monthlyVoyagerHours}h/mo), live weekly availability, and real scores when answering. You also have live personal-assistant voice tools to update availability, update profile/interests, create custom lessons, schedule calendar tasks, and navigate anywhere in the app.]`;
+MANDATORY AWARENESS RULE: All Index Cards (Personal Info, Availability, Membership Calculator, Certificates, Lesson Analysis/Suggestions, Lessons, Calendar, Requirements & Agreements Bubble, Messaging, Teachers) are connected in real time. You have live voice tools: \`configure_custom_membership\`, \`update_commercial_agreements\`, \`coordinate_commercial_schedule\`, \`schedule_intro_consultation_or_handoff\`, \`update_student_profile\`, \`create_custom_lesson\`, \`create_calendar_task\`, and \`navigate_app_section\`. Always be transparent when teacher availability is Demo simulation vs live Google Calendar, never pressure a client who declines, and always let the student click Empieza/Start to confirm.]`;
 }

@@ -78,14 +78,16 @@ export function handleFirestoreError(
 
 const provider = new GoogleAuthProvider();
 provider.setCustomParameters({
-  prompt: 'select_account'
+  prompt: 'select_account',
+  include_granted_scopes: 'true',
 });
-// Request Google Workspace scopes (Tasks, Docs, Calendar Free/Busy & Events)
+// Request Google Workspace scopes (Tasks, Docs, Calendar List, Free/Busy & Events)
 provider.addScope('https://www.googleapis.com/auth/tasks');
 provider.addScope('https://www.googleapis.com/auth/tasks.readonly');
 provider.addScope('https://www.googleapis.com/auth/documents');
 provider.addScope('https://www.googleapis.com/auth/calendar.freebusy');
 provider.addScope('https://www.googleapis.com/auth/calendar.events');
+provider.addScope('https://www.googleapis.com/auth/calendar.calendarlist.readonly');
 
 // Flag to indicate if we are in the middle of a sign-in flow.
 let isSigningIn = false;
@@ -133,6 +135,13 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     } catch (err) {
       console.error('Error syncing profile on Google sign-in:', err);
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('voyager_google_auth_changed', {
+          detail: { connected: true, email: result.user?.email || null },
+        })
+      );
+    }
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (error: any) {
     console.error('Sign in error:', error);
@@ -162,6 +171,13 @@ export const verifyAdminCredentials = (emailInput: string, passwordInput: string
 export const logout = async () => {
   await auth.signOut();
   cachedAccessToken = null;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('voyager_google_auth_changed', {
+        detail: { connected: false, email: null },
+      })
+    );
+  }
 };
 
 export const emailSignUp = async (emailInput: string, passwordInput: string, displayName?: string): Promise<User | null> => {

@@ -1971,7 +1971,7 @@ USA Voyager`,
             />
             <span>{selectedLang === 'EN' ? 'Messaging' : 'Mensajería'}</span>
           </button>
-          <p className="mt-1 text-[12pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left">
+          <p className="mt-1 text-[12pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed text-left">
             {selectedLang === 'EN'
               ? 'Read messages, feedback, and study materials from your teacher, your group, and Voyager, or send a direct reply.'
               : 'Revisa mensajes, comentarios y materiales de tu profesor, tu grupo y Voyager, o envía una respuesta directa.'}

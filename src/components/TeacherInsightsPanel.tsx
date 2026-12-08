@@ -39,6 +39,12 @@ import { vocabularyTracker } from '../domain/VocabularyTracker';
 import { simulationScenariosEngine, RealWorldScenario } from '../domain/SimulationScenariosEngine';
 import { PrivateLessonsWorkflow } from './PrivateLessonsWorkflow';
 import { TeacherPrivateServicesTab } from './teacher/TeacherPrivateServicesTab';
+import { TeacherCommercialOpportunitiesTab } from './teacher/TeacherCommercialOpportunitiesTab';
+import {
+  readCommercialOpportunities,
+  syncCommercialOpportunitiesFromBackend,
+  VOYAGER_COMMERCIAL_OPPORTUNITIES_EVENT,
+} from '../services/commercialNegotiationService';
 import {
   ALEJANDRA_TEACHER_ID,
   getTeacherProfileById,
@@ -74,9 +80,14 @@ export const TeacherInsightsPanel: React.FC<TeacherInsightsPanelProps> = ({
   scores
 }) => {
   const [currentUser, setCurrentUser] = useState<any>(auth.currentUser);
-  const [portalView, setPortalView] = useState<'students' | 'proposals' | 'tiempo' | 'student_private'>('students');
+  const [portalView, setPortalView] = useState<'students' | 'proposals' | 'commercial' | 'tiempo' | 'student_private'>('students');
   const [leadTeacher, setLeadTeacher] = useState<TeacherProfileConfig>(() => getTeacherProfileById(ALEJANDRA_TEACHER_ID));
   const [privateRequests, setPrivateRequests] = useState<PrivateLessonRequest[]>(() => getPrivateLessonRequests());
+  const [commercialOppsCount, setCommercialOppsCount] = useState<number>(() =>
+    readCommercialOpportunities().filter(
+      (o) => o.outcome !== 'closed_no_purchase' && o.outcome !== 'full_sale'
+    ).length
+  );
   const [assignedStudents, setAssignedStudents] = useState<StudentSummary[]>([]);
   const [isLoadingStudents, setIsLoadingStudents] = useState<boolean>(true);
   const [selectedStudent, setSelectedStudent] = useState<StudentSummary | null>(null);
@@ -168,11 +179,21 @@ REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
       setLeadTeacher(getTeacherProfileById(ALEJANDRA_TEACHER_ID));
       setPrivateRequests(getPrivateLessonRequests());
     };
+    const handleRefreshCommercial = () => {
+      const opps = readCommercialOpportunities();
+      setCommercialOppsCount(
+        opps.filter((o) => o.outcome !== 'closed_no_purchase' && o.outcome !== 'full_sale').length
+      );
+    };
+    syncCommercialOpportunitiesFromBackend().then(handleRefreshCommercial).catch(() => {});
+
     window.addEventListener('voyager_teacher_profiles_updated', handleRefreshPrivate);
     window.addEventListener('voyager_private_requests_updated', handleRefreshPrivate);
+    window.addEventListener(VOYAGER_COMMERCIAL_OPPORTUNITIES_EVENT, handleRefreshCommercial);
     return () => {
       window.removeEventListener('voyager_teacher_profiles_updated', handleRefreshPrivate);
       window.removeEventListener('voyager_private_requests_updated', handleRefreshPrivate);
+      window.removeEventListener(VOYAGER_COMMERCIAL_OPPORTUNITIES_EVENT, handleRefreshCommercial);
     };
   }, []);
 
@@ -436,6 +457,18 @@ REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
             </button>
             <button
               type="button"
+              onClick={() => setPortalView('commercial')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                portalView === 'commercial'
+                  ? 'bg-neutral-900 text-white'
+                  : 'bg-white border border-neutral-200 text-neutral-700 hover:bg-neutral-100'
+              }`}
+            >
+              {selectedLang === 'EN' ? 'Commercial Leads' : 'Oportunidades'}
+              {commercialOppsCount > 0 ? ` (${commercialOppsCount})` : ''}
+            </button>
+            <button
+              type="button"
               onClick={() => setPortalView('tiempo')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 portalView === 'tiempo'
@@ -537,6 +570,13 @@ REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
             mode="proposals"
             isAdminOrTeacher={true}
           />
+        </div>
+      )}
+
+      {/* Teacher Commercial Follow-Up, 15-min Consultations & Live Proposal Negotiation View */}
+      {portalView === 'commercial' && (
+        <div className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
+          <TeacherCommercialOpportunitiesTab selectedLang={selectedLang} />
         </div>
       )}
 
