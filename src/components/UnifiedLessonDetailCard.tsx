@@ -154,7 +154,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
   return (
     <div
       className={`p-1 sm:p-2 space-y-5 animate-fade-in text-left ${
-        isDark ? 'rounded-2xl bg-[#16161b] border border-zinc-700/80 p-4 sm:p-5 text-zinc-100' : ''
+        isDark ? 'bg-transparent text-zinc-100' : ''
       }`}
     >
       {/* Hero: Square Vintage Illustration (1/3 width) + Title, Level, Description, Objective & Price (2/3 width) */}
@@ -190,15 +190,15 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
           </h4>
 
           {/* Consolidated Metadata Row: Level · Category · Duration (· Price · Due Date) */}
-          <div className={`flex flex-wrap items-center justify-start gap-x-2 gap-y-0.5 text-[10pt] font-sans ${isDark ? 'text-zinc-300' : 'text-neutral-800'}`}>
+          <div className={`flex flex-wrap items-center justify-start gap-x-2 gap-y-0.5 text-[10pt] font-sans ${isDark ? 'text-slate-300' : 'text-neutral-800'}`}>
             <strong className={`font-semibold ${isDark ? 'text-white' : 'text-neutral-900'}`}>{level}</strong>
-            <span className={isDark ? 'text-zinc-600' : 'text-neutral-400'}>·</span>
+            <span className={isDark ? 'text-slate-500' : 'text-neutral-400'}>·</span>
             <span>{category}</span>
-            <span className={isDark ? 'text-zinc-600' : 'text-neutral-400'}>·</span>
+            <span className={isDark ? 'text-slate-500' : 'text-neutral-400'}>·</span>
             <span>{estimatedMinutes} min</span>
             {priceLabel && (
               <>
-                <span className={isDark ? 'text-zinc-600' : 'text-neutral-400'}>·</span>
+                <span className={isDark ? 'text-slate-500' : 'text-neutral-400'}>·</span>
                 <span
                   className={`font-bold tabular-nums ${
                     isFreeFoundational
@@ -214,7 +214,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
             )}
             {dueDate && (
               <>
-                <span className={isDark ? 'text-zinc-600' : 'text-neutral-400'}>·</span>
+                <span className={isDark ? 'text-slate-500' : 'text-neutral-400'}>·</span>
                 <span className={isDark ? 'text-amber-300 font-semibold' : 'text-red-700 font-semibold'}>
                   {isEn ? `Due: ${dueDate}` : `Entrega: ${dueDate}`}
                 </span>
@@ -223,7 +223,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
           </div>
 
           {teacherName && (
-            <p className={`text-[10pt] font-medium flex items-center gap-1.5 ${isDark ? 'text-zinc-300' : 'text-neutral-700'}`}>
+            <p className={`text-[10pt] font-medium flex items-center gap-1.5 ${isDark ? 'text-slate-300' : 'text-neutral-700'}`}>
               <GraduationCap className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {isEn ? 'Teacher:' : 'Docente:'} {teacherName}
@@ -231,82 +231,95 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
             </p>
           )}
 
-          <div className="space-y-1.5 pt-0.5">
-            {(description || priceNote) && (
-              <p className={`text-[11pt] font-normal not-italic font-sans leading-relaxed ${isDark ? 'text-zinc-200' : 'text-neutral-800'}`}>
-                {description}
-                {description && priceNote ? ' ' : ''}
-                {priceNote && (
-                  <span className={isDark ? 'text-zinc-300' : 'text-neutral-700'}>
-                    {priceNote}
+          {isDark ? (
+            <div className="space-y-2 pt-1">
+              <p className="text-[11pt] font-normal not-italic font-sans leading-relaxed text-slate-200">
+                {(() => {
+                  const baseDesc = (description || '').trim();
+                  const cleanObj = (trimmedObjective || '').trim();
+                  if (baseDesc && cleanObj && cleanObj.toLowerCase() !== baseDesc.toLowerCase()) {
+                    return `${baseDesc} ${cleanObj}`;
+                  }
+                  return baseDesc || cleanObj;
+                })()}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1.5 pt-0.5">
+              {(description || priceNote) && (
+                <p className="text-[11pt] font-normal not-italic font-sans leading-relaxed text-neutral-800">
+                  {description}
+                  {description && priceNote ? ' ' : ''}
+                  {priceNote && (
+                    <span className="text-neutral-700">
+                      {priceNote}
+                    </span>
+                  )}
+                </p>
+              )}
+              {!hideMembershipLine && !isFreeFoundational && (
+                <div className="pt-1 flex flex-wrap items-center justify-start gap-x-2 gap-y-0.5 text-[10pt] font-sans text-neutral-800">
+                  <span className="font-semibold text-neutral-900">
+                    {isEn ? `Membership Plan: ${planLabel}` : `Plan de Membresía: ${planLabel}`}
                   </span>
-                )}
-              </p>
-            )}
-            {!hideMembershipLine && !isFreeFoundational && (
-              <div className={`pt-1 flex flex-wrap items-center justify-start gap-x-2 gap-y-0.5 text-[10pt] font-sans ${isDark ? 'text-zinc-200' : 'text-neutral-800'}`}>
-                <span className={`font-semibold ${isDark ? 'text-white' : 'text-neutral-900'}`}>
-                  {isEn ? `Membership Plan: ${planLabel}` : `Plan de Membresía: ${planLabel}`}
-                </span>
-                <span className={isDark ? 'text-zinc-600' : 'text-neutral-400'}>·</span>
-                <span className={`font-normal ${isDark ? 'text-zinc-300' : 'text-neutral-700'}`}>
-                  {planUsageSummary}
-                </span>
-              </div>
-            )}
-            {teacherInstructions && teacherInstructions !== objective && teacherInstructions !== description && (
-              <p className={`text-[10pt] font-normal font-sans leading-relaxed ${isDark ? 'text-zinc-300' : 'text-neutral-700'}`}>
-                <strong className={`font-semibold ${isDark ? 'text-white' : 'text-neutral-900'}`}>
-                  {isEn ? 'Instructions:' : 'Instrucciones:'}{' '}
-                </strong>
-                {teacherInstructions}
-              </p>
-            )}
-            {teacherFeedback && (
-              <div className={`mt-2 p-2.5 rounded-xl border text-[10pt] leading-relaxed ${
-                isDark
-                  ? 'bg-amber-950/30 border-amber-500/30 text-amber-100'
-                  : 'bg-white/70 border-amber-300/70 text-amber-950'
-              }`}>
-                <span className="font-semibold inline-flex items-center gap-1 mr-1">
-                  <MessageSquareQuote className="w-3.5 h-3.5 inline shrink-0" />
-                  {isEn ? 'Teacher Feedback:' : 'Retroalimentación:'}
-                </span>
-                <span>"{teacherFeedback}"</span>
-              </div>
-            )}
-          </div>
+                  <span className="text-neutral-400">·</span>
+                  <span className="font-normal text-neutral-700">
+                    {planUsageSummary}
+                  </span>
+                </div>
+              )}
+              {teacherInstructions && teacherInstructions !== objective && teacherInstructions !== description && (
+                <p className="text-[10pt] font-normal font-sans leading-relaxed text-neutral-700">
+                  <strong className="font-semibold text-neutral-900">
+                    {isEn ? 'Instructions:' : 'Instrucciones:'}{' '}
+                  </strong>
+                  {teacherInstructions}
+                </p>
+              )}
+              {teacherFeedback && (
+                <div className="mt-2 p-2.5 rounded-xl border text-[10pt] leading-relaxed bg-white/70 border-amber-300/70 text-amber-950">
+                  <span className="font-semibold inline-flex items-center gap-1 mr-1">
+                    <MessageSquareQuote className="w-3.5 h-3.5 inline shrink-0" />
+                    {isEn ? 'Teacher Feedback:' : 'Retroalimentación:'}
+                  </span>
+                  <span>"{teacherFeedback}"</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
       {/* Personalized Fit Explanation + 3 Compact Left-Aligned Circular Donut Graphs */}
       <div
-        className={`space-y-3 rounded-2xl p-4 sm:p-5 ${
-          isDark ? 'bg-zinc-900/90' : 'bg-white'
-        }`}
+        className={isDark ? 'space-y-3 pt-1 bg-transparent' : 'space-y-3 rounded-2xl p-4 sm:p-5 bg-white'}
       >
-        <h5 className={`text-[10.5pt] font-semibold uppercase tracking-wider font-mono ${isDark ? 'text-amber-300' : 'text-black'}`}>
-          {whyHeading}
-        </h5>
+        {!isDark && (
+          <>
+            <h5 className="text-[10.5pt] font-semibold uppercase tracking-wider font-mono text-black">
+              {whyHeading}
+            </h5>
 
-        <p className={`text-[11pt] font-normal not-italic font-sans leading-relaxed ${isDark ? 'text-zinc-300' : 'text-neutral-700'}`}>
-          {trimmedWhyText}
-          {showIntegratedObjective && (
-            <>
-              {trimmedWhyText ? ' ' : ''}
-              <strong className={`font-semibold ${isDark ? 'text-white' : 'text-neutral-900'}`}>
-                {isEn ? 'Objective:' : 'Objetivo:'}
-              </strong>{' '}
-              {trimmedObjective}
-            </>
-          )}
-          {trimmedWhyExtraNote && (
-            <>
-              {trimmedWhyText || showIntegratedObjective ? ' ' : ''}
-              {trimmedWhyExtraNote}
-            </>
-          )}
-        </p>
+            <p className="text-[11pt] font-normal not-italic font-sans leading-relaxed text-neutral-700">
+              {trimmedWhyText}
+              {showIntegratedObjective && (
+                <>
+                  {trimmedWhyText ? ' ' : ''}
+                  <strong className="font-semibold text-neutral-900">
+                    {isEn ? 'Objective:' : 'Objetivo:'}
+                  </strong>{' '}
+                  {trimmedObjective}
+                </>
+              )}
+              {trimmedWhyExtraNote && (
+                <>
+                  {trimmedWhyText || showIntegratedObjective ? ' ' : ''}
+                  {trimmedWhyExtraNote}
+                </>
+              )}
+            </p>
+          </>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1 w-full">
           {circleGraphs.map((metric, mIdx) => {

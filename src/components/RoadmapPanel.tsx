@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { User, LogOut, Compass, Calendar, Award, CheckCircle2, Circle, Target, ChevronLeft, ChevronRight, ChevronDown, Mail, Key, Users, Sparkles, Activity, BookOpen, Volume2, Apple, Lock, Bot, MessageSquare, Pause, TrendingUp, Play, Flame, Camera, Upload, X, Globe, Heart, Clock, Settings, Pencil, Plus, Tag, Check, History, FileText, Bookmark, Info, Bell, Send, PieChart, FileBadge, GraduationCap, CreditCard, Printer, Trash2, CircleDollarSign, Maximize, Minimize, LayoutGrid } from 'lucide-react';
+import { User, LogOut, Compass, Calendar, Award, CheckCircle2, Circle, Target, ChevronLeft, ChevronRight, ChevronDown, Mail, Key, Users, Sparkles, Activity, BookOpen, Volume2, Apple, Lock, Bot, MessageSquare, Pause, TrendingUp, Play, Flame, Camera, Upload, X, Globe, Heart, Clock, Settings, Pencil, Plus, Tag, Check, History, FileText, Bookmark, Info, Bell, Send, PieChart, FileBadge, GraduationCap, CreditCard, Printer, Trash2, CircleDollarSign, Maximize, Minimize } from 'lucide-react';
 import { googleSignIn, logout, auth } from '../services/firebaseAuth';
 import { saveUserProfile, syncOrMigrateUserOnAuth, getLocalProfileCache, setLocalProfileCache } from '../services/userProfileService';
 import voyagerRobot from '../assets/images/voyager_robot_1783082204380.png';
@@ -55,6 +55,7 @@ import {
   VOYAGER_ECOSYSTEM_EVENT,
 } from '../services/voyagerSystemContext';
 import { CustomMembershipBuilder } from './CustomMembershipBuilder';
+import { StudentCertificatePreview } from './StudentCertificatePreview';
 
 interface RoadmapPanelProps {
   selectedLang: 'EN' | 'ES';
@@ -77,7 +78,8 @@ interface RoadmapPanelProps {
   learnedWords?: string[];
   accentPatterns?: string[];
   onAskVoyager: (text: string) => void;
-  onNavigateTab?: (tab: 'home' | 'chat' | 'progress' | 'teachers' | 'settings' | 'certificates' | 'membership') => void;
+  onNavigateTab?: (tab: 'home' | 'chat' | 'progress' | 'teachers' | 'settings' | 'certificates' | 'membership' | 'simulations' | 'lessons') => void;
+  onOpenExploreCatalog?: () => void;
   onLogout?: () => void;
   onRedoOnboarding?: () => void;
   onLoadChat?: (chat: any) => void;
@@ -219,6 +221,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   accentPatterns,
   onAskVoyager,
   onNavigateTab,
+  onOpenExploreCatalog,
   onLogout,
   onRedoOnboarding,
   onLoadChat,
@@ -1362,6 +1365,11 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   const [timeClassOriginFilter, setTimeClassOriginFilter] = useState<'all' | 'teacher' | 'voyager' | 'student'>('all');
   const [activePaymentsTab, setActivePaymentsTab] = useState<'packages' | 'customClasses' | 'bills' | 'creditCards'>('packages');
   const [activeAnalysisTab, setActiveAnalysisTab] = useState<'global' | 'analysis' | 'suggestions'>('global');
+  const [isCalendarFullPage, setIsCalendarFullPage] = useState<boolean>(false);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState<boolean>(false);
+  const [deleteAccountInput, setDeleteAccountInput] = useState<string>('');
+  const [isDeletingAccount, setIsDeletingAccount] = useState<boolean>(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
   const [explainingSection, setExplainingSection] = useState<'personal' | 'payments' | 'membership' | 'certificates' | 'analysis' | 'lessons' | 'calendar' | null>(null);
   const explainingSectionTimerRef = useRef<number | null>(null);
 
@@ -3621,12 +3629,12 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                   </div>
 
                   {/* Main IndexCard Body with Minimum Height & Vertical Centering */}
-                  <div className="bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-7 shadow-xs relative z-0 text-neutral-900 min-h-[230px] sm:min-h-[260px] flex flex-col justify-center transition-colors duration-500 ease-out">
+                  <div className="bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-5 shadow-xs relative z-0 text-neutral-900 min-h-[230px] sm:min-h-[260px] flex flex-col justify-center transition-colors duration-500 ease-out">
                     
                     {/* TAB 1: INFORMACIÓN PERSONAL — Vintage Americana Engraved Voyager Student Profile */}
                     {activeProfileTab === 'personal' && (() => {
                       const rawDisplayName = isGuestViewer
-                        ? (selectedLang === 'EN' ? 'Guest Learner' : 'Estudiante Invitado')
+                        ? '—'
                         : (user.name || (user.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : 'Federico Sandoval'))
                             .toLowerCase()
                             .split(' ')
@@ -3844,9 +3852,9 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                             <>
                               {/* Upper Section: Original Circular Photograph (Left) + All-Black Non-Breaking Student Information */}
                               <div className="px-4 sm:px-6 pt-5 sm:pt-6 pb-10 sm:pb-12 flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-5 sm:pr-[96px] md:pr-[112px]">
-                                {/* Original Student Profile Photograph in Existing Circular Format */}
+                                {/* Original Student Profile Photograph in Existing Circular Format (reduced 20%) */}
                                 <div className="flex flex-col items-center justify-start shrink-0">
-                                  <div className="relative group w-[140px] h-[140px] sm:w-[150px] sm:h-[150px] aspect-square shrink-0">
+                                  <div className="relative group w-[112px] h-[112px] sm:w-[120px] sm:h-[120px] aspect-square shrink-0">
                                     <input
                                       ref={photoInputRef}
                                       type="file"
@@ -3880,6 +3888,7 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                         return (
                                           <button
                                             type="button"
+                                            data-testid="guest-profile-google-btn"
                                             onClick={async (e) => {
                                               e.stopPropagation();
                                               if (onGoogleLogin) {
@@ -3892,16 +3901,21 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                                 }
                                               }
                                             }}
-                                            className="w-full h-full rounded-full bg-white border-[3px] border-neutral-200/90 hover:border-blue-600 shadow-[0_3px_14px_rgba(0,0,0,0.10)] cursor-pointer overflow-hidden flex items-center justify-center p-6 sm:p-7 transition-all duration-200 hover:scale-[1.03] active:scale-95 outline-none focus:outline-none"
+                                            className="w-full h-full rounded-full bg-transparent hover:bg-transparent border-0 shadow-none cursor-pointer overflow-hidden flex items-center justify-center p-1 sm:p-1.5 transition-all duration-200 hover:scale-[1.03] active:scale-95 outline-none focus:outline-none"
                                             title={selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google'}
                                             aria-label={selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google'}
                                           >
-                                            <img
-                                              src="/assets/aistudio/image_71a5cf72.png"
-                                              alt={selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google'}
-                                              className="w-full h-full object-contain select-none"
-                                              draggable={false}
-                                            />
+                                            <svg
+                                              viewBox="0 0 48 48"
+                                              className="w-full h-full block select-none"
+                                              aria-hidden="true"
+                                            >
+                                              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                                              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                                              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                                              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                                              <path fill="none" d="M0 0h48v48H0z" />
+                                            </svg>
                                           </button>
                                         );
                                       }
@@ -4050,19 +4064,124 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                     </span>
                                   </div>
 
-                                  {/* Row 4: Email Address (Full Span, Non-Breaking Single Line) */}
+                                  {/* Row 4: Email Address + Delete Account action with confirmation mini-form */}
                                   <div className="col-span-full min-w-0 pt-0.5">
                                     <span className="block text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] text-black leading-tight mb-0.5 whitespace-nowrap">
-                                      {selectedLang === 'EN' ? 'Email Address' : 'Correo Electrónico'}
+                                      {selectedLang === 'EN' ? 'Email' : 'Correo'}
                                     </span>
                                     <span
                                       className="block font-normal text-black text-[14.85px] sm:text-[15.35px] leading-snug whitespace-nowrap"
                                       title={isGuestViewer ? '' : (user.email || '')}
                                     >
-                                      {isGuestViewer
-                                        ? (selectedLang === 'EN' ? 'Sign in with Google to view your profile' : 'Inicia sesión con Google para ver tu información')
-                                        : (user.email || '—')}
+                                      {isGuestViewer ? '—' : (user.email || '—')}
                                     </span>
+
+                                    {!isGuestViewer && (
+                                      <div className="mt-2.5">
+                                        {!isDeleteAccountOpen ? (
+                                          <button
+                                            type="button"
+                                            data-testid="profile-delete-account-btn"
+                                            onClick={() => {
+                                              setIsDeleteAccountOpen(true);
+                                              setDeleteAccountInput('');
+                                              setDeleteAccountError(null);
+                                            }}
+                                            className="inline-flex items-center justify-center rounded-full bg-[#DC2626] hover:bg-[#B91C1C] px-3.5 py-1.5 text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] leading-tight text-white border-0 cursor-pointer transition-colors whitespace-nowrap"
+                                          >
+                                            <span>{selectedLang === 'EN' ? 'Delete account' : 'Eliminar cuenta'}</span>
+                                          </button>
+                                        ) : (
+                                          <div
+                                            data-testid="profile-delete-account-form"
+                                            className="mt-1.5 max-w-[320px] rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] p-3 space-y-2 text-left"
+                                          >
+                                            <p className="text-[11.5px] font-normal text-[#7F1D1D] leading-snug m-0">
+                                              {selectedLang === 'EN'
+                                                ? 'To avoid accidental deletions, type "delete" below to permanently remove your account.'
+                                                : 'Para evitar eliminaciones accidentales, escribe "delete" abajo para eliminar tu cuenta.'}
+                                            </p>
+                                            <input
+                                              type="text"
+                                              data-testid="profile-delete-account-input"
+                                              value={deleteAccountInput}
+                                              onChange={(e) => {
+                                                setDeleteAccountInput(e.target.value);
+                                                if (deleteAccountError) setDeleteAccountError(null);
+                                              }}
+                                              placeholder="delete"
+                                              autoComplete="off"
+                                              className="w-full h-8 px-2.5 rounded-lg border border-[#FCA5A5] bg-white text-[12px] text-black font-normal focus:outline-none focus:border-[#DC2626]"
+                                            />
+                                            {deleteAccountError && (
+                                              <p className="text-[11px] text-[#B91C1C] m-0">{deleteAccountError}</p>
+                                            )}
+                                            <div className="flex items-center gap-2 pt-0.5">
+                                              <button
+                                                type="button"
+                                                data-testid="profile-delete-account-confirm-btn"
+                                                disabled={deleteAccountInput.trim().toLowerCase() !== 'delete' || isDeletingAccount}
+                                                onClick={async () => {
+                                                  if (deleteAccountInput.trim().toLowerCase() !== 'delete' || isDeletingAccount) return;
+                                                  setIsDeletingAccount(true);
+                                                  setDeleteAccountError(null);
+                                                  try {
+                                                    if (auth.currentUser) {
+                                                      try {
+                                                        await auth.currentUser.delete();
+                                                      } catch {
+                                                        await logout();
+                                                      }
+                                                    } else {
+                                                      await logout();
+                                                    }
+                                                    if (typeof window !== 'undefined') {
+                                                      try {
+                                                        localStorage.removeItem('voyager_user_account');
+                                                        localStorage.removeItem('voyager_profile_cache');
+                                                        localStorage.removeItem('voyager_saved_chats');
+                                                        localStorage.removeItem('voyager_custom_membership_v1');
+                                                        localStorage.removeItem('voyager_commercial_agreements_v1');
+                                                      } catch {
+                                                        // ignore
+                                                      }
+                                                      window.dispatchEvent(new Event('voyager_profile_updated'));
+                                                    }
+                                                    setIsDeleteAccountOpen(false);
+                                                    setDeleteAccountInput('');
+                                                    onLogout?.();
+                                                  } catch (err: any) {
+                                                    setDeleteAccountError(
+                                                      selectedLang === 'EN'
+                                                        ? 'Could not complete deletion. Please sign in again and retry.'
+                                                        : 'No se pudo completar la eliminación. Inicia sesión de nuevo e intenta otra vez.'
+                                                    );
+                                                  } finally {
+                                                    setIsDeletingAccount(false);
+                                                  }
+                                                }}
+                                                className="h-7 px-3 rounded-full bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11.5px] font-semibold cursor-pointer transition-colors"
+                                              >
+                                                {isDeletingAccount
+                                                  ? (selectedLang === 'EN' ? 'Deleting…' : 'Eliminando…')
+                                                  : (selectedLang === 'EN' ? 'Delete' : 'Eliminar')}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setIsDeleteAccountOpen(false);
+                                                  setDeleteAccountInput('');
+                                                  setDeleteAccountError(null);
+                                                }}
+                                                className="h-7 px-3 rounded-full bg-white hover:bg-neutral-100 border border-neutral-300 text-neutral-800 text-[11.5px] font-medium cursor-pointer transition-colors"
+                                              >
+                                                {selectedLang === 'EN' ? 'Cancel' : 'Cancelar'}
+                                              </button>
+                                            </div>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -4239,48 +4358,28 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
 
                     {/* TAB 2: INTERESES Y TEMAS ASIGNADOS */}
                     {activeProfileTab === 'interests' && (
-                      <div className="w-full text-left animate-fade-in space-y-3 my-auto">
-                        <div className="flex items-center gap-2 mb-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsEditingLiveInterests(prev => {
-                                const next = !prev;
-                                if (!next) {
-                                  setEditingInterestTarget(null);
-                                  setEditingInterestValue('');
-                                }
-                                return next;
-                              });
-                            }}
-                            className={`w-[22px] h-[22px] sm:w-[26px] sm:h-[26px] rounded-full flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 ${
-                              isEditingLiveInterests
-                                ? 'bg-blue-600 text-white'
-                                : 'bg-white text-black hover:bg-blue-600 hover:text-white'
-                            }`}
-                            title={
-                              isEditingLiveInterests
-                                ? (selectedLang === 'EN' ? 'Done editing interests' : 'Terminar de editar intereses')
-                                : (selectedLang === 'EN' ? 'Edit personal interests' : 'Editar intereses personales')
-                            }
-                            aria-label={
-                              isEditingLiveInterests
-                                ? (selectedLang === 'EN' ? 'Done editing interests' : 'Terminar de editar intereses')
-                                : (selectedLang === 'EN' ? 'Edit personal interests' : 'Editar intereses personales')
-                            }
-                          >
-                            <Pencil className="w-[13px] h-[13px] sm:w-[14px] sm:h-[14px] text-current stroke-[2.2] group-hover:scale-110 transition-all" />
-                          </button>
+                      <div className="w-full text-left animate-fade-in space-y-4 sm:space-y-5 my-auto">
+                        <div className="space-y-1.5">
                           <h4 className="text-sm sm:text-[15.5px] font-bold tracking-wider text-neutral-900 font-mono uppercase">
-                            {selectedLang === 'EN' ? 'Interests & Assigned Topics' : 'Intereses y Temas Asignados'}
+                            <button
+                              type="button"
+                              data-testid="interests-speaker-btn"
+                              onClick={() => handleExplainIndexCard('personal')}
+                              title={selectedLang === 'EN' ? 'Click to hear Voyager explain Interests & Assigned Topics' : 'Haz clic para escuchar a Voyager explicar Intereses y Temas Asignados'}
+                              aria-label={selectedLang === 'EN' ? 'Click to hear Voyager explain Interests & Assigned Topics' : 'Haz clic para escuchar a Voyager explicar Intereses y Temas Asignados'}
+                              className="group inline-flex items-center gap-2 text-left uppercase tracking-wider cursor-pointer transition-colors hover:text-blue-600 outline-none focus:outline-none bg-transparent border-0 p-0"
+                            >
+                              <Volume2 className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 text-current" />
+                              <span>{selectedLang === 'EN' ? 'Interests & Assigned Topics' : 'Intereses y Temas Asignados'}</span>
+                            </button>
                           </h4>
-                        </div>
 
-                        <p className="text-[11pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left mb-2 pb-2.5">
-                          {selectedLang === 'EN'
-                            ? 'Explore your assigned and personal topics, or use + to add a personal interest (max 4 words).'
-                            : 'Explora tus temas asignados y personales, o usa + para agregar un interés personal (máx. 4 palabras).'}
-                        </p>
+                          <p className="text-[11pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left">
+                            {selectedLang === 'EN'
+                              ? 'Explore your assigned and personal topics, or use + to add a personal interest (max 4 words).'
+                              : 'Explora tus temas asignados y personales, o usa + para agregar un interés personal (máx. 4 palabras).'}
+                          </p>
+                        </div>
 
                         {(() => {
                           const INTERESTS_ROWS_PER_PAGE = 6;
@@ -4322,25 +4421,58 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                   <span className="block text-[9.5pt] font-semibold uppercase tracking-wider text-black leading-tight">
                                     {selectedLang === 'EN' ? 'Personal' : 'Personales'}
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setIsAddingLiveInterest(prev => {
-                                        const next = !prev;
-                                        if (next) setInterestsPage(1);
-                                        return next;
-                                      });
-                                    }}
-                                    className={`w-[22px] h-[22px] sm:w-[26px] sm:h-[26px] rounded-full border-[2pt] border-black flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 ${
-                                      isAddingLiveInterest
-                                        ? 'bg-blue-600 border-blue-600 text-white'
-                                        : 'bg-white text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
-                                    }`}
-                                    title={selectedLang === 'EN' ? 'Add another interest (max 4 words)' : 'Agregar otro interés (máx. 4 palabras)'}
-                                    aria-label={selectedLang === 'EN' ? 'Add another interest (max 4 words)' : 'Agregar otro interés (máx. 4 palabras)'}
-                                  >
-                                    <Plus className="w-[13px] h-[13px] sm:w-[14px] sm:h-[14px] text-current stroke-[2.5] group-hover:scale-110 transition-all" />
-                                  </button>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setIsAddingLiveInterest(prev => {
+                                          const next = !prev;
+                                          if (next) setInterestsPage(1);
+                                          return next;
+                                        });
+                                      }}
+                                      className={`w-[22px] h-[22px] sm:w-[26px] sm:h-[26px] rounded-full border-[2pt] border-black flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 ${
+                                        isAddingLiveInterest
+                                          ? 'bg-blue-600 border-blue-600 text-white'
+                                          : 'bg-white text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                                      }`}
+                                      title={selectedLang === 'EN' ? 'Add another interest (max 4 words)' : 'Agregar otro interés (máx. 4 palabras)'}
+                                      aria-label={selectedLang === 'EN' ? 'Add another interest (max 4 words)' : 'Agregar otro interés (máx. 4 palabras)'}
+                                    >
+                                      <Plus className="w-[13px] h-[13px] sm:w-[14px] sm:h-[14px] text-current stroke-[2.5] group-hover:scale-110 transition-all" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      data-testid="interests-edit-btn"
+                                      onClick={() => {
+                                        setIsEditingLiveInterests(prev => {
+                                          const next = !prev;
+                                          if (!next) {
+                                            setEditingInterestTarget(null);
+                                            setEditingInterestValue('');
+                                          }
+                                          return next;
+                                        });
+                                      }}
+                                      className={`w-[22px] h-[22px] sm:w-[26px] sm:h-[26px] rounded-full border-[2pt] border-black flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer select-none group shrink-0 ${
+                                        isEditingLiveInterests
+                                          ? 'bg-blue-600 border-blue-600 text-white'
+                                          : 'bg-white text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                                      }`}
+                                      title={
+                                        isEditingLiveInterests
+                                          ? (selectedLang === 'EN' ? 'Done editing interests' : 'Terminar de editar intereses')
+                                          : (selectedLang === 'EN' ? 'Edit personal interests' : 'Editar intereses personales')
+                                      }
+                                      aria-label={
+                                        isEditingLiveInterests
+                                          ? (selectedLang === 'EN' ? 'Done editing interests' : 'Terminar de editar intereses')
+                                          : (selectedLang === 'EN' ? 'Edit personal interests' : 'Editar intereses personales')
+                                      }
+                                    >
+                                      <Pencil className="w-[12px] h-[12px] sm:w-[13px] sm:h-[13px] text-current stroke-[2.3] group-hover:scale-110 transition-all" />
+                                    </button>
+                                  </div>
                                   <div className="flex flex-col items-start gap-2 w-full">
                                     {/* Inline input to add another interest in live view (strictly capped at 4 words) */}
                                     {isAddingLiveInterest && currentInterestsPage === 1 && (
@@ -5158,6 +5290,49 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                   </div>
                 </div>
 
+                {/* 🏅 Certificates Slideshow Section (2nd Spot in Mi Perfil) */}
+                <div id="voyager-certificates-section" className="w-full min-w-0 pt-[3em] scroll-mt-6">
+                  <div className="text-left mb-3">
+                    <h3 className={`text-sm sm:text-[15.5px] font-bold tracking-wider ${isDarkMode ? 'text-slate-100' : 'text-neutral-900'} font-sans uppercase text-left`}>
+                      <button
+                        type="button"
+                        onClick={() => handleExplainIndexCard('certificates')}
+                        title={selectedLang === 'EN' ? 'Click to hear Voyager explain Certificates' : 'Haz clic para escuchar a Voyager explicar Certificados'}
+                        aria-label={selectedLang === 'EN' ? 'Click to hear Voyager explain Certificates' : 'Haz clic para escuchar a Voyager explicar Certificados'}
+                        className={`group inline-flex items-center gap-2 text-left uppercase tracking-wider cursor-pointer transition-colors hover:text-blue-600 outline-none focus:outline-none ${
+                          explainingSection === 'certificates' ? 'text-blue-600' : ''
+                        }`}
+                      >
+                        <Volume2
+                          className={`w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 ${
+                            explainingSection === 'certificates' ? 'text-blue-600 animate-pulse' : 'text-current'
+                          }`}
+                        />
+                        <span>{selectedLang === 'EN' ? 'Certificates' : 'Certificados'}</span>
+                      </button>
+                    </h3>
+                    <p className={`mt-1 text-[12pt] font-normal not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
+                      {selectedLang === 'EN'
+                        ? 'Explore your active and earned USA Voyager English proficiency and U.S. Citizenship certificates.'
+                        : 'Explora tus certificados activos y aprobados de inglés USA Voyager y de preparación para la Ciudadanía.'}
+                    </p>
+                  </div>
+
+                  <div className={`w-full rounded-[22px] sm:rounded-[24px] p-4 sm:p-5 ${isDarkMode ? 'bg-slate-800/80' : 'bg-[var(--index-card-bg)]'}`}>
+                    <StudentCertificatePreview
+                      user={user}
+                      selectedLang={selectedLang}
+                      onAskVoyager={(prompt) => {
+                        handleStopVoiceExplanation();
+                        onAskVoyager(prompt);
+                      }}
+                      isDarkMode={isDarkMode}
+                      autoRotate={true}
+                      autoRotateIntervalMs={4500}
+                    />
+                  </div>
+                </div>
+
                 {/* 📊 Lesson Analysis Section: Vintage Index Card matching the rest of the application */}
                 <div className="w-full min-w-0 pt-[3em]">
                   <div className="text-left mb-3">
@@ -5176,113 +5351,131 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                             explainingSection === 'analysis' ? 'text-blue-600 animate-pulse' : 'text-current'
                           }`}
                         />
-                        <span>{selectedLang === 'EN' ? 'Lesson Analysis & Suggestions' : 'Análisis y Sugerencias de Lecciones'}</span>
+                        <span>{selectedLang === 'EN' ? 'Lesson Analysis' : 'Análisis de Lecciones'}</span>
                       </button>
                     </h3>
                     <p className={`mt-1 text-[12pt] font-normal not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
                       {selectedLang === 'EN'
-                        ? 'Review your progress metrics in pronunciation, fluency, vocabulary, and confidence, and explore personalized lessons suggested by Voyager.'
-                        : 'Revisa tus métricas de avance en pronunciación, fluidez, vocabulario y confianza, y explora lecciones personalizadas sugeridas por Voyager.'}
+                        ? 'Review your progress metrics in pronunciation, fluency, vocabulary, and confidence.'
+                        : 'Revisa tus métricas de avance en pronunciación, fluidez, vocabulario y confianza.'}
                     </p>
                   </div>
 
                   {/* VINTAGE INDEX-CARD TABS FOR GRADE, ANALYSIS & SUGGESTIONS */}
                   <div className="w-full flex items-end relative pt-2 px-[14px] sm:px-[15px] z-10 overflow-x-auto sm:overflow-visible max-w-full">
                     <div className="flex items-end gap-1.5 sm:gap-2 relative max-w-full">
-                      {[
-                        {
-                          id: 'global' as const,
-                          label: selectedLang === 'EN' ? 'Grade' : 'Calificación',
-                          title: selectedLang === 'EN' ? 'View Grade breakdown (click again to hear Voyager explain)' : 'Ver desglose de Calificación (haz clic de nuevo para escuchar a Voyager)',
-                        },
-                        {
-                          id: 'analysis' as const,
-                          label: selectedLang === 'EN' ? 'Analysis' : 'Análisis',
-                          title: selectedLang === 'EN' ? 'View Analysis (click again to hear Voyager explain)' : 'Ver Análisis (haz clic de nuevo para escuchar a Voyager)',
-                        },
-                        {
-                          id: 'suggestions' as const,
-                          label: selectedLang === 'EN' ? 'Suggestions' : 'Sugerencias',
-                          title: selectedLang === 'EN' ? 'Lessons suggested by Voyager based on your analysis' : 'Lecciones sugeridas por Voyager según tu análisis',
-                        },
-                      ].map((tab, idx) => {
-                        const isActive = activeAnalysisTab === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => {
-                              if (tab.id === 'global' && activeAnalysisTab === 'global') {
-                                triggerGradeVoiceExplanation();
-                              } else if (tab.id === 'analysis' && activeAnalysisTab === 'analysis') {
-                                if (typeof window !== 'undefined' && window.speechSynthesis) {
-                                  try {
-                                    window.speechSynthesis.cancel();
-                                  } catch (err) {}
-                                }
-                                if (typeof onAskVoyager === 'function') {
-                                  const prompt = selectedLang === 'EN'
-                                    ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
+                      {(() => {
+                        const availableSuggestionsCount = voyagerAnalysisSuggestions
+                          .slice(0, Math.min(visibleSuggestionsCap, 12))
+                          .filter((s) => !s.isAccepted).length;
+                        const analysisTabs: Array<{
+                          id: 'global' | 'analysis' | 'suggestions';
+                          label: string;
+                          count?: number;
+                          title: string;
+                        }> = [
+                          {
+                            id: 'global',
+                            label: selectedLang === 'EN' ? 'Grade' : 'Calificación',
+                            title: selectedLang === 'EN' ? 'View Grade breakdown (click again to hear Voyager explain)' : 'Ver desglose de Calificación (haz clic de nuevo para escuchar a Voyager)',
+                          },
+                          {
+                            id: 'analysis',
+                            label: selectedLang === 'EN' ? 'Analysis' : 'Análisis',
+                            title: selectedLang === 'EN' ? 'View Analysis (click again to hear Voyager explain)' : 'Ver Análisis (haz clic de nuevo para escuchar a Voyager)',
+                          },
+                          {
+                            id: 'suggestions',
+                            label: selectedLang === 'EN' ? 'Suggestions' : 'Sugerencias',
+                            count: availableSuggestionsCount,
+                            title: selectedLang === 'EN' ? 'View Voyager Suggested Classes' : 'Ver Clases Sugeridas por Voyager',
+                          },
+                        ];
+                        return analysisTabs.map((tab, idx) => {
+                          const isActive = activeAnalysisTab === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              data-testid={`analysis-tab-${tab.id}`}
+                              onClick={() => {
+                                if (tab.id === 'global' && activeAnalysisTab === 'global') {
+                                  triggerGradeVoiceExplanation();
+                                } else if (tab.id === 'analysis' && activeAnalysisTab === 'analysis') {
+                                  if (typeof window !== 'undefined' && window.speechSynthesis) {
+                                    try {
+                                      window.speechSynthesis.cancel();
+                                    } catch (err) {}
+                                  }
+                                  if (typeof onAskVoyager === 'function') {
+                                    const prompt = selectedLang === 'EN'
+                                      ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
 As USA Voyager, speak directly to the student in your warm, encouraging voice.
 Explain this Lesson Analysis section in 2-3 engaging, clear sentences:
 Tell the student that these metrics track their real conversational performance in pronunciation, fluency, vocabulary, and confidence, showing their growth and areas to reinforce.
 MANDATORY: Speak aloud in your official Voyager voice only.`
-                                    : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
+                                      : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
 Como USA Voyager, habla directamente al estudiante con tu voz oficial cálida y motivadora en español.
 Explica esta sección de Análisis de Lecciones en 2 o 3 oraciones claras y motivadoras:
 Dile al estudiante que estas métricas evalúan su desempeño real en pronunciación, fluidez, vocabulario y confianza, mostrando sus avances y áreas a reforzar.
 MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
-                                  onAskVoyager(prompt);
+                                    onAskVoyager(prompt);
+                                  }
+                                } else {
+                                  setActiveAnalysisTab(tab.id);
                                 }
-                              } else {
-                                setActiveAnalysisTab(tab.id);
-                              }
-                            }}
-                            className={`group relative h-[48px] sm:h-[54px] px-3 sm:px-4 md:px-5 min-w-0 flex-initial flex flex-col items-center pt-2 sm:pt-2.5 pb-1.5 sm:pb-2 justify-center cursor-pointer transition-colors select-none ${
-                              isActive
-                                ? "bg-[var(--index-card-bg)] text-[var(--index-card-bg)] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[''] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[var(--index-card-bg)] after:z-30"
-                                : 'bg-[var(--index-card-tab-inactive)] hover:bg-[var(--index-card-tab-hover)] text-[var(--index-card-tab-inactive)] hover:text-[var(--index-card-tab-hover)] rounded-t-[14px] sm:rounded-t-[18px] z-10'
-                            }`}
-                            title={tab.title}
-                          >
-                            {/* Left Concave Flare / Inverted Fillet (Vintage filing index-card tab) */}
-                            {idx > 0 && (
+                              }}
+                              className={`group relative h-[48px] sm:h-[54px] px-3 sm:px-4 md:px-5 min-w-0 flex-initial flex flex-col items-center pt-2 sm:pt-2.5 pb-1.5 sm:pb-2 justify-center cursor-pointer transition-colors select-none ${
+                                isActive
+                                  ? "bg-[var(--index-card-bg)] text-[var(--index-card-bg)] z-30 rounded-t-[14px] sm:rounded-t-[18px] -mb-[2px] after:content-[''] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:bg-[var(--index-card-bg)] after:z-30"
+                                  : 'bg-[var(--index-card-tab-inactive)] hover:bg-[var(--index-card-tab-hover)] text-[var(--index-card-tab-inactive)] hover:text-[var(--index-card-tab-hover)] rounded-t-[14px] sm:rounded-t-[18px] z-10'
+                              }`}
+                              title={tab.title}
+                            >
+                              {/* Left Concave Flare / Inverted Fillet (Vintage filing index-card tab) */}
+                              {idx > 0 && (
+                                <svg
+                                  className="absolute -left-[14px] sm:-left-[15px] bottom-0 w-[14px] sm:w-[15px] h-[14px] sm:h-[15px] pointer-events-none overflow-visible transition-colors"
+                                  viewBox="0 0 16 16"
+                                  fill="currentColor"
+                                >
+                                  <path d="M 16 0 L 16 16.5 L 0 16.5 Q 16 16.5 16 0 Z" />
+                                </svg>
+                              )}
+
+                              {/* Right Concave Flare / Inverted Fillet */}
                               <svg
-                                className="absolute -left-[14px] sm:-left-[15px] bottom-0 w-[14px] sm:w-[15px] h-[14px] sm:h-[15px] pointer-events-none overflow-visible transition-colors"
+                                className="absolute -right-[14px] sm:-right-[15px] bottom-0 w-[14px] sm:w-[15px] h-[14px] sm:h-[15px] pointer-events-none overflow-visible transition-colors"
                                 viewBox="0 0 16 16"
                                 fill="currentColor"
                               >
-                                <path d="M 16 0 L 16 16.5 L 0 16.5 Q 16 16.5 16 0 Z" />
+                                <path d="M 0 0 L 0 16.5 L 16 16.5 Q 0 16.5 0 0 Z" />
                               </svg>
-                            )}
 
-                            {/* Right Concave Flare / Inverted Fillet */}
-                            <svg
-                              className="absolute -right-[14px] sm:-right-[15px] bottom-0 w-[14px] sm:w-[15px] h-[14px] sm:h-[15px] pointer-events-none overflow-visible transition-colors"
-                              viewBox="0 0 16 16"
-                              fill="currentColor"
-                            >
-                              <path d="M 0 0 L 0 16.5 L 16 16.5 Q 0 16.5 0 0 Z" />
-                            </svg>
-
-                            {/* Tab Label */}
-                            <div className="inline-flex items-center justify-center max-w-full px-0.5 leading-tight">
-                              <span className={`text-[13.5px] sm:text-[15px] md:text-[16px] font-semibold leading-none text-center whitespace-nowrap ${
-                                isActive ? 'text-[#1F1A14]' : 'text-[#221D17] group-hover:text-black'
-                              }`}>
-                                {tab.label}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
+                              {/* Tab Label */}
+                              <div className="inline-flex flex-col items-center justify-center max-w-full px-0.5 leading-tight">
+                                <span className={`text-[13.5px] sm:text-[15px] md:text-[16px] font-semibold leading-none text-center whitespace-nowrap ${
+                                  isActive ? 'text-[#1F1A14]' : 'text-[#221D17] group-hover:text-black'
+                                }`}>
+                                  {tab.label}
+                                </span>
+                                {typeof tab.count === 'number' && (
+                                  <span className="mt-1 text-[11px] sm:text-[12px] font-normal leading-none tabular-nums text-[#3F3A35]">
+                                    {tab.count}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
 
                   {/* Main IndexCard Body */}
                   <div 
                     id="voyager-analysis-progress-section" 
-                    className="bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-3.5 sm:p-5 md:p-6 shadow-xs relative z-0 text-neutral-900 scroll-mt-6 transition-colors duration-500 ease-out"
+                    className="bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-5 shadow-xs relative z-0 text-neutral-900 scroll-mt-6 transition-colors duration-500 ease-out"
                   >
                     {/* TAB 1: CALIFICACIÓN GLOBAL (Exploded Grade Breakdown Donut Chart) */}
                     {activeAnalysisTab === 'global' && (() => {
@@ -5290,12 +5483,24 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       const pct = gradeData.hasData ? gradeData.average : 0;
 
                       return (
-                        <div className="p-1 sm:p-2 space-y-3 animate-fade-in">
-                          <p className="text-[11pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left px-0.5">
-                            {selectedLang === 'EN'
-                              ? 'This chart shows how your four core skills—vocabulary, pronunciation, fluency, and confidence—combine to reach your current global grade. Click the center or any section to hear Voyager explain your results.'
-                              : 'Esta gráfica muestra cómo tus cuatro habilidades principales —vocabulario, pronunciación, fluidez y confianza— se combinan para alcanzar tu calificación global actual. Haz clic en el centro o en cualquier sección para escuchar el análisis de Voyager.'}
-                          </p>
+                        <div className="space-y-4 sm:space-y-5 animate-fade-in">
+                          <div className="flex items-start gap-2 text-left">
+                            <button
+                              type="button"
+                              data-testid="calificacion-speaker-btn"
+                              onClick={triggerGradeVoiceExplanation}
+                              title={selectedLang === 'EN' ? 'Click to hear Voyager explain your global grade' : 'Haz clic para escuchar a Voyager explicar tu calificación global'}
+                              aria-label={selectedLang === 'EN' ? 'Click to hear Voyager explain your global grade' : 'Haz clic para escuchar a Voyager explicar tu calificación global'}
+                              className="mt-0.5 shrink-0 text-neutral-900 hover:text-blue-600 transition-colors cursor-pointer bg-transparent border-0 p-0 outline-none focus:outline-none"
+                            >
+                              <Volume2 className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] stroke-[2.2]" />
+                            </button>
+                            <p className="text-[11pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left">
+                              {selectedLang === 'EN'
+                                ? 'This chart shows how your four core skills—vocabulary, pronunciation, fluency, and confidence—combine to reach your current global grade.'
+                                : 'Esta gráfica muestra cómo tus cuatro habilidades principales —vocabulario, pronunciación, fluidez y confianza— se combinan para alcanzar tu calificación global actual.'}
+                            </p>
+                          </div>
                           <div className="w-full rounded-2xl bg-white p-4 sm:p-5">
                             <GradeBreakdownDonutChart
                               gradeLabel={gradeData.displayLabel}
@@ -5458,406 +5663,391 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       );
                     })()}
 
-                    {/* TAB 2: SUGERENCIAS (Voyager-recommended class teasers up to 12 max — click for explanation, English level, circle graphs, membership limits & explicit acceptance) */}
+                    {/* TAB 3: SUGERENCIAS (Moved into ANÁLISIS section) */}
                     {activeAnalysisTab === 'suggestions' && (() => {
-                      const MAX_SUGGESTED_CLASSES = 12;
-                      const suggestionsPerPage = 3;
-                      const unlockedCap = Math.min(visibleSuggestionsCap, MAX_SUGGESTED_CLASSES);
-                      const cappedAvailableSuggestions = voyagerAnalysisSuggestions
-                        .slice(0, unlockedCap)
-                        .filter((s) => !s.isAccepted);
-                      const remainingToUnlock = voyagerAnalysisSuggestions
-                        .slice(unlockedCap, MAX_SUGGESTED_CLASSES)
-                        .filter((s) => !s.isAccepted);
+                  const MAX_SUGGESTED_CLASSES = 12;
+                  const suggestionsPerPage = 3;
+                  const unlockedCap = Math.min(visibleSuggestionsCap, MAX_SUGGESTED_CLASSES);
+                  const cappedAvailableSuggestions = voyagerAnalysisSuggestions
+                    .slice(0, unlockedCap)
+                    .filter((s) => !s.isAccepted);
+                  const remainingToUnlock = voyagerAnalysisSuggestions
+                    .slice(unlockedCap, MAX_SUGGESTED_CLASSES)
+                    .filter((s) => !s.isAccepted);
 
-                      // Membership plan allowance for active (non-completed) Voyager suggested classes — SINGLE SOURCE OF TRUTH
-                      const livePlanSpec = getMembershipPlanSpec(user.plan);
-                      const normalizedPlan = livePlanSpec.id;
-                      const isPaidPlan = normalizedPlan === 'BASIC' || normalizedPlan === 'PRO';
-                      const canAddMoreSuggestions = isPaidPlan && remainingToUnlock.length > 0;
-                      const totalSuggestionsPages = Math.max(1, Math.ceil(cappedAvailableSuggestions.length / suggestionsPerPage));
-                      const currentSuggestionsPage = Math.min(suggestionsPage, totalSuggestionsPages);
-                      const startIdx = (currentSuggestionsPage - 1) * suggestionsPerPage;
-                      const visibleSuggestions = cappedAvailableSuggestions.slice(startIdx, startIdx + suggestionsPerPage);
-                      const planLabel = selectedLang === 'EN' ? livePlanSpec.labelEn : livePlanSpec.labelEs;
-                      const maxVoyagerActiveLimit = livePlanSpec.maxActiveVoyagerLessons;
-                      const activeVoyagerCount = teacherAssignments.filter(
-                        (a) =>
-                          a.origin === 'voyager' &&
-                          a.status !== 'COMPLETED' &&
-                          a.status !== 'GRADED' &&
-                          (a.progressPercentage ?? 0) < 100
-                      ).length;
-                      const canAcceptByPlan = maxVoyagerActiveLimit > 0 && activeVoyagerCount < maxVoyagerActiveLimit;
+                  const livePlanSpec = getMembershipPlanSpec(user.plan);
+                  const normalizedPlan = livePlanSpec.id;
+                  const isPaidPlan = normalizedPlan === 'BASIC' || normalizedPlan === 'PRO';
+                  const canAddMoreSuggestions = isPaidPlan && remainingToUnlock.length > 0;
+                  const totalSuggestionsPages = Math.max(1, Math.ceil(cappedAvailableSuggestions.length / suggestionsPerPage));
+                  const currentSuggestionsPage = Math.min(suggestionsPage, totalSuggestionsPages);
+                  const startIdx = (currentSuggestionsPage - 1) * suggestionsPerPage;
+                  const visibleSuggestions = cappedAvailableSuggestions.slice(startIdx, startIdx + suggestionsPerPage);
+                  const planLabel = selectedLang === 'EN' ? livePlanSpec.labelEn : livePlanSpec.labelEs;
+                  const maxVoyagerActiveLimit = livePlanSpec.maxActiveVoyagerLessons;
+                  const activeVoyagerCount = teacherAssignments.filter(
+                    (a) =>
+                      a.origin === 'voyager' &&
+                      a.status !== 'COMPLETED' &&
+                      a.status !== 'GRADED' &&
+                      (a.progressPercentage ?? 0) < 100
+                  ).length;
+                  const canAcceptByPlan = maxVoyagerActiveLimit > 0 && activeVoyagerCount < maxVoyagerActiveLimit;
 
-                      const selectedSuggestion = selectedSuggestionId
-                        ? cappedAvailableSuggestions.find((s) => s.id === selectedSuggestionId) || null
-                        : null;
+                  const selectedSuggestion = selectedSuggestionId
+                    ? cappedAvailableSuggestions.find((s) => s.id === selectedSuggestionId) || null
+                    : null;
 
-                      const handleAcceptSuggestedClass = async (sug: typeof voyagerAnalysisSuggestions[number]) => {
-                        if (!canAcceptByPlan || isAcceptingSuggestion) return;
-                        setIsAcceptingSuggestion(true);
-                        try {
-                          const created = await assignHomeworkToStudent({
-                            studentId: user.studentId || (user as any)?.id || 'STU-001',
-                            teacherName: 'USA Voyager',
-                            title: sug.title,
-                            description: sug.explanation,
-                            objective: sug.objective,
-                            category: sug.category,
-                            level: sug.level,
-                            estimatedMinutes: sug.estimatedMinutes,
-                            lessonId: sug.lessonId,
-                            dueDate: selectedLang === 'EN' ? 'Next Session' : 'Próxima Sesión',
-                            status: 'PENDING',
-                            progressPercentage: 0,
-                            origin: 'voyager',
-                          } as any);
+                  const handleAcceptSuggestedClass = async (sug: typeof voyagerAnalysisSuggestions[number]) => {
+                    if (!canAcceptByPlan || isAcceptingSuggestion) return;
+                    setIsAcceptingSuggestion(true);
+                    try {
+                      const created = await assignHomeworkToStudent({
+                        studentId: user.studentId || (user as any)?.id || 'STU-001',
+                        teacherName: 'USA Voyager',
+                        title: sug.title,
+                        description: sug.explanation,
+                        objective: sug.objective,
+                        category: sug.category,
+                        level: sug.level,
+                        estimatedMinutes: sug.estimatedMinutes,
+                        lessonId: sug.lessonId,
+                        dueDate: selectedLang === 'EN' ? 'Next Session' : 'Próxima Sesión',
+                        status: 'PENDING',
+                        progressPercentage: 0,
+                        origin: 'voyager',
+                      } as any);
 
-                          const newAssignment: UnifiedAssignment = {
-                            id: created.id,
-                            studentId: created.studentId,
-                            teacherName: 'USA Voyager',
-                            lessonId: sug.lessonId,
-                            title: sug.title,
-                            instructions: sug.explanation,
-                            objective: sug.objective,
-                            category: sug.category,
-                            level: sug.level,
-                            estimatedMinutes: sug.estimatedMinutes,
-                            assignedDate: new Date().toLocaleDateString(),
-                            dueDate: selectedLang === 'EN' ? 'Next Session' : 'Próxima Sesión',
-                            status: 'PENDING',
-                            progressPercentage: 0,
-                            isDemo: true,
-                            origin: 'voyager',
-                          };
-
-                          setTeacherAssignments((prev) =>
-                            prev.some((a) => a.lessonId === newAssignment.lessonId)
-                              ? prev
-                              : [newAssignment, ...prev]
-                          );
-                          if (typeof window !== 'undefined') {
-                            window.dispatchEvent(new Event('voyager_assignments_updated'));
-                          }
-                          emitVoyagerEcosystemEvent({
-                            kind: 'lesson_accepted',
-                            sourceCard: 'analysis_suggestions',
-                            lessonTitle: sug.title,
-                            plan: normalizedPlan,
-                            summaryEn: `Student accepted suggested lesson "${sug.title}" (${activeVoyagerCount + 1}/${maxVoyagerActiveLimit} active slots on ${livePlanSpec.labelEn} plan).`,
-                            summaryEs: `El estudiante aceptó la clase sugerida "${sug.title}" (${activeVoyagerCount + 1}/${maxVoyagerActiveLimit} espacios activos en plan ${livePlanSpec.labelEs}).`,
-                          });
-                          setAcceptedConfirmation({ title: sug.title, assignment: newAssignment });
-                          setSelectedSuggestionId(null);
-                        } finally {
-                          setIsAcceptingSuggestion(false);
-                        }
+                      const newAssignment: UnifiedAssignment = {
+                        id: created.id,
+                        studentId: created.studentId,
+                        teacherName: 'USA Voyager',
+                        lessonId: sug.lessonId,
+                        title: sug.title,
+                        instructions: sug.explanation,
+                        objective: sug.objective,
+                        category: sug.category,
+                        level: sug.level,
+                        estimatedMinutes: sug.estimatedMinutes,
+                        assignedDate: new Date().toLocaleDateString(),
+                        dueDate: selectedLang === 'EN' ? 'Next Session' : 'Próxima Sesión',
+                        status: 'PENDING',
+                        progressPercentage: 0,
+                        isDemo: true,
+                        origin: 'voyager',
                       };
 
-                      // 1. Inline confirmation banner after accepting a suggested class
-                      if (acceptedConfirmation) {
-                        return (
-                          <div className="p-1 sm:p-2 space-y-4 animate-fade-in text-left">
-                            <div className="flex items-center justify-start gap-2.5">
-                              <button
-                                type="button"
-                                onClick={() => setAcceptedConfirmation(null)}
-                                aria-label={selectedLang === 'EN' ? 'Back to suggestions' : 'Volver a sugerencias'}
-                                className="w-8 h-8 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0 outline-none focus:outline-none"
-                              >
-                                <ChevronLeft className="w-4 h-4 stroke-[2]" />
-                              </button>
-                              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-800 font-mono">
-                                {selectedLang === 'EN' ? 'Back to Suggestions' : 'Volver a Sugerencias'}
-                              </span>
-                            </div>
-
-                            <div className="flex items-start gap-3 pt-1">
-                              <CheckCircle2 className="w-6 h-6 text-[#059669] shrink-0 mt-0.5" />
-                              <div className="space-y-1.5">
-                                <h5 className="text-sm sm:text-base font-bold text-neutral-900 font-sans">
-                                  {selectedLang === 'EN' ? 'Class accepted and added to your Lessons' : 'Clase aceptada y agregada a tus Lecciones'}
-                                </h5>
-                                <p className="text-[11pt] font-normal text-neutral-700 font-sans leading-relaxed">
-                                  {selectedLang === 'EN'
-                                    ? `"${acceptedConfirmation.title}" is now available in your Lessons under Voyager (${activeVoyagerCount}/${maxVoyagerActiveLimit} active slots used on your ${planLabel} plan).`
-                                    : `"${acceptedConfirmation.title}" ya está disponible en tus Lecciones dentro de Voyager (${activeVoyagerCount}/${maxVoyagerActiveLimit} espacios activos usados en tu plan ${planLabel}).`}
-                                </p>
-                                <div className="flex flex-wrap items-center gap-2.5 pt-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const target = acceptedConfirmation.assignment;
-                                      setAcceptedConfirmation(null);
-                                      if (typeof onStartLesson === 'function') {
-                                        onStartLesson(target, target);
-                                      }
-                                    }}
-                                    className="h-9 px-5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wide transition-all active:scale-95 cursor-pointer inline-flex items-center gap-1.5 outline-none focus:outline-none"
-                                  >
-                                    <Play className="w-3.5 h-3.5 fill-current" />
-                                    <span>{selectedLang === 'EN' ? 'Practice Now' : 'Practicar Ahora'}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setAcceptedConfirmation(null)}
-                                    className="h-9 px-4 rounded-full bg-white hover:bg-neutral-100 text-neutral-900 text-xs font-semibold transition-colors cursor-pointer"
-                                  >
-                                    {selectedLang === 'EN' ? 'Explore More Suggestions' : 'Ver Más Sugerencias'}
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        );
+                      setTeacherAssignments((prev) =>
+                        prev.some((a) => a.lessonId === newAssignment.lessonId)
+                          ? prev
+                          : [newAssignment, ...prev]
+                      );
+                      if (typeof window !== 'undefined') {
+                        window.dispatchEvent(new Event('voyager_assignments_updated'));
                       }
+                      emitVoyagerEcosystemEvent({
+                        kind: 'lesson_accepted',
+                        sourceCard: 'analysis_suggestions',
+                        lessonTitle: sug.title,
+                        plan: normalizedPlan,
+                        summaryEn: `Student accepted suggested lesson "${sug.title}" (${activeVoyagerCount + 1}/${maxVoyagerActiveLimit} active slots on ${livePlanSpec.labelEn} plan).`,
+                        summaryEs: `El estudiante aceptó la clase sugerida "${sug.title}" (${activeVoyagerCount + 1}/${maxVoyagerActiveLimit} espacios activos en plan ${livePlanSpec.labelEs}).`,
+                      });
+                      setAcceptedConfirmation({ title: sug.title, assignment: newAssignment });
+                      setSelectedSuggestionId(null);
+                    } finally {
+                      setIsAcceptingSuggestion(false);
+                    }
+                  };
 
-                      // 2. Inline Detail View when a Suggested Class is clicked (UnifiedLessonDetailCard)
-                      if (selectedSuggestion) {
-                        const planUsageSummary =
-                          maxVoyagerActiveLimit === 0
-                            ? (selectedLang === 'EN'
-                                ? '0 suggested classes included'
-                                : '0 clases sugeridas incluidas')
-                            : (selectedLang === 'EN'
-                                ? `${activeVoyagerCount} of ${maxVoyagerActiveLimit} active classes`
-                                : `${activeVoyagerCount} de ${maxVoyagerActiveLimit} clases activas`);
-
-                        const scrollToMembershipPlans = () => {
-                          setSelectedSuggestionId(null);
-                          try {
-                            sessionStorage.setItem('voyager_pending_membership_tab', 'membership');
-                          } catch {
-                            // ignore
-                          }
-                          if (typeof window !== 'undefined') {
-                            window.location.hash = '#/membership';
-                            window.dispatchEvent(
-                              new CustomEvent('voyager:open-membership-tab', {
-                                detail: { tab: 'membership' },
-                              })
-                            );
-                          }
-                          onNavigateTab?.('membership');
-                        };
-
-                        const uniqueSuggestionImages = resolveUniqueLessonIllustrationUrls(
-                          voyagerAnalysisSuggestions.map((s) => ({
-                            id: s.id,
-                            lessonId: s.lessonId,
-                            title: s.title,
-                            category: s.category,
-                          }))
-                        );
-
-                        return (
-                          <UnifiedLessonDetailCard
-                            selectedLang={selectedLang}
-                            backLabel={selectedLang === 'EN' ? 'Back to Suggestions' : 'Volver a Sugerencias'}
-                            onBack={() => {
-                              handleStopVoiceExplanation();
-                              setSelectedSuggestionId(null);
-                            }}
-                            lessonId={selectedSuggestion.lessonId}
-                            imageUrl={uniqueSuggestionImages[selectedSuggestion.id]}
-                            title={selectedSuggestion.title}
-                            level={selectedSuggestion.level}
-                            category={selectedSuggestion.category}
-                            estimatedMinutes={selectedSuggestion.estimatedMinutes}
-                            description={selectedSuggestion.explanation}
-                            objective={selectedSuggestion.objective}
-                            whyHeading={selectedLang === 'EN' ? 'Why Voyager Suggests This Class' : 'Por Qué te Sugerimos Esta Clase'}
-                            whyText={selectedSuggestion.whySuggested}
-                            whyExtraNote={
-                              canAcceptByPlan
-                                ? (selectedLang === 'EN'
-                                    ? 'Suggested classes are not added automatically. Click Accept Class to add this lesson to your active Voyager lessons.'
-                                    : 'Las clases sugeridas no se agregan automáticamente. Haz clic en Aceptar Clase para sumarla a tus lecciones activas de Voyager.')
-                                : undefined
-                            }
-                            circleGraphs={selectedSuggestion.circleGraphs as any}
-                            planSpec={livePlanSpec}
-                            planUsageSummary={planUsageSummary}
-                            isAudioPlaying={isLessonIntroSpeaking}
-                            onReplayAudio={() =>
-                              handleTriggerLessonIntro({
-                                id: selectedSuggestion.lessonId,
-                                title: selectedSuggestion.title,
-                                subtitle: selectedSuggestion.explanation,
-                                objective: selectedSuggestion.objective,
-                                category: selectedSuggestion.category,
-                                level: selectedSuggestion.level,
-                                estimatedMinutes: selectedSuggestion.estimatedMinutes,
-                              })
-                            }
-                            onStopAudio={handleStopVoiceExplanation}
-                            onAskVoyager={onAskVoyager}
-                            planBlockedNotice={
-                              !canAcceptByPlan
-                                ? {
-                                    disabledActionLabel: selectedLang === 'EN' ? 'Accept Class' : 'Aceptar Clase',
-                                    onViewPlans: scrollToMembershipPlans,
-                                    message:
-                                      maxVoyagerActiveLimit === 0
-                                        ? (selectedLang === 'EN'
-                                            ? `Your Free membership plan does not allow adding suggested classes. Suggested classes are never added automatically—upgrade to Basic (up to ${getMembershipPlanSpec('BASIC').maxActiveVoyagerLessons} active) or Pro (up to ${getMembershipPlanSpec('PRO').maxActiveVoyagerLessons} active) to accept this class.`
-                                            : `Tu plan de membresía Gratis no permite agregar clases sugeridas. Las clases sugeridas no se agregan automáticamente; actualiza a Básico (hasta ${getMembershipPlanSpec('BASIC').maxActiveVoyagerLessons} activas) o Pro (hasta ${getMembershipPlanSpec('PRO').maxActiveVoyagerLessons} activas) para aceptar esta clase.`)
-                                        : (selectedLang === 'EN'
-                                            ? `You have reached the active limit of your ${planLabel} plan (${activeVoyagerCount}/${maxVoyagerActiveLimit} active Voyager classes). Complete an active class or upgrade your plan before accepting a new suggestion.`
-                                            : `Has alcanzado el límite activo de tu plan ${planLabel} (${activeVoyagerCount}/${maxVoyagerActiveLimit} clases activas de Voyager). Completa una clase activa o mejora tu plan antes de aceptar una nueva sugerencia.`),
-                                  }
-                                : undefined
-                            }
-                            actions={
-                              canAcceptByPlan ? (
-                                <div className="flex flex-wrap items-center gap-2.5">
-                                  <button
-                                    type="button"
-                                    disabled={isAcceptingSuggestion}
-                                    onClick={() => handleAcceptSuggestedClass(selectedSuggestion)}
-                                    className="h-9 px-5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wide transition-all active:scale-95 cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5 outline-none focus:outline-none"
-                                  >
-                                    <Check className="w-4 h-4 stroke-[2.5]" />
-                                    <span>
-                                      {isAcceptingSuggestion
-                                        ? (selectedLang === 'EN' ? 'Adding...' : 'Agregando...')
-                                        : (selectedLang === 'EN' ? 'Accept Class' : 'Aceptar Clase')}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      handleStopVoiceExplanation();
-                                      setSelectedSuggestionId(null);
-                                    }}
-                                    className="h-9 px-4 rounded-full bg-white hover:bg-neutral-100 text-neutral-900 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center justify-center"
-                                  >
-                                    {selectedLang === 'EN' ? 'Cancel' : 'Cancelar'}
-                                  </button>
-                                </div>
-                              ) : undefined
-                            }
-                            pagination={(() => {
-                              const currentIdx = cappedAvailableSuggestions.findIndex((s) => s.id === selectedSuggestion.id);
-                              if (currentIdx < 0 || cappedAvailableSuggestions.length <= 1) return undefined;
-                              const openSug = (target: typeof cappedAvailableSuggestions[number]) => {
-                                setSelectedSuggestionId(target.id);
-                                handleTriggerLessonIntro({
-                                  id: target.lessonId,
-                                  title: target.title,
-                                  subtitle: target.explanation,
-                                  objective: target.objective,
-                                  category: target.category,
-                                  level: target.level,
-                                  estimatedMinutes: target.estimatedMinutes,
-                                });
-                              };
-                              return {
-                                currentIndex: currentIdx,
-                                total: cappedAvailableSuggestions.length,
-                                onPrev: () => {
-                                  const prev = cappedAvailableSuggestions[Math.max(0, currentIdx - 1)];
-                                  if (prev) openSug(prev);
-                                },
-                                onNext: () => {
-                                  const next = cappedAvailableSuggestions[Math.min(cappedAvailableSuggestions.length - 1, currentIdx + 1)];
-                                  if (next) openSug(next);
-                                },
-                                onSelectIndex: (dotIdx) => {
-                                  const target = cappedAvailableSuggestions[dotIdx];
-                                  if (target) openSug(target);
-                                },
-                              };
-                            })()}
-                          />
-                        );
-                      }
-
-                      // 3. Default Suggestions Grid (3 unique cards per page — click to review & accept)
+                  const suggestionsTabNode = (() => {
+                    if (acceptedConfirmation) {
                       return (
                         <div className="p-1 sm:p-2 space-y-4 animate-fade-in text-left">
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-3">
-                              <h4 className="text-sm sm:text-[15.5px] font-bold tracking-wider text-neutral-900 font-mono uppercase">
+                          <div className="flex items-center justify-start gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setAcceptedConfirmation(null)}
+                              aria-label={selectedLang === 'EN' ? 'Back to suggestions' : 'Volver a sugerencias'}
+                              className="w-8 h-8 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0 outline-none focus:outline-none"
+                            >
+                              <ChevronLeft className="w-4 h-4 stroke-[2]" />
+                            </button>
+                            <span className="text-xs font-semibold uppercase tracking-wider text-neutral-800 font-mono">
+                              {selectedLang === 'EN' ? 'Back to Suggestions' : 'Volver a Sugerencias'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-start gap-3 pt-1">
+                            <CheckCircle2 className="w-6 h-6 text-[#059669] shrink-0 mt-0.5" />
+                            <div className="space-y-1.5">
+                              <h5 className="text-sm sm:text-base font-bold text-neutral-900 font-sans">
+                                {selectedLang === 'EN' ? 'Class accepted and added to your Lessons' : 'Clase aceptada y agregada a tus Lecciones'}
+                              </h5>
+                              <p className="text-[11pt] font-normal text-neutral-700 font-sans leading-relaxed">
+                                {selectedLang === 'EN'
+                                  ? `"${acceptedConfirmation.title}" is now available in your Lessons under Voyager (${activeVoyagerCount}/${maxVoyagerActiveLimit} active slots used on your ${planLabel} plan).`
+                                  : `"${acceptedConfirmation.title}" ya está disponible en tus Lecciones dentro de Voyager (${activeVoyagerCount}/${maxVoyagerActiveLimit} espacios activos usados en tu plan ${planLabel}).`}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2.5 pt-2">
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    handleStopVoiceExplanation();
-                                    const prompt = selectedLang === 'EN'
-                                      ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
+                                    const target = acceptedConfirmation.assignment;
+                                    setAcceptedConfirmation(null);
+                                    if (typeof onStartLesson === 'function') {
+                                      onStartLesson(target, target);
+                                    }
+                                  }}
+                                  className="h-9 px-5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wide transition-all active:scale-95 cursor-pointer inline-flex items-center gap-1.5 outline-none focus:outline-none"
+                                >
+                                  <Play className="w-3.5 h-3.5 fill-current" />
+                                  <span>{selectedLang === 'EN' ? 'Practice Now' : 'Practicar Ahora'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setAcceptedConfirmation(null)}
+                                  className="h-9 px-4 rounded-full bg-white hover:bg-neutral-100 text-neutral-900 text-xs font-semibold transition-colors cursor-pointer"
+                                >
+                                  {selectedLang === 'EN' ? 'Explore More Suggestions' : 'Ver Más Sugerencias'}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    if (selectedSuggestion) {
+                      const planUsageSummary =
+                        maxVoyagerActiveLimit === 0
+                          ? (selectedLang === 'EN'
+                              ? '0 suggested classes included'
+                              : '0 clases sugeridas incluidas')
+                          : (selectedLang === 'EN'
+                              ? `${activeVoyagerCount} of ${maxVoyagerActiveLimit} active classes`
+                              : `${activeVoyagerCount} de ${maxVoyagerActiveLimit} clases activas`);
+
+                      const scrollToMembershipPlans = () => {
+                        setSelectedSuggestionId(null);
+                        try {
+                          sessionStorage.setItem('voyager_pending_membership_tab', 'membership');
+                        } catch {
+                          // ignore
+                        }
+                        if (typeof window !== 'undefined') {
+                          window.location.hash = '#/membership';
+                          window.dispatchEvent(
+                            new CustomEvent('voyager:open-membership-tab', {
+                              detail: { tab: 'membership' },
+                            })
+                          );
+                        }
+                        onNavigateTab?.('membership');
+                      };
+
+                      const uniqueSuggestionImages = resolveUniqueLessonIllustrationUrls(
+                        voyagerAnalysisSuggestions.map((s) => ({
+                          id: s.id,
+                          lessonId: s.lessonId,
+                          title: s.title,
+                          category: s.category,
+                        }))
+                      );
+
+                      return (
+                        <UnifiedLessonDetailCard
+                          selectedLang={selectedLang}
+                          backLabel={selectedLang === 'EN' ? 'Back to Suggestions' : 'Volver a Sugerencias'}
+                          onBack={() => {
+                            handleStopVoiceExplanation();
+                            setSelectedSuggestionId(null);
+                          }}
+                          lessonId={selectedSuggestion.lessonId}
+                          imageUrl={uniqueSuggestionImages[selectedSuggestion.id]}
+                          title={selectedSuggestion.title}
+                          level={selectedSuggestion.level}
+                          category={selectedSuggestion.category}
+                          estimatedMinutes={selectedSuggestion.estimatedMinutes}
+                          description={selectedSuggestion.explanation}
+                          objective={selectedSuggestion.objective}
+                          whyHeading={selectedLang === 'EN' ? 'Why Voyager Suggests This Class' : 'Por Qué te Sugerimos Esta Clase'}
+                          whyText={selectedSuggestion.whySuggested}
+                          whyExtraNote={
+                            canAcceptByPlan
+                              ? (selectedLang === 'EN'
+                                  ? 'Suggested classes are not added automatically. Click Accept Class to add this lesson to your active Voyager lessons.'
+                                  : 'Las clases sugeridas no se agregan automáticamente. Haz clic en Aceptar Clase para sumarla a tus lecciones activas de Voyager.')
+                              : undefined
+                          }
+                          circleGraphs={selectedSuggestion.circleGraphs as any}
+                          planSpec={livePlanSpec}
+                          planUsageSummary={planUsageSummary}
+                          isAudioPlaying={isLessonIntroSpeaking}
+                          onReplayAudio={() =>
+                            handleTriggerLessonIntro({
+                              id: selectedSuggestion.lessonId,
+                              title: selectedSuggestion.title,
+                              subtitle: selectedSuggestion.explanation,
+                              objective: selectedSuggestion.objective,
+                              category: selectedSuggestion.category,
+                              level: selectedSuggestion.level,
+                              estimatedMinutes: selectedSuggestion.estimatedMinutes,
+                            })
+                          }
+                          onStopAudio={handleStopVoiceExplanation}
+                          onAskVoyager={onAskVoyager}
+                          planBlockedNotice={
+                            !canAcceptByPlan
+                              ? {
+                                  disabledActionLabel: selectedLang === 'EN' ? 'Accept Class' : 'Aceptar Clase',
+                                  onViewPlans: scrollToMembershipPlans,
+                                  message:
+                                    maxVoyagerActiveLimit === 0
+                                      ? (selectedLang === 'EN'
+                                          ? `Your Free membership plan does not allow adding suggested classes. Suggested classes are never added automatically—upgrade to Basic (up to ${getMembershipPlanSpec('BASIC').maxActiveVoyagerLessons} active) or Pro (up to ${getMembershipPlanSpec('PRO').maxActiveVoyagerLessons} active) to accept this class.`
+                                          : `Tu plan de membresía Gratis no permite agregar clases sugeridas. Las clases sugeridas no se agregan automáticamente; actualiza a Básico (hasta ${getMembershipPlanSpec('BASIC').maxActiveVoyagerLessons} activas) o Pro (hasta ${getMembershipPlanSpec('PRO').maxActiveVoyagerLessons} activas) para aceptar esta clase.`)
+                                      : (selectedLang === 'EN'
+                                          ? `You have reached the active limit of your ${planLabel} plan (${activeVoyagerCount}/${maxVoyagerActiveLimit} active Voyager classes). Complete an active class or upgrade your plan before accepting a new suggestion.`
+                                          : `Has alcanzado el límite activo de tu plan ${planLabel} (${activeVoyagerCount}/${maxVoyagerActiveLimit} clases activas de Voyager). Completa una clase activa o mejora tu plan antes de aceptar una nueva sugerencia.`),
+                                }
+                              : undefined
+                          }
+                          actions={
+                            canAcceptByPlan ? (
+                              <div className="flex flex-wrap items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  disabled={isAcceptingSuggestion}
+                                  onClick={() => handleAcceptSuggestedClass(selectedSuggestion)}
+                                  className="h-9 px-5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wide transition-all active:scale-95 cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5 outline-none focus:outline-none"
+                                >
+                                  <Check className="w-4 h-4 stroke-[2.5]" />
+                                  <span>
+                                    {isAcceptingSuggestion
+                                      ? (selectedLang === 'EN' ? 'Adding...' : 'Agregando...')
+                                      : (selectedLang === 'EN' ? 'Accept Class' : 'Aceptar Clase')}
+                                  </span>
+                                </button>
+                              </div>
+                            ) : undefined
+                          }
+                          pagination={(() => {
+                            const currentIdx = cappedAvailableSuggestions.findIndex((s) => s.id === selectedSuggestion.id);
+                            if (currentIdx < 0 || cappedAvailableSuggestions.length <= 1) return undefined;
+                            const openSug = (target: typeof cappedAvailableSuggestions[number]) => {
+                              setSelectedSuggestionId(target.id);
+                              handleTriggerLessonIntro({
+                                id: target.lessonId,
+                                title: target.title,
+                                subtitle: target.explanation,
+                                objective: target.objective,
+                                category: target.category,
+                                level: target.level,
+                                estimatedMinutes: target.estimatedMinutes,
+                              });
+                            };
+                            return {
+                              currentIndex: currentIdx,
+                              total: cappedAvailableSuggestions.length,
+                              onPrev: () => {
+                                const prev = cappedAvailableSuggestions[Math.max(0, currentIdx - 1)];
+                                if (prev) openSug(prev);
+                              },
+                              onNext: () => {
+                                const next = cappedAvailableSuggestions[Math.min(cappedAvailableSuggestions.length - 1, currentIdx + 1)];
+                                if (next) openSug(next);
+                              },
+                              onSelectIndex: (dotIdx) => {
+                                const target = cappedAvailableSuggestions[dotIdx];
+                                if (target) openSug(target);
+                              },
+                            };
+                          })()}
+                        />
+                      );
+                    }
+
+                    return (
+                      <div className="space-y-4 animate-fade-in text-left">
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-3">
+                            <h4 className="text-sm sm:text-[15.5px] font-bold tracking-wider text-neutral-900 font-mono uppercase">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleStopVoiceExplanation();
+                                  const prompt = selectedLang === 'EN'
+                                    ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
 As USA Voyager, speak directly and warmly to the student in English using your official Voyager voice.
 The student clicked the voice icon next to "Suggested Classes" in the Suggestions tab.
 In 2 to 3 concise, encouraging sentences, explain how Voyager recommends these personalized classes based on their current lesson analysis, that clicking any card shows its English level and why it fits them, and that suggested classes are never added automatically until they choose to accept them according to their ${planLabel} plan (${activeVoyagerCount} of ${maxVoyagerActiveLimit} active Voyager classes used).
 MANDATORY: Speak aloud in your official Voyager voice only.`
-                                      : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
+                                    : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
 Como USA Voyager, habla directamente y con calidez al estudiante en español usando tu voz oficial de Voyager.
 El estudiante hizo clic en el ícono de voz junto a "Clases Sugeridas" en la pestaña Sugerencias.
 En 2 a 3 oraciones claras y motivadoras, explica cómo Voyager recomienda estas clases personalizadas a partir de su análisis de lecciones actual, que al hacer clic en cualquier tarjeta puede ver el nivel de inglés y la explicación, y que las clases sugeridas no se agregan automáticamente hasta que decida aceptarlas según su plan ${planLabel} (${activeVoyagerCount} de ${maxVoyagerActiveLimit} clases activas de Voyager en uso).
 OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
-                                    onAskVoyager(prompt);
-                                  }}
-                                  title={selectedLang === 'EN' ? 'Click to hear Voyager explain Suggested Classes' : 'Haz clic para escuchar a Voyager explicar Clases Sugeridas'}
-                                  aria-label={selectedLang === 'EN' ? 'Click to hear Voyager explain Suggested Classes' : 'Haz clic para escuchar a Voyager explicar Clases Sugeridas'}
-                                  className="group inline-flex items-center gap-2 text-left uppercase tracking-wider cursor-pointer transition-colors hover:text-blue-600 outline-none focus:outline-none"
-                                >
-                                  <Volume2 className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 text-current" />
-                                  <span>{selectedLang === 'EN' ? 'Suggested Classes' : 'Clases Sugeridas'}</span>
-                                </button>
-                              </h4>
+                                  onAskVoyager(prompt);
+                                }}
+                                title={selectedLang === 'EN' ? 'Click to hear Voyager explain Suggested Classes' : 'Haz clic para escuchar a Voyager explicar Clases Sugeridas'}
+                                aria-label={selectedLang === 'EN' ? 'Click to hear Voyager explain Suggested Classes' : 'Haz clic para escuchar a Voyager explicar Clases Sugeridas'}
+                                className="group inline-flex items-center gap-2 text-left uppercase tracking-wider cursor-pointer transition-colors hover:text-blue-600 outline-none focus:outline-none"
+                              >
+                                <Volume2 className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 text-current" />
+                                <span>{selectedLang === 'EN' ? 'Suggested Classes' : 'Clases Sugeridas'}</span>
+                              </button>
+                            </h4>
 
-                              {/* Add more suggested lessons (+) — Paid plans (Basic / Pro) only */}
-                              {canAddMoreSuggestions && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const nextCap = Math.min(MAX_SUGGESTED_CLASSES, visibleSuggestionsCap + suggestionsPerPage);
-                                    const nextAvailableCount = voyagerAnalysisSuggestions
-                                      .slice(0, nextCap)
-                                      .filter((s) => !s.isAccepted).length;
-                                    const targetPage = Math.max(1, Math.ceil(nextAvailableCount / suggestionsPerPage));
-                                    setVisibleSuggestionsCap(nextCap);
-                                    setSuggestionsPage(targetPage);
-                                  }}
-                                  title={
-                                    selectedLang === 'EN'
-                                      ? `Add more suggested lessons (${unlockedCap}/12 max)`
-                                      : `Agregar más clases sugeridas (${unlockedCap}/12 máx.)`
-                                  }
-                                  aria-label={
-                                    selectedLang === 'EN'
-                                      ? 'Add more suggested lessons'
-                                      : 'Agregar más clases sugeridas'
-                                  }
-                                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0 outline-none focus:outline-none"
-                                >
-                                  <Plus className="w-4 h-4 stroke-[2.4]" />
-                                </button>
-                              )}
-                            </div>
-
-                            <p className="text-[11pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left">
-                              {selectedLang === 'EN'
-                                ? 'Based on your current analysis, Voyager recommends these lessons. Click any class to review its English level, explanation, and choose whether to accept it according to your membership plan.'
-                                : 'Según tu análisis actual, Voyager sugiere estas clases. Haz clic en cualquiera para ver su nivel de inglés, explicación y decidir si deseas aceptarla según tu plan de membresía.'}
-                            </p>
+                            {canAddMoreSuggestions && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextCap = Math.min(MAX_SUGGESTED_CLASSES, visibleSuggestionsCap + suggestionsPerPage);
+                                  const nextAvailableCount = voyagerAnalysisSuggestions
+                                    .slice(0, nextCap)
+                                    .filter((s) => !s.isAccepted).length;
+                                  const targetPage = Math.max(1, Math.ceil(nextAvailableCount / suggestionsPerPage));
+                                  setVisibleSuggestionsCap(nextCap);
+                                  setSuggestionsPage(targetPage);
+                                }}
+                                title={
+                                  selectedLang === 'EN'
+                                    ? `Add more suggested lessons (${unlockedCap}/12 max)`
+                                    : `Agregar más clases sugeridas (${unlockedCap}/12 máx.)`
+                                }
+                                aria-label={
+                                  selectedLang === 'EN'
+                                    ? 'Add more suggested lessons'
+                                    : 'Agregar más clases sugeridas'
+                                }
+                                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0 outline-none focus:outline-none"
+                              >
+                                <Plus className="w-4 h-4 stroke-[2.4]" />
+                              </button>
+                            )}
                           </div>
 
-                          {visibleSuggestions.length > 0 ? (() => {
-                            const uniqueSuggestionImages = resolveUniqueLessonIllustrationUrls(
-                              voyagerAnalysisSuggestions.map((s) => ({
-                                id: s.id,
-                                lessonId: s.lessonId,
-                                title: s.title,
-                                category: s.category,
-                              }))
-                            );
-                            return (
+                          <p className="text-[11pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left">
+                            {selectedLang === 'EN'
+                              ? 'Based on your current analysis, Voyager recommends these lessons. Click any class to review its English level, explanation, and choose whether to accept it according to your membership plan.'
+                              : 'Según tu análisis actual, Voyager sugiere estas clases. Haz clic en cualquiera para ver su nivel de inglés, explicación y decidir si deseas aceptarla según tu plan de membresía.'}
+                          </p>
+                        </div>
+
+                        {visibleSuggestions.length > 0 ? (() => {
+                          const uniqueSuggestionImages = resolveUniqueLessonIllustrationUrls(
+                            voyagerAnalysisSuggestions.map((s) => ({
+                              id: s.id,
+                              lessonId: s.lessonId,
+                              title: s.title,
+                              category: s.category,
+                            }))
+                          );
+                          return (
                             <div className="w-full rounded-2xl bg-white p-4 sm:p-5">
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 w-full">
-                              {visibleSuggestions.map((rec) => {
-                                return (
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 w-full">
+                                {visibleSuggestions.map((rec) => (
                                   <button
                                     key={rec.id}
                                     type="button"
@@ -5880,7 +6070,6 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                     }
                                     className="group flex flex-col justify-start text-left cursor-pointer focus:outline-none"
                                   >
-                                    {/* Square Focused Vintage Americana Thumbnail (guaranteed unique) */}
                                     <div className="relative w-full aspect-square rounded-2xl overflow-hidden shrink-0">
                                       <LessonClassIcon
                                         lessonId={rec.lessonId}
@@ -5890,116 +6079,113 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                         className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                                       />
                                     </div>
-
-                                    {/* Clean Teaser Metadata (No progress report — moves to Voyager Lessons once accepted) */}
                                     <div className="mt-2.5 text-left w-full">
                                       <h5 className="text-[10pt] sm:text-[11.5pt] font-semibold text-neutral-900 font-sans tracking-tight leading-snug group-hover:text-blue-600 transition-colors line-clamp-2 text-left">
                                         {rec.title}
                                       </h5>
-
                                       <div className="mt-1 flex items-center justify-start gap-1.5 text-[9.25pt] font-normal text-neutral-700 font-sans leading-none">
                                         <span>{selectedLang === 'EN' ? `Level ${rec.level}` : `Nivel ${rec.level}`}</span>
                                         <span className="text-neutral-400">·</span>
                                         <span>{rec.estimatedMinutes} min</span>
                                       </div>
-
                                       <p className="text-[11pt] sm:text-[11.4pt] text-black font-sans font-normal leading-tight text-left line-clamp-3 mt-1.5">
                                         {rec.explanation}
                                       </p>
                                     </div>
                                   </button>
-                                );
-                              })}
+                                ))}
+                              </div>
                             </div>
-                            </div>
-                            );
-                          })() : (
-                            <div className="py-6 text-left space-y-3">
-                              <p className="text-[10pt] sm:text-[11.5pt] font-normal text-neutral-700 font-sans">
-                                {canAddMoreSuggestions
-                                  ? (selectedLang === 'EN'
-                                      ? 'You have accepted all currently shown suggestions. Load more Voyager suggestions below (up to 12 total).'
-                                      : 'Ya aceptaste todas las sugerencias mostradas. Agrega más sugerencias de Voyager abajo (hasta 12 en total).')
-                                  : (selectedLang === 'EN'
-                                      ? 'You have already accepted all available Voyager suggestions (max 12). Complete your active lessons to unlock new personalized recommendations.'
-                                      : 'Ya aceptaste todas las sugerencias disponibles de Voyager (máx. 12). Completa tus lecciones activas para recibir nuevas recomendaciones personalizadas.')}
-                              </p>
-                              {canAddMoreSuggestions && (
+                          );
+                        })() : (
+                          <div className="py-6 text-left space-y-3">
+                            <p className="text-[10pt] sm:text-[11.5pt] font-normal text-neutral-700 font-sans">
+                              {canAddMoreSuggestions
+                                ? (selectedLang === 'EN'
+                                    ? 'You have accepted all currently shown suggestions. Load more Voyager suggestions below (up to 12 total).'
+                                    : 'Ya aceptaste todas las sugerencias mostradas. Agrega más sugerencias de Voyager abajo (hasta 12 en total).')
+                                : (selectedLang === 'EN'
+                                    ? 'You have already accepted all available Voyager suggestions (max 12). Complete your active lessons to unlock new personalized recommendations.'
+                                    : 'Ya aceptaste todas las sugerencias disponibles de Voyager (máx. 12). Completa tus lecciones activas para recibir nuevas recomendaciones personalizadas.')}
+                            </p>
+                            {canAddMoreSuggestions && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextCap = Math.min(MAX_SUGGESTED_CLASSES, visibleSuggestionsCap + suggestionsPerPage);
+                                  setVisibleSuggestionsCap(nextCap);
+                                  setSuggestionsPage(1);
+                                }}
+                                className="h-9 px-4 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white text-xs font-semibold transition-colors active:scale-95 cursor-pointer inline-flex items-center gap-1.5 outline-none focus:outline-none"
+                              >
+                                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                                <span>{selectedLang === 'EN' ? 'More suggestions' : 'Más sugerencias'}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {visibleSuggestions.length > 0 && totalSuggestionsPages > 1 && (
+                          <div className="mt-5 grid grid-cols-[1fr_auto_1fr] items-center gap-3 w-full">
+                            <div className="flex items-center gap-2 shrink-0 justify-self-start">
+                              {currentSuggestionsPage > 1 && (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    const nextCap = Math.min(MAX_SUGGESTED_CLASSES, visibleSuggestionsCap + suggestionsPerPage);
-                                    setVisibleSuggestionsCap(nextCap);
-                                    setSuggestionsPage(1);
-                                  }}
-                                  className="h-9 px-4 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white text-xs font-semibold transition-colors active:scale-95 cursor-pointer inline-flex items-center gap-1.5 outline-none focus:outline-none"
+                                  onClick={() => setSuggestionsPage(p => Math.max(1, Math.min(p, totalSuggestionsPages) - 1))}
+                                  aria-label={selectedLang === 'EN' ? 'Previous suggestions' : 'Sugerencias anteriores'}
+                                  title={selectedLang === 'EN' ? 'Previous suggestions' : 'Sugerencias anteriores'}
+                                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
                                 >
-                                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                                  <span>{selectedLang === 'EN' ? 'More suggestions' : 'Más sugerencias'}</span>
+                                  <ChevronLeft className="w-4 h-4 stroke-[2]" />
+                                </button>
+                              )}
+                              {currentSuggestionsPage < totalSuggestionsPages && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSuggestionsPage(p => Math.min(totalSuggestionsPages, Math.min(p, totalSuggestionsPages) + 1))}
+                                  aria-label={selectedLang === 'EN' ? 'Next suggestions' : 'Siguientes sugerencias'}
+                                  title={selectedLang === 'EN' ? 'Next suggestions' : 'Siguientes sugerencias'}
+                                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
+                                >
+                                  <ChevronRight className="w-4 h-4 stroke-[2]" />
                                 </button>
                               )}
                             </div>
-                          )}
 
-                          {/* Bottom Pagination (Only shown when more than 1 page) */}
-                          {visibleSuggestions.length > 0 && totalSuggestionsPages > 1 && (
-                            <div className="mt-5 grid grid-cols-[1fr_auto_1fr] items-center gap-3 w-full">
-                              <div className="flex items-center gap-2 shrink-0 justify-self-start">
-                                {currentSuggestionsPage > 1 && (
+                            <div
+                              className="flex items-center justify-center gap-2 justify-self-center"
+                              role="tablist"
+                              aria-label={selectedLang === 'EN' ? 'Suggestion pages' : 'Páginas de sugerencias'}
+                            >
+                              {Array.from({ length: totalSuggestionsPages }, (_, idx) => {
+                                const pageNum = idx + 1;
+                                const isActivePage = pageNum === currentSuggestionsPage;
+                                return (
                                   <button
+                                    key={pageNum}
                                     type="button"
-                                    onClick={() => setSuggestionsPage(p => Math.max(1, Math.min(p, totalSuggestionsPages) - 1))}
-                                    aria-label={selectedLang === 'EN' ? 'Previous suggestions' : 'Sugerencias anteriores'}
-                                    title={selectedLang === 'EN' ? 'Previous suggestions' : 'Sugerencias anteriores'}
-                                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
-                                  >
-                                    <ChevronLeft className="w-4 h-4 stroke-[2]" />
-                                  </button>
-                                )}
-                                {currentSuggestionsPage < totalSuggestionsPages && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setSuggestionsPage(p => Math.min(totalSuggestionsPages, Math.min(p, totalSuggestionsPages) + 1))}
-                                    aria-label={selectedLang === 'EN' ? 'Next suggestions' : 'Siguientes sugerencias'}
-                                    title={selectedLang === 'EN' ? 'Next suggestions' : 'Siguientes sugerencias'}
-                                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer outline-none focus:outline-none"
-                                  >
-                                    <ChevronRight className="w-4 h-4 stroke-[2]" />
-                                  </button>
-                                )}
-                              </div>
-
-                              <div
-                                className="flex items-center justify-center gap-2 justify-self-center"
-                                role="tablist"
-                                aria-label={selectedLang === 'EN' ? 'Suggestion pages' : 'Páginas de sugerencias'}
-                              >
-                                {Array.from({ length: totalSuggestionsPages }, (_, idx) => {
-                                  const pageNum = idx + 1;
-                                  const isActivePage = pageNum === currentSuggestionsPage;
-                                  return (
-                                    <button
-                                      key={pageNum}
-                                      type="button"
-                                      onClick={() => setSuggestionsPage(pageNum)}
-                                      aria-label={selectedLang === 'EN' ? `Go to page ${pageNum}` : `Ir a la página ${pageNum}`}
-                                      aria-current={isActivePage ? 'page' : undefined}
-                                      className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
-                                        isActivePage
-                                          ? 'bg-blue-600'
-                                          : 'bg-white hover:bg-blue-600/40'
-                                      }`}
-                                    />
-                                  );
-                                })}
-                              </div>
-
-                              <div aria-hidden="true" />
+                                    onClick={() => setSuggestionsPage(pageNum)}
+                                    aria-label={selectedLang === 'EN' ? `Go to page ${pageNum}` : `Ir a la página ${pageNum}`}
+                                    aria-current={isActivePage ? 'page' : undefined}
+                                    className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
+                                      isActivePage
+                                        ? 'bg-blue-600'
+                                        : 'bg-white hover:bg-blue-600/40'
+                                    }`}
+                                  />
+                                );
+                              })}
                             </div>
-                          )}
-                        </div>
-                      );
-                    })()}
+
+                            <div aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })();
+
+                  return suggestionsTabNode;
+                })()}
                   </div>
                 </div>
 
@@ -6024,14 +6210,13 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                         <span>{selectedLang === 'EN' ? 'Lessons' : 'Lecciones'}</span>
                       </button>
                     </h3>
-                    <p className={`mt-1 text-[12pt] font-semibold not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
+                    <p className={`mt-1 text-[12pt] font-normal not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
                       {selectedLang === 'EN'
                         ? 'Explore your assigned, in-progress, and completed lessons, and click any card to practice directly with Voyager.'
                         : 'Explora tus lecciones asignadas, en proceso y completadas, y haz clic en cualquier tarjeta para practicar con Voyager.'}
                     </p>
                   </div>
 
-                  {/* 🌟 Lesson Progress Tabs Section (Calendar-style folder tabs with horizontal progress bars) */}
                   <div id="voyager-lessons-section" className="pt-[1.5em] scroll-mt-6 rounded-[24px] overflow-visible">
                     <RecommendedProLessonsCarousel
                       user={user}
@@ -6068,32 +6253,57 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                   </div>
                 </div>
 
-                {/* Calendar Section */}
+                {/* Calendar Section — Maximize toggle placed outside index card at top-right */}
                 <div className="w-full min-w-0 pt-[3em] space-y-1">
-                  <div className="text-left">
-                    <h3 className={`text-sm sm:text-[15.5px] font-bold tracking-wider ${isDarkMode ? 'text-slate-100' : 'text-neutral-900'} font-sans uppercase text-left`}>
-                      <button
-                        type="button"
-                        onClick={() => handleExplainIndexCard('calendar')}
-                        title={selectedLang === 'EN' ? 'Click to hear Voyager explain Calendar' : 'Haz clic para escuchar a Voyager explicar Calendario'}
-                        aria-label={selectedLang === 'EN' ? 'Click to hear Voyager explain Calendar' : 'Haz clic para escuchar a Voyager explicar Calendario'}
-                        className={`group inline-flex items-center gap-2 text-left uppercase tracking-wider cursor-pointer transition-colors hover:text-blue-600 outline-none focus:outline-none ${
-                          explainingSection === 'calendar' ? 'text-blue-600' : ''
-                        }`}
-                      >
-                        <Volume2
-                          className={`w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 ${
-                            explainingSection === 'calendar' ? 'text-blue-600 animate-pulse' : 'text-current'
+                  <div className="flex items-start justify-between gap-3 text-left">
+                    <div className="min-w-0 flex-1">
+                      <h3 className={`text-sm sm:text-[15.5px] font-bold tracking-wider ${isDarkMode ? 'text-slate-100' : 'text-neutral-900'} font-sans uppercase text-left`}>
+                        <button
+                          type="button"
+                          onClick={() => handleExplainIndexCard('calendar')}
+                          title={selectedLang === 'EN' ? 'Click to hear Voyager explain Calendar' : 'Haz clic para escuchar a Voyager explicar Calendario'}
+                          aria-label={selectedLang === 'EN' ? 'Click to hear Voyager explain Calendar' : 'Haz clic para escuchar a Voyager explicar Calendario'}
+                          className={`group inline-flex items-center gap-2 text-left uppercase tracking-wider cursor-pointer transition-colors hover:text-blue-600 outline-none focus:outline-none ${
+                            explainingSection === 'calendar' ? 'text-blue-600' : ''
                           }`}
-                        />
-                        <span>{selectedLang === 'EN' ? 'Calendar' : 'Calendario'}</span>
-                      </button>
-                    </h3>
-                    <p className={`mt-1 text-[12pt] font-normal not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
-                      {selectedLang === 'EN'
-                        ? 'Track your assigned lessons, active practice, completed sessions, and personal study tasks by month, week, or day.'
-                        : 'Consulta tus lecciones asignadas, prácticas en proceso, sesiones completadas y tareas personales por mes, semana o día.'}
-                    </p>
+                        >
+                          <Volume2
+                            className={`w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 ${
+                              explainingSection === 'calendar' ? 'text-blue-600 animate-pulse' : 'text-current'
+                            }`}
+                          />
+                          <span>{selectedLang === 'EN' ? 'Calendar' : 'Calendario'}</span>
+                        </button>
+                      </h3>
+                      <p className={`mt-1 text-[12pt] font-normal not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
+                        {selectedLang === 'EN'
+                          ? 'Track your assigned lessons, active practice, completed sessions, and personal study tasks by month, week, or day.'
+                          : 'Consulta tus lecciones asignadas, prácticas en proceso, sesiones completadas y tareas personales por mes, semana o día.'}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="calendar-external-expand-btn"
+                      onClick={() => setIsCalendarFullPage((prev) => !prev)}
+                      title={
+                        isCalendarFullPage
+                          ? (selectedLang === 'EN' ? 'Exit full page' : 'Salir de pantalla completa')
+                          : (selectedLang === 'EN' ? 'Open calendar full page' : 'Abrir calendario en página completa')
+                      }
+                      aria-label={
+                        isCalendarFullPage
+                          ? (selectedLang === 'EN' ? 'Exit full page' : 'Salir de pantalla completa')
+                          : (selectedLang === 'EN' ? 'Open calendar full page' : 'Abrir calendario en página completa')
+                      }
+                      className="mt-1 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#F5F7FA] hover:bg-blue-600 text-black hover:text-white border border-black/15 hover:border-blue-600 flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer shrink-0 outline-none focus:outline-none"
+                    >
+                      {isCalendarFullPage ? (
+                        <Minimize className="w-4 h-4 stroke-[2.2] text-current" />
+                      ) : (
+                        <Maximize className="w-4 h-4 stroke-[2.2] text-current" />
+                      )}
+                    </button>
                   </div>
 
                   {/* 📊 Voyager Real Activity Calendar Section */}
@@ -6106,6 +6316,9 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                       onAskVoyager={onAskVoyager}
                       onStartLesson={onStartLesson}
                       user={user}
+                      isFullPage={isCalendarFullPage}
+                      onFullPageChange={setIsCalendarFullPage}
+                      hideInlineFullPageToggle={true}
                     />
                   </div>
                 </div>
@@ -6115,6 +6328,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                   <VoyagerMessagingModal
                     selectedLang={selectedLang}
                     user={user}
+                    isAuthenticated={isAuthenticated}
                     onUnreadCountChange={setMessagingUnreadCount}
                     onAskVoyager={onAskVoyager}
                     onOpenInvoice={(billId) => {

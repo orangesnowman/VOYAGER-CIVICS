@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { WarningExclamationIcon } from './WarningExclamationIcon';
 import { useEditor, EditorContent } from '@tiptap/react';
@@ -14,6 +14,8 @@ import {
   Maximize, Minimize
 } from 'lucide-react';
 import { UnifiedAssignment, fetchUnifiedStudentAssignments, updateUnifiedAssignmentStatus } from '../services/teacherStudentService';
+import { readCommercialAgreements } from '../services/commercialNegotiationService';
+import { getPrivateLessonRequests } from '../services/privateLessonsService';
 
 export type ChannelId = 'profe' | 'grupo' | 'anuncios' | 'voyager';
 
@@ -85,12 +87,19 @@ interface VoyagerMessagingModalProps {
   isOpen?: boolean;
   onClose?: () => void;
   selectedLang?: 'EN' | 'ES';
+  isAuthenticated?: boolean;
   user?: {
     firstName?: string;
     lastName?: string;
     studentId?: string;
     teacherName?: string;
     teacherGender?: 'male' | 'female' | string;
+    provider?: string;
+    plan?: string;
+    bookedLesson?: {
+      teacherName: string;
+      dateTime: string;
+    };
   };
   onUnreadCountChange?: (count: number) => void;
   className?: string;
@@ -1025,13 +1034,68 @@ const renderContentWithGreetingAndEmojis = (text: string) => {
 export const VoyagerMessagingModal: React.FC<VoyagerMessagingModalProps> = ({
   isOpen,
   selectedLang = 'ES',
+  isAuthenticated,
   user,
   onUnreadCountChange,
   className,
   onAskVoyager,
   onOpenInvoice,
 }) => {
-  const [activeTab, setActiveTab] = useState<ChannelId>('profe');
+  const [teacherSyncTick, setTeacherSyncTick] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setTeacherSyncTick((prev) => prev + 1);
+    window.addEventListener('voyager_commercial_agreements_updated', bump);
+    window.addEventListener('voyager_private_requests_updated', bump);
+    window.addEventListener('voyager_profile_updated', bump);
+    return () => {
+      window.removeEventListener('voyager_commercial_agreements_updated', bump);
+      window.removeEventListener('voyager_private_requests_updated', bump);
+      window.removeEventListener('voyager_profile_updated', bump);
+    };
+  }, []);
+
+  const hasAssignedTeacher = useMemo(() => {
+    if (isAuthenticated === false || user?.provider === 'Guest') {
+      return false;
+    }
+
+    const explicitTeacher = (user?.teacherName || user?.bookedLesson?.teacherName || '').trim();
+    if (explicitTeacher && !/^(usa voyager|voyager|personal|student|none|ninguno)$/i.test(explicitTeacher)) {
+      return true;
+    }
+
+    try {
+      const agreements = readCommercialAgreements();
+      const sel = agreements?.selectedServices;
+      if (
+        agreements?.proposalStatus === 'accepted' &&
+        sel &&
+        ((sel.privateTeacherHours || 0) > 0 || (sel.groupTeacherHours || 0) > 0)
+      ) {
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      const requests = getPrivateLessonRequests();
+      if (requests.some((r) => r.status === 'CONFIRMED' && Boolean(r.teacherName))) {
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+
+    if (String(user?.plan || '').toUpperCase() === 'PRO') {
+      return true;
+    }
+
+    return false;
+  }, [isAuthenticated, user?.provider, user?.teacherName, user?.bookedLesson?.teacherName, user?.plan, teacherSyncTick]);
+
+  const [activeTab, setActiveTab] = useState<ChannelId>(() => (hasAssignedTeacher ? 'profe' : 'voyager'));
   const [selectedEmail, setSelectedEmail] = useState<ChannelMessage | null>(null);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1307,13 +1371,26 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     );
   };
 
-  // Sync total unread count to parent
+  // Sync total unread count to parent (only count visible channels)
   useEffect(() => {
-    const totalUnread = messages.filter((m) => m.isUnread).length;
+    const visibleMessages = hasAssignedTeacher
+      ? messages
+      : messages.filter((m) => m.channel === 'voyager' || m.channel === 'anuncios');
+    const totalUnread = visibleMessages.filter((m) => m.isUnread).length;
     if (onUnreadCountChange) {
       onUnreadCountChange(totalUnread);
     }
-  }, [messages, onUnreadCountChange]);
+  }, [messages, onUnreadCountChange, hasAssignedTeacher]);
+
+  // Keep active tab valid when teacher assignment changes
+  useEffect(() => {
+    if (!hasAssignedTeacher && (activeTab === 'profe' || activeTab === 'grupo')) {
+      setActiveTab('voyager');
+      setSelectedEmail(null);
+      setSelectedMessageIds([]);
+      setCurrentPage(1);
+    }
+  }, [hasAssignedTeacher, activeTab]);
 
   // Persist messages
   const saveMessages = (newMessages: ChannelMessage[]) => {
@@ -1512,8 +1589,8 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
   const activeChannelNote = (() => {
     if (activeTab === 'profe') {
       return selectedLang === 'EN'
-        ? 'Direct and exclusive communication with your teacher.'
-        : `Comunicación directa y exclusiva con tu ${isFemaleTeacher ? 'profesora' : 'profesor'}.`;
+        ? 'Communication with your teacher.'
+        : `Comunicación con tu ${isFemaleTeacher ? 'profesora' : 'profesor'}.`;
     }
     if (activeTab === 'grupo') {
       return selectedLang === 'EN'
@@ -1525,19 +1602,23 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       : 'Avisos oficiales, recomendaciones de aprendizaje y actualizaciones directas de USA Voyager.';
   })();
 
-  // Tabs matching the design guide: Profesor García, Mi Grupo, Voyager
+  // Tabs: Teacher and My Group only appear when the student has an assigned teacher
   const tabs: { id: ChannelId; label: string }[] = [
-    { 
-      id: 'profe', 
-      label: primaryTeacherName, 
-    },
-    { 
-      id: 'grupo', 
-      label: selectedLang === 'EN' ? 'My Group' : 'Mi Grupo', 
-    },
-    { 
-      id: 'voyager', 
-      label: 'Voyager', 
+    ...(hasAssignedTeacher
+      ? [
+          {
+            id: 'profe' as ChannelId,
+            label: primaryTeacherName,
+          },
+          {
+            id: 'grupo' as ChannelId,
+            label: selectedLang === 'EN' ? 'My Group' : 'Mi Grupo',
+          },
+        ]
+      : []),
+    {
+      id: 'voyager',
+      label: 'Voyager',
     },
   ];
 
@@ -2013,6 +2094,7 @@ USA Voyager`,
                 <button
                   key={tab.id}
                   type="button"
+                  data-testid={`messaging-tab-${tab.id}`}
                   onClick={() => {
                     setActiveTab(tab.id);
                     setSelectedEmail(null);
@@ -2068,14 +2150,14 @@ USA Voyager`,
         </div>
 
         {/* Folder Content Card Body - Dynamic membership-tinted index card surface matching Calendar & Lessons */}
-        <div className="bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 flex flex-col w-full relative z-0 min-h-[260px] shadow-xs transition-colors duration-500 ease-out">
+        <div className="bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-5 flex flex-col w-full relative z-0 min-h-[260px] shadow-xs transition-colors duration-500 ease-out">
           
           {/* Card Top Action & Navigation Bar (Inside index-card container per requirement #2) */}
           <div
             className={
               selectedEmail
-                ? 'w-full flex items-center justify-between gap-3 pb-3'
-                : 'w-full flex items-center justify-between gap-3 pb-1 mb-3'
+                ? 'w-full flex items-center justify-between gap-3 pb-4 sm:pb-5'
+                : 'w-full flex items-center justify-between gap-3 mb-4 sm:mb-5'
             }
           >
             {selectedEmail ? (
@@ -2145,7 +2227,10 @@ USA Voyager`,
             ) : (
               <>
                 {/* Brief Channel Description (Profesor/Profesora, Mi Grupo, Voyager) */}
-                <p className="text-[12pt] font-bold not-italic text-neutral-700 font-sans leading-relaxed text-left min-w-0">
+                <p
+                  data-testid="messaging-channel-explainer"
+                  className="text-[12pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left min-w-0"
+                >
                   {activeChannelNote}
                 </p>
 
@@ -3195,15 +3280,7 @@ USA Voyager`,
                               {msg.isUnread ? (
                                 <span className="w-2 h-2 rounded-full bg-[#D32F2F] shrink-0 inline-block shadow-xs" title={selectedLang === 'EN' ? 'Unread' : 'No leído'} />
                               ) : null}
-                              {msg.category === 'account' ? (
-                                <span
-                                  className="inline-flex items-center justify-center text-[#1F1A14] shrink-0"
-                                  title={selectedLang === 'EN' ? 'Invoice' : 'Factura'}
-                                  aria-label={selectedLang === 'EN' ? 'Invoice' : 'Factura'}
-                                >
-                                  <FileText className="w-3.5 h-3.5 stroke-[2]" />
-                                </span>
-                              ) : msg.category ? (
+                              {msg.category && msg.category !== 'account' ? (
                                 <span className={`text-[8.5pt] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
                                   msg.category === 'system' ? 'bg-blue-50 text-blue-700 border-blue-200' :
                                   msg.category === 'promo' ? 'bg-amber-50 text-amber-900 border-amber-200' :
@@ -3214,7 +3291,10 @@ USA Voyager`,
                                    (selectedLang === 'EN' ? 'Announcement' : 'Anuncio')}
                                 </span>
                               ) : null}
-                              <span className={`text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight flex-1 min-w-0 font-semibold transition-colors duration-150 group-hover/msg:text-blue-600 ${msg.isUnread ? 'text-[#1F1A14]' : 'text-[#2A241C]'}`}>
+                              <span
+                                data-testid="messaging-row-subject"
+                                className={`text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight flex-1 min-w-0 font-semibold transition-colors duration-150 group-hover/msg:text-blue-600 ${msg.isUnread ? 'text-[#1F1A14]' : 'text-[#2A241C]'}`}
+                              >
                                 {msg.subject || msg.preview}
                               </span>
                             </div>

@@ -69,7 +69,7 @@ import {
 } from '../domain/LessonGradingSystem';
 import voyagerRobot from '../assets/images/voyager_robot_1783082204380.png';
 import { PointingHandIcon } from './PointingHandIcon';
-import { Mic, MicOff, Plus, Compass, MapPin, Languages, Sparkles, Star, ArrowLeft, ArrowRight, Headphones, AudioLines, MessageSquare, User, Settings, Sliders, ShoppingBag, Globe, Apple, Home, Pause, Play, Square, Info, Shield, ShieldCheck, FileText, Copyright, Bot, Eye, EyeOff, ShoppingCart, Briefcase, BookOpen, Luggage, Rocket, Check, UserCheck, Presentation, MessageSquareText, Plane, Sprout, Flower, TreeDeciduous, GraduationCap, Award, Mail, Menu, X, Power, Clock, Timer, AlarmClock, Trophy, PartyPopper, Target, Volume2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, CheckCircle2, HelpCircle, Send, RotateCw, RotateCcw, ThumbsUp, ThumbsDown, Moon, Sun, Copy, VolumeX, MessageSquarePlus, SendHorizontal, Bookmark, BookmarkCheck, Trash2, Maximize, Minimize, Zap, Activity, Keyboard, LogOut, LogIn, TrendingUp, UserPlus, Folder, FolderOpen, Pencil, CircleDollarSign, FileBadge, PieChart, Calendar, LayoutGrid } from 'lucide-react';
+import { Mic, MicOff, Plus, Compass, MapPin, Languages, Sparkles, Star, ArrowLeft, ArrowRight, Headphones, AudioLines, MessageSquare, User, Settings, Sliders, ShoppingBag, Globe, Apple, Home, Pause, Play, Square, Info, Shield, ShieldCheck, FileText, Copyright, Bot, Eye, EyeOff, ShoppingCart, Briefcase, BookOpen, Luggage, Rocket, Check, UserCheck, Presentation, MessageSquareText, Plane, Sprout, Flower, TreeDeciduous, GraduationCap, Award, Mail, Menu, X, Power, Clock, Timer, AlarmClock, Trophy, PartyPopper, Target, Volume2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, CheckCircle2, HelpCircle, Send, RotateCw, RotateCcw, ThumbsUp, ThumbsDown, Moon, Sun, Copy, VolumeX, MessageSquarePlus, SendHorizontal, Bookmark, BookmarkCheck, Trash2, Maximize, Minimize, Zap, Activity, Keyboard, LogOut, LogIn, TrendingUp, UserPlus, Folder, FolderOpen, Pencil, CircleDollarSign, FileBadge, PieChart, Calendar } from 'lucide-react';
 import { WarningExclamationIcon } from './WarningExclamationIcon';
 
 import { ChatMessage, Lead, TravelDestination, PronunciationFeedbackEvent, ConversationEvent } from './LiveAgentTypes';
@@ -775,751 +775,763 @@ const CitizenshipCoach: React.FC<CitizenshipCoachProps> = ({
     result === 'review' ? 'bg-rose-500' :
     'bg-black shadow-xs';
 
+  const handleExplainCitizenshipSection = () => {
+    const prompt = selectedLang === 'EN'
+      ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
+As USA Voyager (Officer Voyager), speak warmly and concisely in American English (2 sentences max):
+Explain the Citizenship section: students can identify their USCIS Civics exam type in the Guide tab, study with bilingual explanations in Comprende, practice in English in Practica, and take an oral exam simulation in Examen.`
+      : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
+Como USA Voyager (pronunciando siempre "Voyager" en inglés estadounidense "VOY-uh-jer"), habla de forma cálida y breve en español (máximo 2 oraciones):
+Explica esta sección de Ciudadanía: aquí pueden identificar qué examen de USCIS les corresponde en Guía, estudiar conceptos bilingües en Comprende, practicar en inglés en Practica y hacer un simulacro oral en Examen.`;
+    onAskVoyager(prompt);
+  };
+
+  const citizenshipTabs = [
+    { id: 'guide' as const, label: selectedLang === 'EN' ? 'Guide' : 'Guía' },
+    { id: 'bilingual' as const, label: selectedLang === 'EN' ? 'Understand' : 'Comprende' },
+    { id: 'english' as const, label: selectedLang === 'EN' ? 'Practice' : 'Practica' },
+    { id: 'exam' as const, label: selectedLang === 'EN' ? 'Exam' : 'Examen' },
+  ];
+
   return (
-    <div className="flex-grow min-h-0 overflow-y-auto bg-white px-4 py-3 sm:px-8 flex flex-col relative">
-      <div className="mx-auto max-w-3xl w-full space-y-4 py-2 my-auto">
-        {/* MODE: GUIDE / GUÍA */}
-        {mode === 'guide' && (
-          <div className="w-full space-y-5 py-2 animate-fadeIn">
-            {/* Header Hero Banner */}
-            <div className="bg-gradient-to-r from-[#0D224A] via-[#15346e] to-[#0D224A] rounded-3xl p-6 sm:p-8 text-white shadow-md relative overflow-hidden">
-              <div className="relative z-10 space-y-3">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/20 text-amber-300 text-xs font-bold border border-amber-400/30">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  <span>{selectedLang === 'EN' ? 'USCIS Civics Guide & Exam Preparation' : 'Guía de Exámenes Cívicos de USCIS'}</span>
-                </div>
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                  {selectedLang === 'EN' ? 'Which Exam Do You Need to Prepare For?' : '¿Cuál Examen Te Corresponde Presentar?'}
-                </h2>
-                <p className="text-slate-200 text-xs sm:text-sm leading-relaxed max-w-2xl">
-                  {selectedLang === 'EN'
-                    ? 'The USCIS Naturalization Civics test has different versions and exemptions based on your age, length of permanent residency, and N-400 filing date. Use this guide to identify your exact exam and learn American civics for life.'
-                    : 'El examen de Cívica para la Naturalización de USCIS tiene diferentes versiones y excepciones según tu edad, años con residencia permanente y fecha de solicitud. Usa esta guía para identificar tu examen exacto y aprender cívica estadounidense para la vida.'}
-                </p>
-              </div>
-            </div>
-
-            {/* Interactive Qualification Finder */}
-            <div className="bg-[#FEDC89]/40 border-2 border-[#FEDC89] rounded-3xl p-5 sm:p-7 space-y-5 shadow-xs relative">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2.5 bg-[#0D224A] text-white rounded-2xl shadow-xs">
-                    <CheckCircle2 className="w-5 h-5 text-amber-400" />
-                  </div>
-                  <div>
-                    <h3 className="text-base sm:text-lg font-bold text-stone-900">
-                      {selectedLang === 'EN' ? 'Interactive Exam Finder' : 'Calculadora Interactiva de Examen'}
-                    </h3>
-                    <p className="text-xs sm:text-sm text-stone-700">
-                      {selectedLang === 'EN' ? 'Select your current age and years with Green Card to check your qualification:' : 'Selecciona tu edad actual y años de residencia para consultar tu modalidad:'}
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => {
-                    const prompt = selectedLang === 'ES'
-                      ? `[INSTRUCCIÓN DE SISTEMA: Como Officer Voyager, explica verbalmente el resultado de calificación de cívica en voz alta de manera clara y motivadora: "${calcResult.titleEs}. ${calcResult.descEs}"]`
-                      : `[SYSTEM INSTRUCTION: As Officer Voyager, speak the civics qualification result out loud in clear, encouraging English: "${calcResult.titleEn}. ${calcResult.descEn}"]`;
-                    onAskVoyager(prompt);
-                  }}
-                  title={selectedLang === 'EN' ? 'Listen to Result with Voyager' : 'Escuchar Resultado con Voyager'}
-                  className="p-2.5 bg-amber-500 hover:bg-amber-600 text-stone-950 rounded-2xl transition cursor-pointer shrink-0 shadow-xs flex items-center justify-center"
-                >
-                  <Volume2 className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                {/* Step 1: Age */}
-                <div className="bg-white/90 p-4 rounded-2xl border border-amber-900/10 space-y-2">
-                  <label className="text-xs font-bold text-stone-800 uppercase tracking-wider block">
-                    {selectedLang === 'EN' ? '1. Your Current Age' : '1. Tu Edad Actual'}
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {[
-                      { id: 'under50', labelEn: '< 50 yrs', labelEs: '< 50 años' },
-                      { id: '50_54', labelEn: '50 - 54 yrs', labelEs: '50 - 54 años' },
-                      { id: '55_64', labelEn: '55 - 64 yrs', labelEs: '55 - 64 años' },
-                      { id: '65plus', labelEn: '65+ yrs', labelEs: '65+ años' },
-                    ].map((item) => (
-                      <button
-                        key={item.id}
-                        onClick={() => setCalcAge(item.id as any)}
-                        className={`px-3 py-2 text-xs font-bold rounded-xl transition cursor-pointer border ${
-                          calcAge === item.id
-                            ? 'bg-[#0D224A] text-white border-[#0D224A] shadow-2xs'
-                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-                        }`}
-                      >
-                        {selectedLang === 'EN' ? item.labelEn : item.labelEs}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Step 2: Years as Permanent Resident */}
-                <div className="bg-white/90 p-4 rounded-2xl border border-amber-900/10 space-y-2">
-                  <label className="text-xs font-bold text-stone-800 uppercase tracking-wider block">
-                    {selectedLang === 'EN' ? '2. Years as Permanent Resident' : '2. Años con Residencia Permanente'}
-                  </label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {[
-                      { id: 'under15', labelEn: '< 15 yrs', labelEs: '< 15 años' },
-                      { id: '15_19', labelEn: '15 - 19 yrs', labelEs: '15 - 19 años' },
-                      { id: '20plus', labelEn: '20+ yrs', labelEs: '20+ años' },
-                    ].map((item) => (
-                      <button
-                        key={item.id}
-                        onClick={() => setCalcYearsGC(item.id as any)}
-                        className={`px-2 py-2 text-xs font-bold rounded-xl transition cursor-pointer border ${
-                          calcYearsGC === item.id
-                            ? 'bg-[#0D224A] text-white border-[#0D224A] shadow-2xs'
-                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-                        }`}
-                      >
-                        {selectedLang === 'EN' ? item.labelEn : item.labelEs}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Dynamic Result Card */}
-              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-amber-900/15 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold border border-emerald-300">
-                    {selectedLang === 'EN' ? calcResult.badgeEn : calcResult.badgeEs}
-                  </span>
-                </div>
-                <h4 className="text-base sm:text-lg font-bold text-slate-900">
-                  {selectedLang === 'EN' ? calcResult.titleEn : calcResult.titleEs}
-                </h4>
-                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
-                  {selectedLang === 'EN' ? calcResult.descEn : calcResult.descEs}
-                </p>
-
-                <div className="pt-2 flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => handleSubTabChange('bilingual')}
-                    className="px-4 py-2 bg-[#0D224A] hover:bg-[#15346e] text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-xs flex items-center gap-1.5"
-                  >
-                    <span>{selectedLang === 'EN' ? 'Start Bilingual Practice (COMPRENDE)' : 'Iniciar Práctica Bilingüe (COMPRENDE)'}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => handleSubTabChange('english')}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-xs flex items-center gap-1.5"
-                  >
-                    <span>{selectedLang === 'EN' ? 'Practice in English (PRACTICA)' : 'Practicar en Inglés (PRACTICA)'}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => handleSubTabChange('exam', calcResult.type === '65_20' ? '65_20' : '10_standard')}
-                    className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-bold rounded-xl transition cursor-pointer shadow-xs flex items-center gap-1.5"
-                  >
-                    <span>{selectedLang === 'EN' ? 'Take Simulated Exam (TOMA EXAMEN)' : 'Simular Examen (TOMA EXAMEN)'}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* USCIS Exemption Categories Overview */}
-            <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 space-y-4">
-              <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                  {selectedLang === 'EN' ? 'USCIS Civics Test Versions and Exceptions' : 'Versiones del Examen y Excepciones de USCIS'}
-                </h3>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {/* 128 Questions Bank */}
-                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#0D224A] text-white text-[11px] font-bold">128 Preguntas</span>
-                    <span className="text-[11px] font-extrabold text-slate-500">M-1778</span>
-                  </div>
-                  <h4 className="font-bold text-slate-900 text-sm">
-                    {selectedLang === 'EN' ? '128 Civics Questions Bank (Expanded)' : 'Banco de 128 Preguntas Cívicas'}
-                  </h4>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {selectedLang === 'EN'
-                      ? 'The expanded bank covering American Government, American History, and Integrated Civics in full depth.'
-                      : 'El banco integral ampliado que abarca Gobierno Estadounidense, Historia de EE.UU. y Cívica Integrada a profundidad.'}
-                  </p>
-                </div>
-
-                {/* 65/20 Exemption */}
-                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[11px] font-bold">65 / 20</span>
-                    <span className="text-[11px] font-extrabold text-slate-500">20 Preguntas</span>
-                  </div>
-                  <h4 className="font-bold text-slate-900 text-sm">
-                    {selectedLang === 'EN' ? '65/20 Special Consideration (20 Questions)' : 'Exención Especial 65/20 (20 Preguntas)'}
-                  </h4>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {selectedLang === 'EN'
-                      ? 'For applicants 65+ years old with 20+ years of Green Card. You only study 20 designated questions with interpreter option.'
-                      : 'Para solicitantes de 65+ años con 20+ años de residencia. Solo estudias 20 preguntas seleccionadas y puedes usar intérprete.'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Ask Voyager Button */}
-            <div className="text-center pt-1 pb-3">
-              <button
-                onClick={() => {
-                  const prompt = selectedLang === 'ES'
-                    ? '[INSTRUCCIÓN DE SISTEMA: Como Officer Voyager, saluda al usuario amablemente y explícale con total claridad qué tipo de examen de cívica le corresponde según su edad y años con Green Card.]'
-                    : '[SYSTEM INSTRUCTION: As Officer Voyager, warmly explain in detail which USCIS civics exam applies to the user based on their age and permanent residency.]';
-                  onAskVoyager(prompt);
-                }}
-                className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs sm:text-sm font-bold rounded-2xl transition cursor-pointer inline-flex items-center gap-2 shadow-2xs"
-              >
-                <Sparkles className="w-4 h-4 text-amber-500" />
-                <span>{selectedLang === 'EN' ? 'Ask Voyager AI about your specific case' : 'Consultar a Voz Voyager sobre tu caso específico'}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* MODE: BILINGUAL (COMPRENDE) OR ENGLISH (PRACTICA) */}
-        {(mode === 'bilingual' || mode === 'english') && question && (
-          <div className="space-y-3 relative animate-fadeIn">
-            {/* Status Selector Dots (Moved to Left) */}
-            <div className="flex items-center justify-start gap-2 px-1 text-[11px] font-bold">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setResult(null)}
-                  title={selectedLang === 'EN' ? 'Unclassified / Reset' : 'Sin clasificar / Reiniciar'}
-                  className="p-1 bg-transparent border-0 cursor-pointer active:scale-95 flex items-center justify-center"
-                >
-                  <span className={`w-3 h-3 rounded-full inline-block transition-all ${result === null ? 'bg-slate-900 ring-2 ring-slate-400 scale-125' : 'bg-slate-900 hover:scale-110'}`} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setResult(result === 'correct' ? null : 'correct')}
-                  title={selectedLang === 'EN' ? 'Correct / Mastered' : 'Correcta / Dominada'}
-                  className="p-1 bg-transparent border-0 cursor-pointer active:scale-95 flex items-center justify-center"
-                >
-                  <span className={`w-3 h-3 rounded-full inline-block transition-all ${result === 'correct' ? 'bg-emerald-600 ring-2 ring-emerald-400 scale-125' : 'bg-emerald-500 hover:scale-110'}`} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setResult(result === 'unsure' ? null : 'unsure')}
-                  title={selectedLang === 'EN' ? 'Confused / Unsure' : 'Confuso / Dudoso'}
-                  className="p-1 bg-transparent border-0 cursor-pointer active:scale-95 flex items-center justify-center"
-                >
-                  <span className={`w-3 h-3 rounded-full inline-block transition-all ${result === 'unsure' ? 'bg-amber-500 ring-2 ring-amber-300 scale-125' : 'bg-amber-400 hover:scale-110'}`} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setResult(result === 'review' ? null : 'review')}
-                  title={selectedLang === 'EN' ? 'Incorrect / Needs Review' : 'Mala / Repasar'}
-                  className="p-1 bg-transparent border-0 cursor-pointer active:scale-95 flex items-center justify-center"
-                >
-                  <span className={`w-3 h-3 rounded-full inline-block transition-all ${result === 'review' ? 'bg-rose-600 ring-2 ring-rose-300 scale-125' : 'bg-rose-500 hover:scale-110'}`} />
-                </button>
-              </div>
-            </div>
-
-            {/* Main Flashcard Card Container */}
-            <div className="rounded-3xl bg-[#F7F4EE] border border-[#E5DFD3] p-5 sm:p-6 shadow-xs space-y-4 relative">
-              {/* PREGUNTA Play Button & Progress Indicator */}
-            <div className="flex flex-col items-center justify-center pt-1 space-y-1">
-              <button
-                onClick={() => onAskVoyager(
-                  mode === 'english'
-                    ? '[SYSTEM INSTRUCTION: You are Officer Voyager in PRÁCTICA mode. Read Question #' + question.id + ': "' + question.questionEn + '" clearly in American English. Focus on helping the applicant pass the test.]'
-                    : '[SYSTEM INSTRUCTION: You are Officer Voyager in COMPRENDE mode. Read Question #' + question.id + ': "' + question.questionEn + '" clearly in American English. Primary purpose: help the applicant understand the concept and anchor the official answer to PASS THE TEST.]'
-                )}
-                className="flex flex-col items-center justify-center group cursor-pointer active:scale-95 transition-all space-y-1 bg-transparent border-0 p-0"
-                title={selectedLang === 'EN' ? 'Click to listen to question' : 'Haz clic para escuchar la pregunta'}
-                aria-label={selectedLang === 'EN' ? 'Click to listen to question' : 'Haz clic para escuchar la pregunta'}
-              >
-                <div className="bg-transparent border-0 p-1 flex items-center justify-center">
-                  <Volume2 className="w-10 h-10 text-red-600 group-hover:scale-110 transition-transform stroke-[2.5]" />
-                </div>
-              </button>
-
-              {/* Progress Indicator */}
-              <span className="font-medium text-red-600 text-lg sm:text-xl tracking-wider bg-transparent border-0 px-1 py-0.5">
-                {index + 1}/{questions.length}
-              </span>
-            </div>
-
-            {/* Clear Question Text */}
-            <div className="py-2 text-center space-y-2">
-              <div className="text-xl sm:text-2xl font-medium text-slate-900 leading-snug max-w-2xl mx-auto">
-                <button
-                  type="button"
-                  onClick={cycleResult}
-                  className={`inline-block w-3.5 h-3.5 rounded-full mr-2.5 -mt-1 align-middle transition-all cursor-pointer hover:scale-110 active:scale-95 ${bulletColorClass}`}
-                  title={
-                    result === 'correct' ? (selectedLang === 'EN' ? 'Correct (Click to change)' : 'Correcta (Clic para cambiar)') :
-                    result === 'unsure' ? (selectedLang === 'EN' ? 'Unsure / Partial (Click to change)' : 'Dudosa (Clic para cambiar)') :
-                    result === 'review' ? (selectedLang === 'EN' ? 'Incorrect (Click to change)' : 'Incorrecta (Clic para cambiar)') :
-                    (selectedLang === 'EN' ? 'Default / Unanswered (Click to change)' : 'Por responder (Clic para cambiar)')
-                  }
-                  aria-label="Estado de respuesta"
-                />
-                <span>{question.questionEn}</span>
-              </div>
-              {bilingual && (
-                <div className="text-xs sm:text-sm text-slate-700 font-medium italic max-w-2xl mx-auto leading-relaxed">
-                  {question.questionEs}
-                </div>
-              )}
-            </div>
-
-            {/* RESPUESTA & Reveal Section */}
-            <div className="pt-1 relative space-y-3">
-              <div className="flex flex-col items-center justify-center">
-                {/* Audio Button for Answer (Harmonized Info button with no background, no border, red icon + Red Chevron toggle) */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleReadAnswer();
-                    setShowAnswers(prev => !prev);
-                  }}
-                  className="flex flex-col items-center justify-center group cursor-pointer active:scale-95 transition-all space-y-1 border-0 bg-transparent p-0"
-                  title={selectedLang === 'EN' ? 'Listen & show acceptable answers' : 'Escuchar y ver respuestas aceptables'}
-                  aria-label="Escuchar y ver respuestas aceptables"
-                >
-                  <div className="bg-transparent border-0 p-1 flex items-center justify-center">
-                    <Info className="w-8 h-8 text-red-600 group-hover:scale-110 transition-transform stroke-[2.5]" />
-                  </div>
-                  {showAnswers ? (
-                    <ChevronUp className="w-5 h-5 text-red-600 stroke-[3.5] group-hover:-translate-y-0.5 transition-transform" />
-                  ) : (
-                    <ChevronDown className="w-5 h-5 text-red-600 stroke-[3.5] group-hover:translate-y-0.5 transition-transform" />
-                  )}
-                </button>
-              </div>
-
-              {showAnswers && (
-                <div className="mb-3 rounded-2xl bg-[#EFEAE0]/90 border border-[#DDD5C5] p-4 space-y-3 text-xs sm:text-sm animate-fadeIn text-center shadow-inner">
-                  <div className="space-y-1">
-                    <span className="text-[11px] font-black uppercase text-slate-500 tracking-wider block">
-                      {selectedLang === 'EN' ? 'Acceptable Answers:' : 'Respuestas Aceptables:'}
-                    </span>
-                    {question.answersEn.map((ansEn, idx) => {
-                      const ansEs = question.answersEs && question.answersEs[idx];
-                      return (
-                        <div key={idx} className="leading-snug py-0.5">
-                          <span className="font-extrabold text-slate-900">{ansEn}</span>
-                          {bilingual && ansEs ? (
-                            <>
-                              <span className="mx-2 text-slate-400 font-normal">/</span>
-                              <span className="text-slate-700 font-semibold">{ansEs}</span>
-                            </>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Navigation Bar inside card */}
-              <div className="flex items-center justify-between pt-2">
-                <button
-                  type="button"
-                  onClick={prev}
-                  className="p-1 rounded-lg bg-transparent hover:bg-slate-200/50 text-slate-900 active:scale-95 transition-all cursor-pointer flex items-center justify-center border-0 shadow-none"
-                  title="Pregunta anterior"
-                  aria-label="Pregunta anterior"
-                >
-                  <ChevronLeft className="w-6 h-6 stroke-[3]" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={next}
-                  className="p-1.5 px-3 rounded-full bg-transparent hover:bg-red-50 text-red-600 active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 border-0 shadow-none group"
-                  title={selectedLang === 'EN' ? 'Next question' : 'Siguiente pregunta'}
-                  aria-label={selectedLang === 'EN' ? 'Next question' : 'Siguiente pregunta'}
-                >
-                  <span className="font-bold text-sm sm:text-base text-red-600">
-                    {selectedLang === 'EN' ? 'Next' : 'Siguiente'}
-                  </span>
-                  <ArrowRight className="w-7 h-7 sm:w-8 sm:h-8 text-red-600 stroke-[3.5] animate-bounce-horizontal group-hover:scale-110 transition-transform" />
-                </button>
-              </div>
-            </div>
-          </div>
+    <div className="flex-grow min-h-0 overflow-y-auto bg-white px-4 sm:px-6 md:px-8 py-4 sm:py-6 flex flex-col relative font-sans">
+      <div className="mx-auto max-w-4xl w-full space-y-5 pb-6">
+        {/* Style A Header matching MI PERFIL */}
+        <div className="text-left">
+          <h2 className="text-sm sm:text-[15.5px] font-bold tracking-wider text-neutral-900 font-sans uppercase text-left">
+            <button
+              type="button"
+              onClick={handleExplainCitizenshipSection}
+              title={selectedLang === 'EN' ? 'Click to hear Voyager explain Citizenship' : 'Haz clic para escuchar a Voyager explicar Ciudadanía'}
+              aria-label={selectedLang === 'EN' ? 'Click to hear Voyager explain Citizenship' : 'Haz clic para escuchar a Voyager explicar Ciudadanía'}
+              className="group inline-flex items-center gap-2 text-left uppercase tracking-wider cursor-pointer transition-colors hover:text-blue-600 outline-none focus:outline-none"
+            >
+              <Volume2 className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 text-current" />
+              <span>{selectedLang === 'EN' ? 'Citizenship' : 'Ciudadanía'}</span>
+            </button>
+          </h2>
+          <p className="mt-1 text-[11.5pt] sm:text-[12pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed text-left">
+            {selectedLang === 'EN'
+              ? 'Identify your USCIS Naturalization Civics exam format, study all 128 official questions step by step, and practice with Officer Voyager.'
+              : 'Identifica qué examen de Cívica para la Naturalización de USCIS te corresponde, estudia las 128 preguntas oficiales paso a paso y practica con Officer Voyager.'}
+          </p>
         </div>
-        )}
 
-        {/* MODE: EXAM / TOMA EXAMEN */}
-        {mode === 'exam' && (() => {
-          const responsesList = Object.values(examResponses) as Array<{ isCorrect: boolean; userAnswer: string; question: (typeof ALL_CIVICS_128_QUESTIONS)[0] }>;
-          const correctCount = responsesList.filter(r => r?.isCorrect).length;
-          const maxQuestions = examQuestions.length > 0 ? examQuestions.length : (examFormat === '20_extended' ? 20 : 10);
-          const passThreshold = Math.ceil(maxQuestions * 0.6);
-          const currentOralQ = examQuestions[currentExamIndex];
-          const currentResponse = examResponses[currentExamIndex];
-          const isExamFinished = examStarted && examQuestions.length > 0 && Object.keys(examResponses).length >= examQuestions.length;
+        {/* Connected Folder Tabs matching MI PERFIL Index Card */}
+        <div className="w-full min-w-0">
+          <div className="w-full flex items-end relative pt-1 px-[14px] sm:px-[15px] z-10 overflow-x-auto sm:overflow-visible max-w-full no-scrollbar">
+            <div className="flex items-end gap-1.5 sm:gap-2 relative max-w-full">
+              {citizenshipTabs.map((tab) => {
+                const isActive = mode === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleSubTabChange(tab.id)}
+                    className={`group relative px-3.5 sm:px-5 text-[12px] sm:text-[13px] font-sans rounded-t-[10px] sm:rounded-t-[12px] whitespace-nowrap cursor-pointer transition-colors outline-none focus:outline-none ${
+                      isActive
+                        ? 'bg-[var(--index-card-bg)] text-neutral-900 font-bold z-20 -mb-[2px] pt-2 sm:pt-2.5 pb-[10px] sm:pb-[11px]'
+                        : 'bg-neutral-200/70 text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200 font-medium z-10 py-1.5 sm:py-2 mb-0'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-          if (!examStarted) {
-            return (
-              <div className="rounded-3xl bg-white border border-slate-200 p-6 sm:p-8 space-y-6 shadow-xs text-center animate-fadeIn">
-                <div className="w-14 h-14 rounded-2xl bg-[#0D224A] text-white flex items-center justify-center mx-auto shadow-md">
-                  <Award className="w-7 h-7 text-amber-400" />
-                </div>
-                <div className="space-y-2 max-w-xl mx-auto">
-                  <span className="text-xs font-bold tracking-wider uppercase text-amber-700 bg-amber-50 px-3 py-1 rounded-full border border-amber-200">
-                    {selectedLang === 'EN' ? 'Official USCIS Oral Simulation' : 'Simulacro Oficial de Entrevista Oral'}
-                  </span>
-                  <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-                    {selectedLang === 'EN' ? 'USCIS Civics Oral Exam with Officer Voyager' : 'Examen Cívico Oral con Oficial Voyager'}
-                  </h3>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    {selectedLang === 'EN'
-                      ? 'Simulate the exact interview experience: Officer Voyager reads questions out loud in English, and you respond verbally or type your answer. 6 out of 10 correct answers are required to pass.'
-                      : 'Simula la experiencia real de la entrevista: El Oficial Voyager lee las preguntas en voz alta en inglés y tú respondes verbalmente o escribiendo. Se requieren 6 de 10 respuestas correctas para aprobar.'}
-                  </p>
-                </div>
+          {/* Index Card Container matching MI PERFIL */}
+          <div className="w-full rounded-[20px] sm:rounded-[22px] bg-[var(--index-card-bg)] p-4 sm:p-5 space-y-4">
+            {/* MODE: GUIDE / GUÍA */}
+            {mode === 'guide' && (
+              <div className="w-full space-y-4 animate-fadeIn">
+                {/* White Inner Card 1: Interactive Exam Finder */}
+                <div className="bg-white rounded-[16px] sm:rounded-[18px] p-4 sm:p-6 space-y-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1 text-left">
+                      <h3 className="text-[13.5px] sm:text-[15px] font-bold tracking-wide uppercase text-neutral-900">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const prompt = selectedLang === 'ES'
+                              ? `[INSTRUCCIÓN DE SISTEMA: Como Officer Voyager (pronunciando "Voyager" en inglés estadounidense), explica verbalmente el resultado de calificación de cívica en voz alta de manera clara y motivadora: "${calcResult.titleEs}. ${calcResult.descEs}"]`
+                              : `[SYSTEM INSTRUCTION: As Officer Voyager, speak the civics qualification result out loud in clear, encouraging English: "${calcResult.titleEn}. ${calcResult.descEn}"]`;
+                            onAskVoyager(prompt);
+                          }}
+                          title={selectedLang === 'EN' ? 'Listen to Result with Voyager' : 'Escuchar Resultado con Voyager'}
+                          className="group inline-flex items-center gap-2 text-left uppercase tracking-wide cursor-pointer hover:text-blue-600 transition-colors"
+                        >
+                          <Volume2 className="w-4 h-4 shrink-0 stroke-[2.2] transition-transform group-hover:scale-110" />
+                          <span>{selectedLang === 'EN' ? 'Interactive Exam Finder' : 'Calculadora Interactiva de Examen'}</span>
+                        </button>
+                      </h3>
+                      <p className="text-[11pt] font-normal text-neutral-700 leading-relaxed">
+                        {selectedLang === 'EN'
+                          ? 'Select your current age and years as a permanent resident to confirm which exam format applies to you.'
+                          : 'Selecciona tu edad actual y años de residencia permanente para consultar qué modalidad de examen te corresponde.'}
+                      </p>
+                    </div>
+                  </div>
 
-                {/* Returning Student Progress Summary Card */}
-                {(() => {
-                  const summary = CivicsExamTracker.getExerciseProgressSummary(selectedLang);
-                  return (
-                    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-left space-y-2.5 max-w-xl mx-auto shadow-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#0D224A] uppercase tracking-wider flex items-center gap-1.5">
-                          <Award className="w-4 h-4 text-amber-500" />
-                          {selectedLang === 'EN' ? 'Student Progress & Remaining Tests' : 'Resumen de Tu Avance'}
-                        </span>
-                        <span className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full ${summary.exerciseCompleted ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'bg-amber-100 text-amber-800 border border-amber-300'}`}>
-                          {summary.exerciseCompleted
-                            ? (selectedLang === 'EN' ? '6-Test Exercise Complete!' : '¡Ejercicio de 6 Exámenes Completado!')
-                            : (selectedLang === 'EN' ? `${summary.testsRemaining} Test(s) Left to Finish` : `Quedan ${summary.testsRemaining} Examen(es)`)}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center pt-1">
-                        <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
-                          <div className="text-lg font-black text-slate-900">{summary.testsTaken}</div>
-                          <div className="text-[10px] font-bold text-slate-500 uppercase">{selectedLang === 'EN' ? 'Exams Taken' : 'Tomados'}</div>
-                        </div>
-                        <div className="bg-white p-2.5 rounded-xl border border-emerald-200 shadow-2xs">
-                          <div className="text-lg font-black text-emerald-600">{summary.testsPassed}</div>
-                          <div className="text-[10px] font-bold text-emerald-700 uppercase">{selectedLang === 'EN' ? 'Succeeded' : 'Aprobados'}</div>
-                        </div>
-                        <div className="bg-white p-2.5 rounded-xl border border-rose-200 shadow-2xs">
-                          <div className="text-lg font-black text-rose-600">{summary.testsFailed}</div>
-                          <div className="text-[10px] font-bold text-rose-700 uppercase">{selectedLang === 'EN' ? 'Failed' : 'Reprobados'}</div>
-                        </div>
-                        <div className="bg-white p-2.5 rounded-xl border border-amber-200 shadow-2xs">
-                          <div className="text-lg font-black text-amber-600">{summary.testsRemaining}</div>
-                          <div className="text-[10px] font-bold text-amber-700 uppercase">{selectedLang === 'EN' ? 'Remaining' : 'Restantes'}</div>
-                        </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Step 1: Age */}
+                    <div className="bg-[#F7F3EC] p-4 rounded-[14px] space-y-2.5 text-left">
+                      <label className="text-[11px] font-bold text-neutral-700 uppercase tracking-wider block">
+                        {selectedLang === 'EN' ? '1. Your Current Age' : '1. Tu edad actual'}
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          { id: 'under50', labelEn: '< 50 yrs', labelEs: '< 50 años' },
+                          { id: '50_54', labelEn: '50 - 54 yrs', labelEs: '50 - 54 años' },
+                          { id: '55_64', labelEn: '55 - 64 yrs', labelEs: '55 - 64 años' },
+                          { id: '65plus', labelEn: '65+ yrs', labelEs: '65+ años' },
+                        ].map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setCalcAge(item.id as any)}
+                            className={`px-3 py-2 text-xs sm:text-[13px] font-medium rounded-xl transition-colors cursor-pointer border ${
+                              calcAge === item.id
+                                ? 'bg-black text-white border-black font-semibold'
+                                : 'bg-white text-black border-black/25 hover:border-black'
+                            }`}
+                          >
+                            {selectedLang === 'EN' ? item.labelEn : item.labelEs}
+                          </button>
+                        ))}
                       </div>
                     </div>
-                  );
-                })()}
 
-                {/* 6-Day Study Plan & Mode Format Selector */}
-                <div className="space-y-3 text-left">
-                  <div className="text-xs font-extrabold text-[#0D224A] uppercase tracking-wider">
-                    {selectedLang === 'EN' ? 'Voyager 6-Day Study Plan Sessions (~21 Qs Each):' : 'Sesiones del Plan de 6 Días Voyager (~21 Preguntas):'}
+                    {/* Step 2: Years as Permanent Resident */}
+                    <div className="bg-[#F7F3EC] p-4 rounded-[14px] space-y-2.5 text-left">
+                      <label className="text-[11px] font-bold text-neutral-700 uppercase tracking-wider block">
+                        {selectedLang === 'EN' ? '2. Years as Permanent Resident' : '2. Años con residencia permanente'}
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          { id: 'under15', labelEn: '< 15 yrs', labelEs: '< 15 años' },
+                          { id: '15_19', labelEn: '15 - 19 yrs', labelEs: '15 - 19 años' },
+                          { id: '20plus', labelEn: '20+ yrs', labelEs: '20+ años' },
+                        ].map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setCalcYearsGC(item.id as any)}
+                            className={`px-2 py-2 text-xs sm:text-[13px] font-medium rounded-xl transition-colors cursor-pointer border text-center ${
+                              calcYearsGC === item.id
+                                ? 'bg-black text-white border-black font-semibold'
+                                : 'bg-white text-black border-black/25 hover:border-black'
+                            }`}
+                          >
+                            {selectedLang === 'EN' ? item.labelEn : item.labelEs}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {[
-                      { id: 'Day 1', labelEn: 'Day 1 (Q1-21)', labelEs: 'Día 1 (P1-21)' },
-                      { id: 'Day 2', labelEn: 'Day 2 (Q22-42)', labelEs: 'Día 2 (P22-42)' },
-                      { id: 'Day 3', labelEn: 'Day 3 (Q43-63)', labelEs: 'Día 3 (P43-63)' },
-                      { id: 'Day 4', labelEn: 'Day 4 (Q64-84)', labelEs: 'Día 4 (P64-84)' },
-                      { id: 'Day 5', labelEn: 'Day 5 (Q85-105)', labelEs: 'Día 5 (P85-105)' },
-                      { id: 'Day 6', labelEn: 'Day 6 (Q106-128)', labelEs: 'Día 6 (P106-128)' }
-                    ].map(dayItem => (
+
+                  {/* Clean Result Block */}
+                  <div className="bg-[#F7F3EC] rounded-[14px] p-4 sm:p-5 space-y-2.5 text-left">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                      {selectedLang === 'EN' ? calcResult.badgeEn : calcResult.badgeEs}
+                    </div>
+                    <h4 className="text-base sm:text-[17px] font-bold text-neutral-900">
+                      {selectedLang === 'EN' ? calcResult.titleEn : calcResult.titleEs}
+                    </h4>
+                    <p className="text-[11pt] text-neutral-700 leading-relaxed font-normal">
+                      {selectedLang === 'EN' ? calcResult.descEn : calcResult.descEs}
+                    </p>
+
+                    <div className="pt-2 flex flex-wrap items-center gap-2">
                       <button
-                        key={dayItem.id}
                         type="button"
-                        onClick={() => setExamFormat(dayItem.id as any)}
-                        className={`p-2.5 rounded-xl border-2 transition cursor-pointer flex flex-col justify-between text-xs ${
-                          examFormat === dayItem.id
-                            ? 'border-indigo-900 bg-indigo-50/80 font-bold shadow-2xs'
-                            : 'border-slate-200 hover:border-slate-300 bg-white'
-                        }`}
+                        onClick={() => handleSubTabChange('bilingual')}
+                        className="px-4 py-2 bg-black hover:bg-blue-600 text-white text-xs sm:text-[13px] font-medium rounded-full transition-colors cursor-pointer inline-flex items-center gap-1.5"
                       >
-                        <span className="font-extrabold text-slate-900">
-                          {selectedLang === 'EN' ? dayItem.labelEn : dayItem.labelEs}
-                        </span>
-                        <span className="text-[10px] text-slate-500 font-medium">60% Voyager Goal</span>
+                        <span>{selectedLang === 'EN' ? 'Start Comprende' : 'Iniciar Comprende'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
                       </button>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setExamFormat('personalized_review')}
-                      className={`flex-1 p-3 rounded-xl border-2 transition cursor-pointer flex items-center justify-between text-xs ${
-                        examFormat === 'personalized_review'
-                          ? 'border-purple-600 bg-purple-50 font-bold shadow-2xs text-purple-950'
-                          : 'border-slate-200 hover:border-slate-300 bg-white text-slate-800'
-                      }`}
-                    >
-                      <span className="font-extrabold flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4 text-purple-600" />
-                        {selectedLang === 'EN' ? '🔍 Personalized Review (🟡 Unsure + 🔴 Review)' : '🔍 Repaso Personalizado (🟡 Dudosas + 🔴 Repaso)'}
-                      </span>
-                      <span className="text-[10px] bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full font-bold">Filtered</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setExamFormat('10_standard')}
-                      className={`p-3 rounded-xl border-2 transition cursor-pointer text-xs font-bold ${
-                        examFormat === '10_standard'
-                          ? 'border-[#0D224A] bg-slate-50 text-[#0D224A]'
-                          : 'border-slate-200 bg-white text-slate-700'
-                      }`}
-                    >
-                      {selectedLang === 'EN' ? 'Standard 10 Qs' : 'Estándar 10 Preguntas'}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={() => startExamSimulation(examFormat)}
-                    className="px-8 py-3.5 bg-[#0D224A] hover:bg-[#15346e] text-white font-extrabold text-sm sm:text-base rounded-2xl transition cursor-pointer shadow-md inline-flex items-center gap-2"
-                  >
-                    <Sparkles className="w-5 h-5 text-amber-400" />
-                    <span>{selectedLang === 'EN' ? 'Start Oral Exam Simulation' : 'Iniciar Simulacro de Examen'}</span>
-                  </button>
-                </div>
-              </div>
-            );
-          }
-
-          if (isExamFinished) {
-            const hasPassed = correctCount >= passThreshold;
-            return (
-              <div className="rounded-3xl bg-white border border-slate-200 p-6 sm:p-8 space-y-6 shadow-xs text-center animate-fadeIn">
-                <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-md ${hasPassed ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white'}`}>
-                  {hasPassed ? <Check className="w-8 h-8 stroke-[3]" /> : <X className="w-8 h-8 stroke-[3]" />}
-                </div>
-
-                <div className="space-y-2">
-                  <span className={`text-xs font-bold tracking-wider uppercase px-3 py-1 rounded-full border ${hasPassed ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-rose-50 text-rose-800 border-rose-300'}`}>
-                    {hasPassed ? (selectedLang === 'EN' ? 'PASSED USCIS CIVICS EXAM' : '¡APROBASTE EL EXAMEN DE CÍVICA!') : (selectedLang === 'EN' ? 'NEEDS PRACTICE' : 'REQUIERE MÁS PRÁCTICA')}
-                  </span>
-                  <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-                    {correctCount} / {examQuestions.length} {selectedLang === 'EN' ? 'Correct Answers' : 'Respuestas Correctas'}
-                  </h3>
-                  <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto">
-                    {hasPassed
-                      ? (selectedLang === 'EN' ? `Congratulations! You achieved the ${passThreshold} required correct answers under federal USCIS standards.` : `¡Felicitaciones! Cumpliste con las ${passThreshold} respuestas correctas requeridas según los estándares de USCIS.`)
-                      : (selectedLang === 'EN' ? `You need ${passThreshold} correct answers to pass. Review with the COMPRENDE and PRACTICA modes and try again!` : `Necesitas ${passThreshold} respuestas correctas para aprobar. Repasa con los modos COMPRENDE y PRACTICA e inténtalo de nuevo.`)}
-                  </p>
-                </div>
-
-                {/* Question Breakdown List */}
-                <div className="text-left space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
-                  {examQuestions.map((q, idx) => {
-                    const resp = examResponses[idx];
-                    return (
-                      <div key={idx} className={`p-3 rounded-xl border text-xs sm:text-sm flex items-start gap-2.5 ${resp?.isCorrect ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50/70 border-rose-200'}`}>
-                        <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-white ${resp?.isCorrect ? 'bg-emerald-600' : 'bg-rose-600'}`}>
-                          {resp?.isCorrect ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <X className="w-3.5 h-3.5 stroke-[3]" />}
-                        </div>
-                        <div className="space-y-0.5 flex-1">
-                          <div className="font-bold text-slate-900">{idx + 1}. {q.questionEn}</div>
-                          <div className="text-slate-600 text-xs">
-                            <span className="font-semibold">{selectedLang === 'EN' ? 'Your Answer: ' : 'Tu Respuesta: '}</span>
-                            <span>{resp?.userAnswer || (selectedLang === 'EN' ? 'No answer' : 'Sin respuesta')}</span>
-                          </div>
-                          {!resp?.isCorrect && (
-                            <div className="text-slate-700 text-xs">
-                              <span className="font-semibold text-emerald-800">{selectedLang === 'EN' ? 'Accepted: ' : 'Aceptable: '}</span>
-                              <span>{q.answersEn[0]}</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => startExamSimulation(examFormat)}
-                    className="px-6 py-2.5 bg-[#0D224A] hover:bg-[#15346e] text-white font-bold text-xs sm:text-sm rounded-xl transition cursor-pointer shadow-xs"
-                  >
-                    {selectedLang === 'EN' ? 'Take Another Exam' : 'Tomar Otro Examen'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSubTabChange('bilingual')}
-                    className="px-6 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs sm:text-sm rounded-xl transition cursor-pointer border border-slate-300"
-                  >
-                    {selectedLang === 'EN' ? 'Back to COMPRENDE' : 'Volver a COMPRENDE'}
-                  </button>
-                </div>
-              </div>
-            );
-          }
-
-          if (!currentOralQ) return null;
-
-          return (
-            <div className="rounded-3xl bg-[#F7F4EE] border border-[#E5DFD3] p-5 sm:p-7 shadow-xs space-y-4 relative animate-fadeIn">
-              {/* Header Status Bar */}
-              <div className="flex items-center justify-between gap-2 border-b border-[#EAE4D8] pb-3 text-xs font-bold text-slate-600">
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#0D224A] text-white text-[11px]">
-                    {selectedLang === 'EN' ? `Question ${currentExamIndex + 1} of ${examQuestions.length}` : `Pregunta ${currentExamIndex + 1} de ${examQuestions.length}`}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px]">
-                    {selectedLang === 'EN' ? `Score: ${correctCount} (${passThreshold} to pass)` : `Aciertos: ${correctCount} (${passThreshold} para aprobar)`}
-                  </span>
-                </div>
-              </div>
-
-              {/* Central Question Display */}
-              <div className="py-2 text-center space-y-2.5">
-                {/* Helper Notice */}
-                <div className="bg-amber-100/60 border border-amber-300/70 rounded-2xl p-2.5 text-center text-xs font-semibold text-stone-800 shadow-2xs">
-                  <p>
-                    {selectedLang === 'EN'
-                      ? '💡 If you do not remember the question, click the 🔊 PREGUNTA button below to hear Officer Voyager repeat it.'
-                      : '💡 Si no recuerdas la pregunta, haz clic en el botón 🔊 PREGUNTA para que el Oficial Voyager la repita.'}
-                  </p>
-                </div>
-
-                <div className="flex flex-col items-center justify-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const prompt = `[SYSTEM INSTRUCTION: As Officer Voyager, read question #${currentExamIndex + 1} clearly in English: "${currentOralQ.questionEn}".]`;
-                      onAskVoyager(prompt);
-                    }}
-                    className="flex flex-col items-center justify-center gap-1 group cursor-pointer active:scale-95 transition-all"
-                    title={selectedLang === 'EN' ? 'Listen to Officer Voyager' : 'Escuchar a Oficial Voyager'}
-                  >
-                    <div className="w-10 h-10 rounded-full bg-blue-600 group-hover:bg-red-600 text-white transition-all flex items-center justify-center shadow-md">
-                      <Volume2 className="w-5 h-5 text-white" />
+                      <button
+                        type="button"
+                        onClick={() => handleSubTabChange('english')}
+                        className="px-4 py-2 bg-white hover:bg-black hover:text-white text-black border border-black text-xs sm:text-[13px] font-medium rounded-full transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <span>{selectedLang === 'EN' ? 'Start Practica' : 'Practicar en inglés'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSubTabChange('exam', calcResult.type === '65_20' ? '65_20' : '10_standard')}
+                        className="px-4 py-2 bg-white hover:bg-black hover:text-white text-black border border-black text-xs sm:text-[13px] font-medium rounded-full transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <span>{selectedLang === 'EN' ? 'Simulated Exam' : 'Simular examen'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                    <span className="text-xs font-black tracking-wider uppercase text-slate-800 group-hover:text-red-600 transition-colors">
-                      🔊 {selectedLang === 'EN' ? 'PREGUNTA (QUESTION)' : 'PREGUNTA'}
+                  </div>
+                </div>
+
+                {/* White Inner Card 2: USCIS Versions & Exemptions */}
+                <div className="bg-white rounded-[16px] sm:rounded-[18px] p-4 sm:p-6 space-y-4 text-left">
+                  <h3 className="text-[13.5px] sm:text-[15px] font-bold tracking-wide uppercase text-neutral-900">
+                    {selectedLang === 'EN' ? 'USCIS Civics Test Versions & Exemptions' : 'Versiones del examen y excepciones de USCIS'}
+                  </h3>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    <div className="bg-[#F7F3EC] rounded-[14px] p-4 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                        <span>{selectedLang === 'EN' ? '128 Questions' : '128 Preguntas'}</span>
+                        <span>M-1778</span>
+                      </div>
+                      <h4 className="font-bold text-neutral-900 text-sm sm:text-[15px]">
+                        {selectedLang === 'EN' ? '128 Civics Questions Bank' : 'Banco de 128 Preguntas Cívicas'}
+                      </h4>
+                      <p className="text-xs sm:text-[13.5px] font-normal text-neutral-700 leading-relaxed">
+                        {selectedLang === 'EN'
+                          ? 'The expanded bank covering American Government, American History, and Integrated Civics in full depth.'
+                          : 'El banco integral ampliado que abarca Gobierno Estadounidense, Historia de EE.UU. y Cívica Integrada a profundidad.'}
+                      </p>
+                    </div>
+
+                    <div className="bg-[#F7F3EC] rounded-[14px] p-4 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                        <span>65 / 20</span>
+                        <span>{selectedLang === 'EN' ? '20 Questions' : '20 Preguntas'}</span>
+                      </div>
+                      <h4 className="font-bold text-neutral-900 text-sm sm:text-[15px]">
+                        {selectedLang === 'EN' ? '65/20 Special Consideration' : 'Exención Especial 65/20'}
+                      </h4>
+                      <p className="text-xs sm:text-[13.5px] font-normal text-neutral-700 leading-relaxed">
+                        {selectedLang === 'EN'
+                          ? 'For applicants 65+ years old with 20+ years of Green Card. You only study 20 designated questions with interpreter option.'
+                          : 'Para solicitantes de 65+ años con 20+ años de residencia. Solo estudias 20 preguntas seleccionadas y puedes usar intérprete.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="pt-1 flex justify-start">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prompt = selectedLang === 'ES'
+                          ? '[INSTRUCCIÓN DE SISTEMA: Como Officer Voyager (pronunciando "Voyager" en inglés estadounidense), saluda al usuario amablemente en singular y explícale con total claridad qué tipo de examen de cívica le corresponde según su edad y años con Green Card.]'
+                          : '[SYSTEM INSTRUCTION: As Officer Voyager, warmly explain in detail which USCIS civics exam applies to the user based on their age and permanent residency.]';
+                        onAskVoyager(prompt);
+                      }}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-black bg-white hover:bg-black hover:text-white text-black text-xs sm:text-[13px] font-medium transition-colors cursor-pointer"
+                    >
+                      <Volume2 className="w-3.5 h-3.5 shrink-0 stroke-[2.2]" />
+                      <span>{selectedLang === 'EN' ? 'Ask Voyager about your specific case' : 'Consultar a Voyager sobre tu caso específico'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* MODE: BILINGUAL (COMPRENDE) OR ENGLISH (PRACTICA) */}
+            {(mode === 'bilingual' || mode === 'english') && question && (
+              <div className="space-y-3 relative animate-fadeIn">
+                <div className="rounded-[16px] sm:rounded-[18px] bg-white p-5 sm:p-7 space-y-5 relative">
+                  {/* Top Row: Mastery Dots & Question Counter */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setResult(null)}
+                        title={selectedLang === 'EN' ? 'Unclassified / Reset' : 'Sin clasificar / Reiniciar'}
+                        className="p-1 bg-transparent border-0 cursor-pointer active:scale-95 flex items-center justify-center"
+                      >
+                        <span className={`w-3 h-3 rounded-full inline-block transition-all ${result === null ? 'bg-slate-900 ring-2 ring-slate-400 scale-125' : 'bg-slate-900 hover:scale-110'}`} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setResult(result === 'correct' ? null : 'correct')}
+                        title={selectedLang === 'EN' ? 'Correct / Mastered' : 'Correcta / Dominada'}
+                        className="p-1 bg-transparent border-0 cursor-pointer active:scale-95 flex items-center justify-center"
+                      >
+                        <span className={`w-3 h-3 rounded-full inline-block transition-all ${result === 'correct' ? 'bg-emerald-600 ring-2 ring-emerald-400 scale-125' : 'bg-emerald-500 hover:scale-110'}`} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setResult(result === 'unsure' ? null : 'unsure')}
+                        title={selectedLang === 'EN' ? 'Confused / Unsure' : 'Confuso / Dudoso'}
+                        className="p-1 bg-transparent border-0 cursor-pointer active:scale-95 flex items-center justify-center"
+                      >
+                        <span className={`w-3 h-3 rounded-full inline-block transition-all ${result === 'unsure' ? 'bg-amber-500 ring-2 ring-amber-300 scale-125' : 'bg-amber-400 hover:scale-110'}`} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setResult(result === 'review' ? null : 'review')}
+                        title={selectedLang === 'EN' ? 'Incorrect / Needs Review' : 'Mala / Repasar'}
+                        className="p-1 bg-transparent border-0 cursor-pointer active:scale-95 flex items-center justify-center"
+                      >
+                        <span className={`w-3 h-3 rounded-full inline-block transition-all ${result === 'review' ? 'bg-rose-600 ring-2 ring-rose-300 scale-125' : 'bg-rose-500 hover:scale-110'}`} />
+                      </button>
+                    </div>
+
+                    <span className="text-xs sm:text-sm font-bold text-neutral-600 tabular-nums tracking-wider">
+                      {index + 1} / {questions.length}
                     </span>
-                  </button>
-                </div>
+                  </div>
 
-                <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 leading-snug max-w-xl mx-auto">
-                  {currentOralQ.questionEn}
-                </h3>
-                {selectedLang === 'ES' && (
-                  <p className="text-xs sm:text-sm text-slate-600 font-medium italic">
-                    {currentOralQ.questionEs}
-                  </p>
-                )}
-              </div>
+                  {/* Audio Trigger */}
+                  <div className="flex flex-col items-center justify-center pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onAskVoyager(
+                        mode === 'english'
+                          ? '[SYSTEM INSTRUCTION: You are Officer Voyager in PRÁCTICA mode. Read Question #' + question.id + ': "' + question.questionEn + '" clearly in American English. Focus on helping the applicant pass the test.]'
+                          : '[SYSTEM INSTRUCTION: You are Officer Voyager in COMPRENDE mode. Read Question #' + question.id + ': "' + question.questionEn + '" clearly in American English. Primary purpose: help the applicant understand the concept and anchor the official answer to PASS THE TEST.]'
+                      )}
+                      className="flex flex-col items-center justify-center group cursor-pointer active:scale-95 transition-all bg-transparent border-0 p-0"
+                      title={selectedLang === 'EN' ? 'Click to listen to question' : 'Haz clic para escuchar la pregunta'}
+                      aria-label={selectedLang === 'EN' ? 'Click to listen to question' : 'Haz clic para escuchar la pregunta'}
+                    >
+                      <div className="bg-transparent border-0 p-1 flex items-center justify-center">
+                        <Volume2 className="w-9 h-9 text-neutral-900 group-hover:text-blue-600 group-hover:scale-110 transition-all stroke-[2.2]" />
+                      </div>
+                    </button>
+                  </div>
 
-              {/* Input / Voice Response Area */}
-              <div className="bg-white rounded-2xl p-4 border border-[#DDD5C5] space-y-3">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={examInputText}
-                    onChange={(e) => setExamInputText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && examInputText.trim()) {
-                        handleEvaluateExamAnswer(examInputText);
-                      }
-                    }}
-                    placeholder={
-                      selectedLang === 'EN'
-                        ? 'Type or speak your answer in English...'
-                        : 'Escribe o di tu respuesta en inglés...'
-                    }
-                    className="flex-1 px-3 py-2.5 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0D224A] text-slate-900"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleEvaluateExamAnswer(examInputText)}
-                    disabled={!examInputText.trim()}
-                    className="px-4 py-2.5 bg-[#0D224A] hover:bg-[#15346e] disabled:opacity-50 text-white font-bold text-xs rounded-xl transition cursor-pointer shrink-0 shadow-xs"
-                  >
-                    {selectedLang === 'EN' ? 'Check Answer' : 'Evaluar'}
-                  </button>
-                </div>
-
-                {/* Evaluation Status Banner */}
-                {currentResponse && (
-                  <div className={`p-3 rounded-xl border text-xs sm:text-sm space-y-1.5 animate-fadeIn ${currentResponse.isCorrect ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-rose-50 border-rose-300 text-rose-900'}`}>
-                    <div className="flex items-center justify-between font-bold">
-                      <span className="flex items-center gap-1.5">
-                        {currentResponse.isCorrect ? <Check className="w-4 h-4 text-emerald-600 stroke-[3]" /> : <X className="w-4 h-4 text-rose-600 stroke-[3]" />}
-                        {currentResponse.isCorrect ? (selectedLang === 'EN' ? 'Correct!' : '¡Correcto!') : (selectedLang === 'EN' ? 'Incorrect / Not Quite' : 'Incorrecto')}
-                      </span>
+                  {/* Clear Question Text */}
+                  <div className="py-2 text-center space-y-2">
+                    <div className="text-xl sm:text-2xl font-medium text-neutral-900 leading-snug max-w-2xl mx-auto">
                       <button
                         type="button"
-                        onClick={() => setShowExamAcceptedAnswers(!showExamAcceptedAnswers)}
-                        className="text-xs text-slate-600 underline cursor-pointer hover:text-slate-900"
-                      >
-                        {showExamAcceptedAnswers ? (selectedLang === 'EN' ? 'Hide Answers' : 'Ocultar Respuestas') : (selectedLang === 'EN' ? 'View Accepted Answers' : 'Ver Respuestas Aceptadas')}
-                      </button>
+                        onClick={cycleResult}
+                        className={`inline-block w-3.5 h-3.5 rounded-full mr-2.5 -mt-1 align-middle transition-all cursor-pointer hover:scale-110 active:scale-95 ${bulletColorClass}`}
+                        title={
+                          result === 'correct' ? (selectedLang === 'EN' ? 'Correct (Click to change)' : 'Correcta (Clic para cambiar)') :
+                          result === 'unsure' ? (selectedLang === 'EN' ? 'Unsure / Partial (Click to change)' : 'Dudosa (Clic para cambiar)') :
+                          result === 'review' ? (selectedLang === 'EN' ? 'Incorrect (Click to change)' : 'Incorrecta (Clic para cambiar)') :
+                          (selectedLang === 'EN' ? 'Default / Unanswered (Click to change)' : 'Por responder (Clic para cambiar)')
+                        }
+                        aria-label="Estado de respuesta"
+                      />
+                      <span>{question.questionEn}</span>
                     </div>
-
-                    {showExamAcceptedAnswers && (
-                      <div className="pt-1 text-xs text-slate-700 border-t border-slate-200/60 space-y-1">
-                        <div className="font-semibold">{selectedLang === 'EN' ? 'Acceptable USCIS answers:' : 'Respuestas aceptables por USCIS:'}</div>
-                        <ul className="list-disc list-inside space-y-0.5">
-                          {currentOralQ.answersEn.map((ans, idx) => (
-                            <li key={idx}>{ans}</li>
-                          ))}
-                        </ul>
+                    {bilingual && (
+                      <div className="text-sm sm:text-[15px] text-neutral-600 font-normal max-w-2xl mx-auto leading-relaxed">
+                        {question.questionEs}
                       </div>
                     )}
                   </div>
-                )}
-              </div>
 
-              {/* Bottom Navigation */}
-              <div className="flex items-center justify-between pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (currentExamIndex > 0) {
-                      setCurrentExamIndex(currentExamIndex - 1);
-                      setExamInputText('');
-                      setShowExamAcceptedAnswers(false);
-                    }
-                  }}
-                  disabled={currentExamIndex === 0}
-                  className="p-1 -ml-1 text-black hover:text-red-600 disabled:opacity-30 disabled:hover:text-black transition-all cursor-pointer flex items-center justify-center"
-                  title={selectedLang === 'EN' ? 'Previous Question' : 'Pregunta anterior'}
-                >
-                  <ChevronLeft className="w-7 h-7 stroke-[2.5]" />
-                </button>
+                  {/* Answer Reveal Section */}
+                  <div className="pt-1 relative space-y-3">
+                    <div className="flex flex-col items-center justify-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleReadAnswer();
+                          setShowAnswers(prev => !prev);
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-black bg-white hover:bg-black hover:text-white text-black text-xs sm:text-[13px] font-medium transition-colors cursor-pointer"
+                        title={selectedLang === 'EN' ? 'Listen & show acceptable answers' : 'Escuchar y ver respuestas aceptables'}
+                        aria-label="Escuchar y ver respuestas aceptables"
+                      >
+                        <Info className="w-4 h-4 stroke-[2]" />
+                        <span>{showAnswers ? (selectedLang === 'EN' ? 'Hide Answers' : 'Ocultar respuestas') : (selectedLang === 'EN' ? 'Show & Hear Answers' : 'Ver y escuchar respuestas')}</span>
+                        {showAnswers ? <ChevronUp className="w-4 h-4 stroke-[2.2]" /> : <ChevronDown className="w-4 h-4 stroke-[2.2]" />}
+                      </button>
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={handleNextExamQuestion}
-                  className="px-5 py-2 bg-[#0D224A] hover:bg-[#15346e] text-white font-bold text-xs rounded-xl transition cursor-pointer shadow-xs inline-flex items-center gap-2"
-                >
-                  <span>{currentExamIndex + 1 === examQuestions.length ? (selectedLang === 'EN' ? 'Finish Exam' : 'Finalizar Examen') : (selectedLang === 'EN' ? 'Next Question' : 'Siguiente Pregunta')}</span>
-                  <PointingHandIcon className="w-7 h-3.5 text-white" />
-                </button>
+                    {showAnswers && (
+                      <div className="rounded-[14px] bg-[#F7F3EC] p-4 space-y-2.5 text-xs sm:text-sm animate-fadeIn text-center">
+                        <span className="text-[11px] font-bold uppercase text-neutral-500 tracking-wider block">
+                          {selectedLang === 'EN' ? 'Acceptable Answers' : 'Respuestas aceptables'}
+                        </span>
+                        {question.answersEn.map((ansEn, idx) => {
+                          const ansEs = question.answersEs && question.answersEs[idx];
+                          return (
+                            <div key={idx} className="leading-snug py-0.5">
+                              <span className="font-semibold text-neutral-900">{ansEn}</span>
+                              {bilingual && ansEs ? (
+                                <>
+                                  <span className="mx-2 text-neutral-400 font-normal">/</span>
+                                  <span className="text-neutral-700 font-normal">{ansEs}</span>
+                                </>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Navigation Bar inside card */}
+                    <div className="flex items-center justify-between pt-3 border-t border-neutral-100">
+                      <button
+                        type="button"
+                        onClick={prev}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-black/25 hover:border-black bg-white text-neutral-900 text-xs sm:text-[13px] font-medium transition-colors cursor-pointer"
+                        title={selectedLang === 'EN' ? 'Previous question' : 'Pregunta anterior'}
+                        aria-label={selectedLang === 'EN' ? 'Previous question' : 'Pregunta anterior'}
+                      >
+                        <ChevronLeft className="w-4 h-4 stroke-[2.2]" />
+                        <span>{selectedLang === 'EN' ? 'Previous' : 'Anterior'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={next}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black hover:bg-blue-600 text-white text-xs sm:text-[13px] font-medium transition-colors cursor-pointer"
+                        title={selectedLang === 'EN' ? 'Next question' : 'Siguiente pregunta'}
+                        aria-label={selectedLang === 'EN' ? 'Next question' : 'Siguiente pregunta'}
+                      >
+                        <span>{selectedLang === 'EN' ? 'Next' : 'Siguiente'}</span>
+                        <ArrowRight className="w-4 h-4 stroke-[2.2]" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
-          );
-        })()}
+            )}
+
+            {/* MODE: EXAM / TOMA EXAMEN */}
+            {mode === 'exam' && (() => {
+              const responsesList = Object.values(examResponses) as Array<{ isCorrect: boolean; userAnswer: string; question: (typeof ALL_CIVICS_128_QUESTIONS)[0] }>;
+              const correctCount = responsesList.filter(r => r?.isCorrect).length;
+              const maxQuestions = examQuestions.length > 0 ? examQuestions.length : (examFormat === '20_extended' ? 20 : 10);
+              const passThreshold = Math.ceil(maxQuestions * 0.6);
+              const currentOralQ = examQuestions[currentExamIndex];
+              const currentResponse = examResponses[currentExamIndex];
+              const isExamFinished = examStarted && examQuestions.length > 0 && Object.keys(examResponses).length >= examQuestions.length;
+
+              if (!examStarted) {
+                const summary = CivicsExamTracker.getExerciseProgressSummary(selectedLang);
+                return (
+                  <div className="rounded-[16px] sm:rounded-[18px] bg-white p-5 sm:p-6 space-y-5 text-left animate-fadeIn">
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold tracking-wider uppercase text-neutral-500">
+                        {selectedLang === 'EN' ? 'Official USCIS Oral Simulation' : 'Simulacro oficial de entrevista oral'}
+                      </div>
+                      <h3 className="text-lg sm:text-xl font-bold text-neutral-900">
+                        {selectedLang === 'EN' ? 'USCIS Civics Oral Exam with Officer Voyager' : 'Examen Cívico Oral con Oficial Voyager'}
+                      </h3>
+                      <p className="text-[11pt] font-normal text-neutral-700 leading-relaxed">
+                        {selectedLang === 'EN'
+                          ? 'Officer Voyager reads questions out loud in English, and you respond verbally or by typing. 6 out of 10 correct answers are required to pass.'
+                          : 'El Oficial Voyager lee las preguntas en voz alta en inglés y tú respondes verbalmente o escribiendo. Se requieren 6 de 10 respuestas correctas para aprobar.'}
+                      </p>
+                    </div>
+
+                    {/* Returning Student Progress Summary */}
+                    <div className="bg-[#F7F3EC] rounded-[14px] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-neutral-800 uppercase tracking-wider">
+                          {selectedLang === 'EN' ? 'Student Progress & Remaining Tests' : 'Resumen de tu avance'}
+                        </span>
+                        <span className="text-xs font-semibold text-neutral-700">
+                          {summary.exerciseCompleted
+                            ? (selectedLang === 'EN' ? '6-Test Exercise Complete' : 'Ejercicio de 6 exámenes completado')
+                            : (selectedLang === 'EN' ? `${summary.testsRemaining} Test(s) Remaining` : `Quedan ${summary.testsRemaining} examen(es)`)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-left">
+                        <div className="bg-white p-3 rounded-xl">
+                          <div className="text-lg font-bold text-neutral-900 tabular-nums">{summary.testsTaken}</div>
+                          <div className="text-[10.5px] font-medium text-neutral-500 uppercase tracking-wide">{selectedLang === 'EN' ? 'Exams Taken' : 'Tomados'}</div>
+                        </div>
+                        <div className="bg-white p-3 rounded-xl">
+                          <div className="text-lg font-bold text-emerald-700 tabular-nums">{summary.testsPassed}</div>
+                          <div className="text-[10.5px] font-medium text-neutral-500 uppercase tracking-wide">{selectedLang === 'EN' ? 'Succeeded' : 'Aprobados'}</div>
+                        </div>
+                        <div className="bg-white p-3 rounded-xl">
+                          <div className="text-lg font-bold text-rose-700 tabular-nums">{summary.testsFailed}</div>
+                          <div className="text-[10.5px] font-medium text-neutral-500 uppercase tracking-wide">{selectedLang === 'EN' ? 'Failed' : 'Reprobados'}</div>
+                        </div>
+                        <div className="bg-white p-3 rounded-xl">
+                          <div className="text-lg font-bold text-amber-700 tabular-nums">{summary.testsRemaining}</div>
+                          <div className="text-[10.5px] font-medium text-neutral-500 uppercase tracking-wide">{selectedLang === 'EN' ? 'Remaining' : 'Restantes'}</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 6-Day Study Plan & Mode Format Selector */}
+                    <div className="space-y-3">
+                      <div className="text-[11px] font-bold text-neutral-700 uppercase tracking-wider">
+                        {selectedLang === 'EN' ? 'Voyager 6-Day Study Plan Sessions (~21 Qs Each)' : 'Sesiones del plan de 6 días Voyager (~21 preguntas)'}
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {[
+                          { id: 'Day 1', labelEn: 'Day 1 (Q1-21)', labelEs: 'Día 1 (P1-21)' },
+                          { id: 'Day 2', labelEn: 'Day 2 (Q22-42)', labelEs: 'Día 2 (P22-42)' },
+                          { id: 'Day 3', labelEn: 'Day 3 (Q43-63)', labelEs: 'Día 3 (P43-63)' },
+                          { id: 'Day 4', labelEn: 'Day 4 (Q64-84)', labelEs: 'Día 4 (P64-84)' },
+                          { id: 'Day 5', labelEn: 'Day 5 (Q85-105)', labelEs: 'Día 5 (P85-105)' },
+                          { id: 'Day 6', labelEn: 'Day 6 (Q106-128)', labelEs: 'Día 6 (P106-128)' }
+                        ].map(dayItem => (
+                          <button
+                            key={dayItem.id}
+                            type="button"
+                            onClick={() => setExamFormat(dayItem.id as any)}
+                            className={`p-2.5 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between text-xs text-left ${
+                              examFormat === dayItem.id
+                                ? 'border-black bg-black text-white font-semibold'
+                                : 'border-black/20 hover:border-black bg-white text-neutral-900'
+                            }`}
+                          >
+                            <span className="font-semibold">
+                              {selectedLang === 'EN' ? dayItem.labelEn : dayItem.labelEs}
+                            </span>
+                            <span className={`text-[10.5px] ${examFormat === dayItem.id ? 'text-neutral-300' : 'text-neutral-500'}`}>
+                              60% Voyager Goal
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setExamFormat('personalized_review')}
+                          className={`flex-1 p-3 rounded-xl border transition-colors cursor-pointer flex items-center justify-between text-xs ${
+                            examFormat === 'personalized_review'
+                              ? 'border-black bg-black text-white font-semibold'
+                              : 'border-black/20 hover:border-black bg-white text-neutral-900'
+                          }`}
+                        >
+                          <span className="font-semibold">
+                            {selectedLang === 'EN' ? 'Personalized Review (Unsure + Review)' : 'Repaso personalizado (Dudosas + Repaso)'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setExamFormat('10_standard')}
+                          className={`p-3 rounded-xl border transition-colors cursor-pointer text-xs font-semibold ${
+                            examFormat === '10_standard'
+                              ? 'border-black bg-black text-white'
+                              : 'border-black/20 hover:border-black bg-white text-neutral-900'
+                          }`}
+                        >
+                          {selectedLang === 'EN' ? 'Standard 10 Qs' : 'Estándar 10 preguntas'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => startExamSimulation(examFormat)}
+                        className="px-6 py-2.5 bg-black hover:bg-blue-600 text-white font-semibold text-xs sm:text-sm rounded-full transition-colors cursor-pointer inline-flex items-center gap-2"
+                      >
+                        <span>{selectedLang === 'EN' ? 'Start Oral Exam Simulation' : 'Iniciar simulacro de examen'}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              if (isExamFinished) {
+                const hasPassed = correctCount >= passThreshold;
+                return (
+                  <div className="rounded-[16px] sm:rounded-[18px] bg-white p-5 sm:p-7 space-y-5 text-left animate-fadeIn">
+                    <div className="flex items-start gap-3">
+                      <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-white ${hasPassed ? 'bg-emerald-600' : 'bg-rose-600'}`}>
+                        {hasPassed ? <Check className="w-5 h-5 stroke-[3]" /> : <X className="w-5 h-5 stroke-[3]" />}
+                      </div>
+                      <div className="space-y-1">
+                        <div className={`text-[11px] font-bold tracking-wider uppercase ${hasPassed ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          {hasPassed ? (selectedLang === 'EN' ? 'Passed USCIS Civics Exam' : 'Aprobaste el examen de Cívica') : (selectedLang === 'EN' ? 'Needs Practice' : 'Requiere más práctica')}
+                        </div>
+                        <h3 className="text-xl sm:text-2xl font-bold text-neutral-900 tabular-nums">
+                          {correctCount} / {examQuestions.length} {selectedLang === 'EN' ? 'Correct Answers' : 'Respuestas correctas'}
+                        </h3>
+                        <p className="text-xs sm:text-sm text-neutral-600 font-normal">
+                          {hasPassed
+                            ? (selectedLang === 'EN' ? `Congratulations! You achieved the ${passThreshold} required correct answers under USCIS standards.` : `¡Felicitaciones! Cumpliste con las ${passThreshold} respuestas correctas requeridas según los estándares de USCIS.`)
+                            : (selectedLang === 'EN' ? `You need ${passThreshold} correct answers to pass. Review with Comprende and Practica and try again.` : `Necesitas ${passThreshold} respuestas correctas para aprobar. Repasa en Comprende y Practica e inténtalo de nuevo.`)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Question Breakdown List */}
+                    <div className="text-left space-y-2 max-h-[260px] overflow-y-auto pr-1">
+                      {examQuestions.map((q, idx) => {
+                        const resp = examResponses[idx];
+                        return (
+                          <div key={idx} className={`p-3 rounded-xl text-xs sm:text-sm flex items-start gap-2.5 ${resp?.isCorrect ? 'bg-emerald-50/70' : 'bg-rose-50/70'}`}>
+                            <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-white ${resp?.isCorrect ? 'bg-emerald-600' : 'bg-rose-600'}`}>
+                              {resp?.isCorrect ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <X className="w-3.5 h-3.5 stroke-[3]" />}
+                            </div>
+                            <div className="space-y-0.5 flex-1">
+                              <div className="font-semibold text-neutral-900">{idx + 1}. {q.questionEn}</div>
+                              <div className="text-neutral-600 text-xs">
+                                <span className="font-semibold">{selectedLang === 'EN' ? 'Your Answer: ' : 'Tu respuesta: '}</span>
+                                <span>{resp?.userAnswer || (selectedLang === 'EN' ? 'No answer' : 'Sin respuesta')}</span>
+                              </div>
+                              {!resp?.isCorrect && (
+                                <div className="text-neutral-700 text-xs">
+                                  <span className="font-semibold text-emerald-800">{selectedLang === 'EN' ? 'Accepted: ' : 'Aceptable: '}</span>
+                                  <span>{q.answersEn[0]}</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-1 flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => startExamSimulation(examFormat)}
+                        className="px-5 py-2 bg-black hover:bg-blue-600 text-white font-medium text-xs sm:text-sm rounded-full transition-colors cursor-pointer"
+                      >
+                        {selectedLang === 'EN' ? 'Take Another Exam' : 'Tomar otro examen'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSubTabChange('bilingual')}
+                        className="px-5 py-2 bg-white hover:bg-black hover:text-white text-black font-medium text-xs sm:text-sm rounded-full transition-colors cursor-pointer border border-black"
+                      >
+                        {selectedLang === 'EN' ? 'Back to Comprende' : 'Volver a Comprende'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              if (!currentOralQ) return null;
+
+              return (
+                <div className="rounded-[16px] sm:rounded-[18px] bg-white p-5 sm:p-7 space-y-4 relative animate-fadeIn">
+                  {/* Header Status Bar */}
+                  <div className="flex items-center justify-between gap-2 border-b border-neutral-100 pb-3 text-xs font-semibold text-neutral-600 tabular-nums">
+                    <span>
+                      {selectedLang === 'EN' ? `Question ${currentExamIndex + 1} of ${examQuestions.length}` : `Pregunta ${currentExamIndex + 1} de ${examQuestions.length}`}
+                    </span>
+                    <span className="text-emerald-700">
+                      {selectedLang === 'EN' ? `Score: ${correctCount} (${passThreshold} to pass)` : `Aciertos: ${correctCount} (${passThreshold} para aprobar)`}
+                    </span>
+                  </div>
+
+                  {/* Central Question Display */}
+                  <div className="py-2 text-center space-y-3">
+                    <div className="flex flex-col items-center justify-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const prompt = `[SYSTEM INSTRUCTION: As Officer Voyager, read question #${currentExamIndex + 1} clearly in English: "${currentOralQ.questionEn}".]`;
+                          onAskVoyager(prompt);
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-black bg-white hover:bg-black hover:text-white text-black text-xs font-semibold transition-colors cursor-pointer"
+                        title={selectedLang === 'EN' ? 'Listen to Officer Voyager' : 'Escuchar a Oficial Voyager'}
+                      >
+                        <Volume2 className="w-4 h-4 stroke-[2.2]" />
+                        <span>{selectedLang === 'EN' ? 'Hear Question' : 'Escuchar pregunta'}</span>
+                      </button>
+                    </div>
+
+                    <h3 className="text-xl sm:text-2xl font-medium text-neutral-900 leading-snug max-w-xl mx-auto">
+                      {currentOralQ.questionEn}
+                    </h3>
+                    {selectedLang === 'ES' && (
+                      <p className="text-xs sm:text-sm text-neutral-600 font-normal">
+                        {currentOralQ.questionEs}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Input / Voice Response Area */}
+                  <div className="bg-[#F7F3EC] rounded-[14px] p-4 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={examInputText}
+                        onChange={(e) => setExamInputText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && examInputText.trim()) {
+                            handleEvaluateExamAnswer(examInputText);
+                          }
+                        }}
+                        placeholder={
+                          selectedLang === 'EN'
+                            ? 'Type or speak your answer in English...'
+                            : 'Escribe o di tu respuesta en inglés...'
+                        }
+                        className="flex-1 px-3.5 py-2.5 text-xs sm:text-sm bg-white border border-black/20 rounded-xl focus:outline-none focus:border-black text-neutral-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleEvaluateExamAnswer(examInputText)}
+                        disabled={!examInputText.trim()}
+                        className="px-4 py-2.5 bg-black hover:bg-blue-600 disabled:opacity-40 text-white font-medium text-xs rounded-xl transition-colors cursor-pointer shrink-0"
+                      >
+                        {selectedLang === 'EN' ? 'Check Answer' : 'Evaluar'}
+                      </button>
+                    </div>
+
+                    {/* Evaluation Status Banner */}
+                    {currentResponse && (
+                      <div className={`p-3 rounded-xl text-xs sm:text-sm space-y-1.5 animate-fadeIn ${currentResponse.isCorrect ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'}`}>
+                        <div className="flex items-center justify-between font-semibold">
+                          <span className="flex items-center gap-1.5">
+                            {currentResponse.isCorrect ? <Check className="w-4 h-4 text-emerald-600 stroke-[3]" /> : <X className="w-4 h-4 text-rose-600 stroke-[3]" />}
+                            {currentResponse.isCorrect ? (selectedLang === 'EN' ? 'Correct!' : '¡Correcto!') : (selectedLang === 'EN' ? 'Incorrect / Not Quite' : 'Incorrecto')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowExamAcceptedAnswers(!showExamAcceptedAnswers)}
+                            className="text-xs text-neutral-600 underline cursor-pointer hover:text-black"
+                          >
+                            {showExamAcceptedAnswers ? (selectedLang === 'EN' ? 'Hide Answers' : 'Ocultar respuestas') : (selectedLang === 'EN' ? 'View Accepted Answers' : 'Ver respuestas aceptadas')}
+                          </button>
+                        </div>
+
+                        {showExamAcceptedAnswers && (
+                          <div className="pt-1 text-xs text-neutral-700 border-t border-black/10 space-y-1 text-left">
+                            <div className="font-semibold">{selectedLang === 'EN' ? 'Acceptable USCIS answers:' : 'Respuestas aceptables por USCIS:'}</div>
+                            <ul className="list-disc list-inside space-y-0.5">
+                              {currentOralQ.answersEn.map((ans, idx) => (
+                                <li key={idx}>{ans}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Bottom Navigation */}
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (currentExamIndex > 0) {
+                          setCurrentExamIndex(currentExamIndex - 1);
+                          setExamInputText('');
+                          setShowExamAcceptedAnswers(false);
+                        }
+                      }}
+                      disabled={currentExamIndex === 0}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-black/25 hover:border-black disabled:opacity-30 bg-white text-neutral-900 text-xs font-medium transition-colors cursor-pointer"
+                      title={selectedLang === 'EN' ? 'Previous Question' : 'Pregunta anterior'}
+                    >
+                      <ChevronLeft className="w-4 h-4 stroke-[2.2]" />
+                      <span>{selectedLang === 'EN' ? 'Previous' : 'Anterior'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleNextExamQuestion}
+                      className="px-5 py-2 bg-black hover:bg-blue-600 text-white font-medium text-xs rounded-full transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <span>{currentExamIndex + 1 === examQuestions.length ? (selectedLang === 'EN' ? 'Finish Exam' : 'Finalizar examen') : (selectedLang === 'EN' ? 'Next Question' : 'Siguiente pregunta')}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -2726,7 +2738,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     }
   }, [isDictationActive, selectedLang]);
  const [isFadingMascot, setIsFadingMascot] = useState<boolean>(false);
- const [activePolicyModal, setActivePolicyModal] = useState<'privacy' | 'terms' | 'copyright' | 'contact' | null>(null);
+ const [activePolicyModal, setActivePolicyModal] = useState<'privacy' | 'terms' | 'copyright' | 'contact' | 'about' | null>(null);
  const [authModalMode, setAuthModalMode] = useState<'email' | 'google' | null>(null);
  const [authEmail, setAuthEmail] = useState<string>('');
  const [authPassword, setAuthPassword] = useState<string>('');
@@ -5611,11 +5623,11 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
  userRole
  });
  const onboardingWelcomePrompt = `[SYSTEM INSTRUCTION: Crucial Onboarding First Greeting. Speak aloud and write in the chat a warm welcome message in Spanish:
-1. Start strictly with: "¡Bienvenidos!" or "¡Bienvenidos a Voyager!".
-2. NEVER say "Bienvenidos, Estudiante!" or "Bienvenidos, Learner!" or "Bienvenido" or "Bienvenida".
+1. Greet the student in grammatically correct SINGULAR Spanish: "¡Bienvenido, [Nombre]!" (e.g., "¡Bienvenido, Federico!") or "¡Bienvenida, [Nombre]!" or "¡Hola! Te doy la bienvenida a Voyager." NEVER use plural "¡Bienvenidos!" when addressing a single person.
+2. ALWAYS pronounce the name "Voyager" in natural American English ("VOY-uh-jer"), NEVER with Spanish phonetics.
 3. Remind them that you have placed them in Spanish mode ("Modo Español").
 4. Explain that you did this so you can explain to them clearly how the app works.
-5. Keep the greeting fully in Spanish.
+5. Keep the greeting in Spanish (while always pronouncing the brand name "Voyager" in English).
 This message is very important to set up the user for their journey. Do not use English yet.]
 ${greetingPrompt}`;
  
@@ -5662,11 +5674,11 @@ ${greetingPrompt}`;
  userRole
  });
  const onboardingWelcomePrompt = `[SYSTEM INSTRUCTION: Crucial Onboarding First Greeting. Speak aloud and write in the chat a warm welcome message in Spanish:
-1. Start strictly with: "¡Bienvenidos!" or "¡Bienvenidos a Voyager!".
-2. NEVER say "Bienvenidos, Estudiante!" or "Bienvenidos, Learner!" or "Bienvenido" or "Bienvenida".
+1. Greet the student in grammatically correct SINGULAR Spanish: "¡Bienvenido, [Nombre]!" (e.g., "¡Bienvenido, Federico!") or "¡Bienvenida, [Nombre]!" or "¡Hola! Te doy la bienvenida a Voyager." NEVER use plural "¡Bienvenidos!" when addressing a single person.
+2. ALWAYS pronounce the name "Voyager" in natural American English ("VOY-uh-jer"), NEVER with Spanish phonetics.
 3. Remind them that you have placed them in Spanish mode ("Modo Español").
 4. Explain that you did this so you can explain to them clearly how the app works.
-5. Keep the greeting fully in Spanish.
+5. Keep the greeting in Spanish (while always pronouncing the brand name "Voyager" in English).
 This message is very important to set up the user for their journey. Do not use English yet.]
 ${greetingPrompt}`;
  
@@ -6118,43 +6130,6 @@ ${greetingPrompt}`;
         ? sections
         : sections.filter((s) => s.origin === myLessonsMenuFilter);
 
-    const filterOptions: Array<{
-      id: 'all' | MenuLessonOrigin;
-      label: string;
-      title: string;
-      count: number;
-      Icon: React.ComponentType<{ className?: string }>;
-    }> = [
-      {
-        id: 'all',
-        label: selectedLang === 'EN' ? 'All' : 'Todas',
-        title: selectedLang === 'EN' ? 'Show all lessons' : 'Mostrar todas las lecciones',
-        count: allMenuLessons.length,
-        Icon: LayoutGrid,
-      },
-      {
-        id: 'teacher',
-        label: selectedLang === 'EN' ? 'Teacher' : 'Profe',
-        title: selectedLang === 'EN' ? 'Filter lessons assigned by Teacher' : 'Filtrar lecciones asignadas por el Profe',
-        count: teacherLessons.length,
-        Icon: GraduationCap,
-      },
-      {
-        id: 'voyager',
-        label: 'Voyager',
-        title: selectedLang === 'EN' ? 'Filter lessons assigned by Voyager' : 'Filtrar lecciones asignadas por Voyager',
-        count: voyagerLessons.length,
-        Icon: Bot,
-      },
-      {
-        id: 'student',
-        label: selectedLang === 'EN' ? 'Student' : 'Estudiante',
-        title: selectedLang === 'EN' ? 'Filter lessons created by Student' : 'Filtrar lecciones creadas por el Estudiante',
-        count: studentLessons.length,
-        Icon: User,
-      },
-    ];
-
     const handleLaunchMenuLesson = (entry: MenuLessonEntry) => {
       const lessonPayload = entry.rawLesson || {
         id: entry.lessonId,
@@ -6174,24 +6149,23 @@ ${greetingPrompt}`;
       setIsInputActionsMenuOpen(false);
     };
 
-    const visibleLessons = visibleSections.flatMap((section) => section.items);
+    const visibleLessons = allMenuLessons;
 
     return (
       <div
-        className="absolute inset-0 z-[60] w-full h-full bg-[var(--passport-bg)] p-[var(--voyager-panel-gutter)] flex flex-col text-[#1F1A14] text-left animate-fade-in overflow-hidden transition-colors duration-300"
+        className="absolute inset-0 z-[60] w-full h-full bg-[var(--passport-bg)] p-0 flex flex-col text-white text-left animate-fade-in overflow-hidden transition-colors duration-300"
         style={passportCoverSurfaceStyle}
       >
         <div
-          className={`flex flex-col w-full h-full min-h-0 bg-white rounded-[18px] sm:rounded-[22px] overflow-hidden ${
+          className={`flex flex-col w-full h-full min-h-0 bg-transparent overflow-hidden ${
             isFullScreenMode ? 'max-w-2xl mx-auto' : ''
           }`}
         >
-          {/* Top Header, Explainer & Origin Filter Band matching selected index-card grey */}
-          <div className="bg-[var(--index-card-bg)] px-4 sm:px-5 pt-4 sm:pt-5 pb-3.5 sm:pb-4 shrink-0 transition-colors duration-500 ease-out">
-            {/* Style A Header Title with interactive Voyager voice explanation */}
-            <div className="flex items-start justify-between gap-2">
+          {/* Full-Bleed Passport-Blue Dark Header Band */}
+          <div className="bg-[var(--passport-surface)]/75 border-b border-white/10 px-4 sm:px-5 py-3.5 sm:py-4 shrink-0 transition-colors duration-300">
+            <div className="flex items-center justify-between gap-2">
               <div className="text-left min-w-0 flex-1">
-                <h3 className="text-sm sm:text-[15.5px] font-bold tracking-wider text-neutral-900 font-sans uppercase text-left">
+                <h3 className="text-sm sm:text-[15.5px] font-bold tracking-wider text-white font-sans uppercase text-left">
                   <button
                     type="button"
                     onClick={handleExplainMyLessonsMenu}
@@ -6205,15 +6179,10 @@ ${greetingPrompt}`;
                         ? 'Click to hear Voyager explain My Lessons'
                         : 'Haz clic para escuchar a Voyager explicar Mis Lecciones'
                     }
-                    className={`group inline-flex items-center gap-2 text-left uppercase tracking-wider cursor-pointer transition-colors hover:text-blue-600 outline-none focus:outline-none ${
-                      isExplainingMyLessonsMenu ? 'text-blue-600' : ''
+                    className={`group inline-flex items-center gap-2 text-left uppercase tracking-wider text-white cursor-pointer transition-colors hover:text-white/85 outline-none focus:outline-none ${
+                      isExplainingMyLessonsMenu ? 'opacity-90' : ''
                     }`}
                   >
-                    <Volume2
-                      className={`w-[17px] h-[17px] sm:w-[18px] sm:h-[18px] shrink-0 stroke-[2.2] transition-transform group-hover:scale-110 ${
-                        isExplainingMyLessonsMenu ? 'text-blue-600 animate-pulse' : 'text-current'
-                      }`}
-                    />
                     <span className="truncate">{selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}</span>
                   </button>
                 </h3>
@@ -6226,64 +6195,23 @@ ${greetingPrompt}`;
                   setIsInputActionsMenuOpen(false);
                 }}
                 aria-label={selectedLang === 'EN' ? 'Close My Lessons' : 'Cerrar Mis Lecciones'}
-                className="text-neutral-600 hover:text-black transition-colors cursor-pointer p-1 -mt-0.5 rounded-full hover:bg-black/10 outline-none focus:outline-none shrink-0"
+                className="text-[#CBD4E6] hover:text-white transition-colors cursor-pointer p-1 rounded-full hover:bg-white/10 outline-none focus:outline-none shrink-0"
               >
                 <X className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
             </div>
-
-            {/* Style A Explainer Sentence */}
-            <p className="mt-1 mb-3 text-[12pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left">
-              {selectedLang === 'EN'
-                ? 'Select an assigned or personal lesson to practice with Voyager.'
-                : 'Selecciona una lección asignada o creada por ti para practicar con Voyager.'}
-            </p>
-
-            {/* Origin Filter Bar matching the circular-icon navigation style on the right */}
-            <div
-              role="group"
-              aria-label={selectedLang === 'EN' ? 'Filter lessons by creator' : 'Filtrar lecciones por creador'}
-              className="flex flex-wrap items-center gap-x-2.5 sm:gap-x-3.5 gap-y-2 text-xs sm:text-[12.5px]"
-            >
-              {filterOptions.map(({ id, label, title, Icon }) => {
-                const isSelected = myLessonsMenuFilter === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setMyLessonsMenuFilter(id)}
-                    aria-pressed={isSelected}
-                    title={title}
-                    className={`group/origin inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer transition-colors leading-none text-black outline-none focus:outline-none ${
-                      isSelected ? 'font-semibold' : 'font-normal'
-                    }`}
-                  >
-                    <span
-                      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 transition-colors duration-200 ${
-                        isSelected
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-white text-[#1F1A14] group-hover/origin:bg-blue-600 group-hover/origin:text-white'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 stroke-[2]" />
-                    </span>
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
-          {/* Full-Bleed Continuous Lessons List expanding edge-to-edge */}
+          {/* Full-Bleed Dark Passport-Blue Lessons List (titles reduced by 1pt) */}
           <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
             {visibleLessons.length === 0 ? (
-              <div className="w-full bg-white px-4 sm:px-5 py-6">
-                <p className="text-[10pt] text-neutral-500">
-                  {selectedLang === 'EN' ? 'No lessons in this group yet.' : 'Aún no hay lecciones en esta sección.'}
+              <div className="w-full px-4 sm:px-5 py-6">
+                <p className="text-[9.5pt] text-[#CBD4E6]/80">
+                  {selectedLang === 'EN' ? 'No lessons available yet.' : 'Aún no hay lecciones disponibles.'}
                 </p>
               </div>
             ) : (
-              <div className="w-full">
+              <div className="w-full divide-y divide-white/[0.06]">
                 {visibleLessons.map((entry, index) => {
                   const isCurrentLesson =
                     activeGuidedLesson &&
@@ -6295,22 +6223,40 @@ ${greetingPrompt}`;
                       key={`${entry.origin}-${entry.id}`}
                       type="button"
                       onClick={() => handleLaunchMenuLesson(entry)}
-                      className={`w-full px-4 sm:px-5 py-3 sm:py-3.5 rounded-none text-left transition-all duration-150 cursor-pointer group/lesson outline-none focus:outline-none hover:shadow-[inset_0_0_0_1.5px_#000000] ${
-                        index % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
+                      className={`w-full px-4 sm:px-5 py-3 sm:py-3.5 rounded-none text-left transition-all duration-150 cursor-pointer group/lesson outline-none focus:outline-none hover:bg-white/[0.10] ${
+                        isCurrentLesson
+                          ? 'bg-white/[0.12]'
+                          : index % 2 === 0
+                            ? 'bg-transparent'
+                            : 'bg-white/[0.04]'
                       }`}
                     >
-                      {/* Top Row: Lesson Title on left + Tabular Progress Percentage (or green checkmark if completed) on right */}
-                      <div className="flex items-start justify-between gap-2 w-full">
+                      <div className="flex items-center justify-between gap-2.5 w-full">
                         <span
-                          className={`text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight flex-1 min-w-0 truncate font-semibold transition-colors duration-150 group-hover/lesson:text-blue-600 ${
-                            isCurrentLesson ? 'text-blue-600' : 'text-[#2A241C]'
+                          className={`inline-flex items-center shrink-0 transition-colors ${
+                            isCurrentLesson
+                              ? 'text-[#E8B931]'
+                              : 'text-[#CBD4E6] group-hover/lesson:text-[#E8B931]'
+                          }`}
+                        >
+                          {entry.origin === 'teacher' ? (
+                            <GraduationCap className="w-4 h-4" />
+                          ) : entry.origin === 'voyager' ? (
+                            <Bot className="w-4 h-4" />
+                          ) : (
+                            <User className="w-4 h-4" />
+                          )}
+                        </span>
+                        <span
+                          className={`text-[9pt] sm:text-[10.5pt] leading-snug tracking-tight flex-1 min-w-0 truncate font-medium transition-colors duration-150 group-hover/lesson:text-[#E8B931] ${
+                            isCurrentLesson ? 'text-[#E8B931] font-semibold' : 'text-white/95'
                           }`}
                         >
                           {entry.title}
                         </span>
                         {entry.isCompleted ? (
                           <span
-                            className="w-[18px] h-[18px] rounded-full bg-emerald-600 inline-flex items-center justify-center shrink-0 ml-2 mt-0.5"
+                            className="w-[18px] h-[18px] rounded-full bg-emerald-500 inline-flex items-center justify-center shrink-0 ml-2"
                             title={selectedLang === 'EN' ? 'Completed (100%)' : 'Completada (100%)'}
                             aria-label={selectedLang === 'EN' ? 'Completed' : 'Completada'}
                           >
@@ -6318,38 +6264,12 @@ ${greetingPrompt}`;
                           </span>
                         ) : (
                           <span
-                            className={`text-[9.25pt] sm:text-[10pt] font-normal font-sans tabular-nums shrink-0 ml-2 ${
-                              isCurrentLesson ? 'text-blue-600' : 'text-black'
+                            className={`text-[8.75pt] sm:text-[9.5pt] font-normal font-sans tabular-nums shrink-0 ml-2 ${
+                              isCurrentLesson ? 'text-[#E8B931]' : 'text-[#CBD4E6]'
                             }`}
                           >
                             {entry.progressPercentage}%
                           </span>
-                        )}
-                      </div>
-
-                      {/* Second Row: Origin Icon + CEFR Level + Teacher Name */}
-                      <div className="mt-1.5 flex items-center gap-2 text-[11pt] sm:text-[11.5pt] text-neutral-600 min-w-0">
-                        <span
-                          className={`inline-flex items-center shrink-0 transition-colors ${
-                            isCurrentLesson
-                              ? 'text-blue-600'
-                              : 'text-[#1F1A14] group-hover/lesson:text-blue-600'
-                          }`}
-                        >
-                          {entry.origin === 'teacher' ? (
-                            <GraduationCap className="w-[18px] h-[18px]" />
-                          ) : entry.origin === 'voyager' ? (
-                            <Bot className="w-[18px] h-[18px]" />
-                          ) : (
-                            <User className="w-[18px] h-[18px]" />
-                          )}
-                        </span>
-                        <span className="shrink-0 font-normal">{entry.level}</span>
-                        {entry.origin === 'teacher' && entry.teacherName && (
-                          <>
-                            <span className="text-neutral-400">·</span>
-                            <span className="truncate font-normal">{entry.teacherName}</span>
-                          </>
                         )}
                       </div>
                     </button>
@@ -6808,8 +6728,9 @@ ${greetingPrompt}`;
         <div className="absolute top-[var(--voyager-panel-gutter)] left-[var(--voyager-panel-gutter)] z-30">
           <button
             type="button"
+            data-testid="passport-folder-btn"
             onClick={handleToggleMyLessonsOverlay}
-            className={`h-[26px] sm:h-[32px] md:h-[36px] min-w-[20px] flex items-center justify-start transition-colors cursor-pointer active:scale-95 bg-transparent hover:bg-transparent border-0 shadow-none ${
+            className={`min-w-[20px] pt-0 flex items-start justify-start transition-colors cursor-pointer active:scale-95 bg-transparent hover:bg-transparent border-0 shadow-none ${
               isConversationalMenuOpen ? 'text-[#E8B931]' : 'text-[#9CA3AF] hover:text-[#E8B931]'
             }`}
             title={selectedLang === 'EN' ? 'My Lessons' : 'Mis Lecciones'}
@@ -6821,8 +6742,9 @@ ${greetingPrompt}`;
 
         <button
           type="button"
+          data-testid="passport-maximize-btn"
           onClick={() => setIsLiveFullScreen(true)}
-          className="absolute top-[var(--voyager-panel-gutter)] right-[var(--voyager-panel-gutter)] z-30 h-[26px] sm:h-[32px] md:h-[36px] min-w-[20px] flex items-center justify-end transition-colors cursor-pointer active:scale-95 bg-transparent hover:bg-transparent text-[#9CA3AF] hover:text-[#E8B931] border-0 shadow-none"
+          className="absolute top-[var(--voyager-panel-gutter)] right-[var(--voyager-panel-gutter)] z-30 min-w-[20px] pt-0 flex items-start justify-end transition-colors cursor-pointer active:scale-95 bg-transparent hover:bg-transparent text-[#9CA3AF] hover:text-[#E8B931] border-0 shadow-none"
           title={selectedLang === 'EN' ? 'Maximize View' : 'Maximizar Vista'}
         >
           <Maximize className="w-4 h-4 sm:w-5 sm:h-5 text-current transition-colors duration-200" />
@@ -6835,22 +6757,28 @@ ${greetingPrompt}`;
     <div className={`${rightPanelTab === 'home' ? 'pt-2 sm:pt-3 md:pt-3 px-2' : 'pt-0 px-8 sm:px-9'} flex flex-col items-center justify-center text-center select-none z-20 w-full max-w-full`}>
       {rightPanelTab === 'home' ? (
         /* HOMEPAGE GOLD US PASSPORT COVER HEADER */
-        <div className="flex flex-col items-center justify-center text-center animate-fade-in select-none max-w-full">
+        <div
+          data-testid="passport-home-title-block"
+          className="flex flex-col items-center justify-center text-center animate-fade-in select-none max-w-full"
+        >
           <span
-            style={{ fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.26em' }}
-            className="text-[10px] sm:text-[11px] font-semibold text-[#CBD4E6]/90 uppercase pl-[0.26em] block leading-none truncate max-w-full"
+            data-testid="passport-home-kicker"
+            style={{ fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.24em' }}
+            className="text-[12.5px] sm:text-[13.75px] font-semibold text-[#CBD4E6]/90 uppercase pl-[0.24em] block leading-none max-w-full"
           >
             YO SOY USA
           </span>
           <h1
-            style={{ fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.22em', ...passportFlatGoldStyle }}
-            className="text-[26px] sm:text-[32px] md:text-[36px] font-bold mt-1.5 pl-[0.22em] uppercase block leading-none truncate max-w-full relative"
+            data-testid="passport-home-title"
+            style={{ fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.18em', ...passportFlatGoldStyle }}
+            className="text-[32.5px] sm:text-[40px] md:text-[45px] font-bold mt-2 pl-[0.18em] uppercase block leading-none max-w-full relative"
           >
             VOYAGER<span className="text-[0.38em] ml-0.5 font-sans font-bold align-top relative top-[0.18em] inline-block tracking-normal">™</span>
           </h1>
           <span
-            style={{ fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.16em' }}
-            className="text-[8.5px] sm:text-[10px] font-medium text-[#CBD4E6]/85 uppercase mt-2 block leading-snug max-w-full"
+            data-testid="passport-home-subtitle"
+            style={{ fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.13em' }}
+            className="text-[10.5px] sm:text-[12.5px] font-medium text-[#CBD4E6]/85 uppercase mt-2.5 block leading-snug max-w-full"
           >
             {selectedLang === 'EN' ? 'YOUR PASSPORT TO AMERICAN ENGLISH' : 'TU PASAPORTE AL INGLÉS AMERICANO'}
           </span>
@@ -6905,11 +6833,8 @@ ${greetingPrompt}`;
      onMouseEnter={() => setIsPassportSealHovered(true)}
      onMouseLeave={() => setIsPassportSealHovered(false)}
      aria-label={isPaused ? (selectedLang === 'EN' ? 'Resume' : 'Reanudar') : (selectedLang === 'EN' ? 'Pause' : 'Pausar')}
-     className={`relative aspect-square w-full ${
-       rightPanelTab === 'home'
-         ? 'max-w-[290px] sm:max-w-[325px] md:max-w-[355px] max-h-[72%]'
-         : 'max-w-[320px] sm:max-w-[356px] md:max-w-[390px] max-h-full'
-     } flex items-center justify-center cursor-pointer group transition-all duration-300 hover:scale-[1.02] active:scale-95`}
+     data-testid="passport-seal-container"
+     className="relative aspect-square w-[min(88%,318px,44vh)] shrink-0 flex items-center justify-center cursor-pointer group transition-all duration-300 hover:scale-[1.02] active:scale-95"
    >
      <canvas
        ref={particleCanvasRef}
@@ -6941,7 +6866,7 @@ ${greetingPrompt}`;
   <div className="pb-0 w-full relative z-40 flex flex-col items-center justify-center gap-2.5">
     {rightPanelTab === 'home' && (
       /* Name and Avatar at the bottom for Homepage (adapted to Passport Gold & Silver borders) */
-      <div className="flex flex-col items-center justify-center text-center animate-fade-in mb-1.5 z-50 pointer-events-auto">
+      <div className="flex flex-col items-center justify-center text-center animate-fade-in mb-0 z-50 pointer-events-auto">
         <button
           type="button"
           onClick={handleProfilePictureClick}
@@ -6951,7 +6876,10 @@ ${greetingPrompt}`;
           aria-label={!isLoggedIn ? (selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google') : isCurrentUserAdmin ? (selectedLang === 'EN' ? 'Open Admin Panel' : 'Abrir Panel de Administración') : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')}
         >
           {!isLoggedIn ? (
-            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white flex items-center justify-center shadow-sm transition-all duration-300 group-hover:scale-105 active:scale-95">
+            <div
+              data-testid="passport-home-google-icon"
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#2458A8] hover:bg-[#2E6BC4] border-0 shadow-none flex items-center justify-center transition-all duration-300 group-hover:scale-105 active:scale-95"
+            >
               <svg
                 viewBox="0 0 48 48"
                 className="w-6 h-6 sm:w-7 sm:h-7 block"
@@ -6982,8 +6910,9 @@ ${greetingPrompt}`;
             </div>
           )}
           <span
+            data-testid="passport-home-entrada-label"
             style={{ fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.18em', ...passportFlatGoldStyle }}
-            className="text-[11px] sm:text-xs font-semibold uppercase block leading-none truncate max-w-full mt-3 pl-[0.18em] group-hover:text-[#F5C842] transition-colors"
+            className="text-[11px] sm:text-xs font-semibold uppercase block leading-none truncate max-w-full mt-4 pl-[0.18em] group-hover:text-[#F5C842] transition-colors"
           >
             {isLoggedIn ? (authUser?.displayName || visitorFullName || (userName && userName !== 'Estudiante' && userName !== 'Learner' ? userName : null) || 'FEDERICO SANDOVAL') : (selectedLang === 'EN' ? 'ENTER' : 'ENTRADA')}
           </span>
@@ -7085,7 +7014,7 @@ ${greetingPrompt}`;
   </div>
 
  {/* Column 2 (Right Panel): The Cover Page (White layout) */}
- <div className={`md:col-span-1 ${!hasClickedConnect ? 'bg-white' : rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F2F2F2]') : 'bg-[#0D224A]'} rounded-none md:rounded-[32px] flex flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-[100dvh] md:h-full min-h-0 transition-colors duration-300`}>
+ <div className={`md:col-span-1 ${!hasClickedConnect ? 'bg-white' : rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F7F3EC]') : 'bg-[#0D224A]'} rounded-none md:rounded-[32px] flex flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-[100dvh] md:h-full min-h-0 transition-colors duration-300`}>
  {!hasClickedConnect ? (
  /* Disconnected Landing Screen inside the Cover */
  <>
@@ -7156,6 +7085,15 @@ ${greetingPrompt}`;
  <Mail className="w-3 h-3 sm:w-4 sm:h-4" />
   <span>{selectedLang === 'EN' ? 'Contact' : 'Contacto'}</span>
  </button>
+
+ {/* About Us / Nosotros Button */}
+ <button 
+ onClick={() => setActivePolicyModal('about')}
+ className="flex items-center gap-1 sm:gap-1.5 text-neutral-600 hover:text-black transition-colors duration-300 tracking-wider cursor-pointer whitespace-nowrap"
+ >
+ <Info className="w-3 h-3 sm:w-4 sm:h-4" />
+  <span>{selectedLang === 'EN' ? 'About Us' : 'Nosotros'}</span>
+ </button>
  </div>
  </div>
  </>
@@ -7164,7 +7102,7 @@ ${greetingPrompt}`;
  <div className="w-full h-full flex flex-col overflow-hidden bg-transparent relative">
  {/* Header / Tabs */}
  {/* Top Header with Hamburger Button — aligned to shared --voyager-panel-gutter and Passport upper horizontal axis */}
-  <div className={`w-full ${rightPanelTab === "lessons" ? "bg-black text-white border-b border-zinc-800/80" : (rightPanelTab === "chat" ? (isDarkMode ? "bg-[#0F172A] text-white" : "bg-[#F2F2F2] text-black") : "bg-white text-black")} ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? `pt-[var(--voyager-panel-gutter)] pb-4 sm:pb-5` : `pt-[var(--voyager-panel-gutter)] ${rightPanelTab === "civics" ? "pb-3 sm:pb-4" : "pb-2 sm:pb-2.5"}`} px-[var(--voyager-panel-gutter)] flex ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? "items-start" : "items-center"} justify-between gap-3 sm:gap-4 sticky top-0 z-50 flex-shrink-0 relative transition-colors duration-300`}>
+  <div className={`w-full ${rightPanelTab === "lessons" ? "bg-black text-white border-b border-zinc-800/80" : (rightPanelTab === "chat" ? (isDarkMode ? "bg-[#0F172A] text-white" : "bg-[#F7F3EC] text-black") : "bg-white text-black")} ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? `pt-[var(--voyager-panel-gutter)] pb-4 sm:pb-5` : `pt-[var(--voyager-panel-gutter)] ${rightPanelTab === "civics" ? "pb-3 sm:pb-4" : "pb-2 sm:pb-2.5"}`} px-[var(--voyager-panel-gutter)] flex ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? "items-start" : "items-center"} justify-between gap-3 sm:gap-4 sticky top-0 z-50 flex-shrink-0 relative transition-colors duration-300`}>
     {/* Left: Hamburger Toggle Button */}
     <div className="flex items-center gap-2 sm:gap-2.5 z-20 shrink-0 h-[26px] sm:h-[32px] md:h-[36px]">
       <button
@@ -7172,7 +7110,6 @@ ${greetingPrompt}`;
           if (isNavMenuOpen) {
             setIsNavMenuOpen(false);
           } else {
-            
             setNavView('main');
             setIsNavMenuOpen(true);
           }
@@ -7181,7 +7118,7 @@ ${greetingPrompt}`;
         onMouseLeave={() => setIsHamburgerHovered(false)}
         title={selectedLang === 'EN' ? 'Menu' : 'Menú'}
         aria-label={selectedLang === 'EN' ? 'Menu' : 'Menú'}
-        className={`hamburger-hover-growth group relative transition-transform duration-300 ease-out cursor-pointer flex items-center justify-start hover:scale-[1.10] active:scale-95 outline-none ${rightPanelTab === "lessons" ? "h-full p-0 text-white hover:text-blue-400 bg-transparent border-none rounded-xl" : (isDarkMode && rightPanelTab === "chat" ? "w-10 h-10 rounded-full bg-[#0B1528]/90 hover:bg-slate-800 text-white hover:text-blue-400 shadow-lg justify-center" : "h-full p-0 text-slate-900 hover:text-blue-600 bg-transparent border-none rounded-xl")}`}
+        className={`hamburger-hover-growth group relative transition-transform duration-300 ease-out cursor-pointer inline-flex items-center justify-start gap-2 active:scale-95 outline-none ${rightPanelTab === "lessons" ? "h-full px-0.5 text-white hover:text-amber-400 bg-transparent border-none rounded-xl" : (isDarkMode && rightPanelTab === "chat" ? "h-9 px-3 rounded-full bg-[#0B1528]/90 hover:bg-slate-800 text-white hover:text-blue-400 shadow-none" : "h-full px-0.5 text-black hover:text-blue-600 bg-transparent border-none rounded-xl")}`}
       >
         <svg
           viewBox="0 0 24 24"
@@ -7189,9 +7126,9 @@ ${greetingPrompt}`;
           stroke="currentColor"
           strokeLinecap="butt"
           strokeLinejoin="miter"
-          className={`w-6 h-6 ${rightPanelTab === "lessons" ? (isNavMenuOpen ? "text-amber-400" : (isHamburgerHovered ? "text-amber-400" : "text-white")) : (isNavMenuOpen ? (isDarkMode && rightPanelTab === "chat" ? "text-blue-400" : "text-blue-600") : (isDarkMode && rightPanelTab === "chat" ? (isHamburgerHovered ? "text-blue-400" : "text-white") : (isHamburgerHovered ? "text-blue-600" : "text-black")))} transition-all duration-300 ease-out group-hover:scale-[1.055]`}
+          className={`w-[22px] h-[22px] shrink-0 ${rightPanelTab === "lessons" ? (isNavMenuOpen ? "text-amber-400" : (isHamburgerHovered ? "text-amber-400" : "text-white")) : (isNavMenuOpen ? (isDarkMode && rightPanelTab === "chat" ? "text-blue-400" : "text-blue-600") : (isDarkMode && rightPanelTab === "chat" ? (isHamburgerHovered ? "text-blue-400" : "text-white") : (isHamburgerHovered ? "text-blue-600" : "text-black")))} transition-all duration-300 ease-out group-hover:scale-[1.04]`}
           style={{
-            strokeWidth: (isHamburgerHovered || isNavMenuOpen) ? 3.6 : 2.2,
+            strokeWidth: (isHamburgerHovered || isNavMenuOpen) ? 3.2 : 2.2,
             stroke: (isHamburgerHovered || isNavMenuOpen) ? (rightPanelTab === "lessons" ? "#fbbf24" : (isDarkMode && rightPanelTab === "chat" ? "#60a5fa" : "#2563eb")) : undefined,
           }}
         >
@@ -7202,7 +7139,7 @@ ${greetingPrompt}`;
         {cartCount > 0 && !isNavMenuOpen && (
           <span 
             style={{ fontFamily: "'Allerta', 'Allerta Sans', sans-serif" }}
-            className="absolute -top-1.5 -right-3.5 bg-black text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 border border-white/30 shadow-md"
+            className="bg-black text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 border border-white/30"
           >
             {cartCount}
           </span>
@@ -7260,7 +7197,7 @@ ${greetingPrompt}`;
                       className={`h-full transition-all duration-500 rounded-full ${
                         displayProgressPct >= 100
                           ? (isDarkMode ? 'bg-emerald-400' : 'bg-emerald-500')
-                          : (isDarkMode ? 'bg-[#FACC15]' : 'bg-[#B87333]')
+                          : (isDarkMode ? 'bg-[#F59E0B]' : 'bg-[#D97706]')
                       }`}
                       style={{ width: `${displayProgressPct}%` }}
                     />
@@ -7343,46 +7280,46 @@ ${greetingPrompt}`;
     )}
 
 
-    {/* Center: Citizenship Submenu Navigation */}
-    {(rightPanelTab === 'citizenship' || rightPanelTab === 'civics') && (
-      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center gap-0.5 sm:gap-1.5 md:gap-2 text-slate-400 flex-nowrap whitespace-nowrap z-20 max-w-[calc(100%-100px)] overflow-x-auto no-scrollbar">
+    {/* Center: Civics 128 Submenu Navigation (Citizenship tab uses MI PERFIL-style connected folder tabs directly inside the page) */}
+    {rightPanelTab === 'civics' && (
+      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center gap-1 sm:gap-2 text-neutral-500 flex-nowrap whitespace-nowrap z-20 max-w-[calc(100%-160px)] overflow-x-auto no-scrollbar">
         <button 
           onClick={() => {
             setCitizenshipMode('guide');
-            if (rightPanelTab !== 'citizenship') setRightPanelTab('citizenship');
+            setRightPanelTab('citizenship');
           }} 
-          className={`px-1 sm:px-1.5 py-0.5 text-[11px] sm:text-xs md:text-sm font-black uppercase tracking-wider transition-colors cursor-pointer bg-transparent border-none shrink-0 ${citizenshipMode === 'guide' ? 'text-red-600 font-extrabold' : 'text-slate-500 hover:text-slate-900'}`}
+          className="px-1.5 py-0.5 text-[11px] sm:text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer bg-transparent border-none shrink-0 text-neutral-600 hover:text-black"
         >
           {selectedLang === 'EN' ? 'GUIDE' : 'GUÍA'}
         </button>
-        <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-black stroke-[3] shrink-0" />
+        <ArrowRight className="w-3 h-3 text-neutral-400 stroke-[2.2] shrink-0" />
         <button 
           onClick={() => {
             setCitizenshipMode('bilingual');
-            if (rightPanelTab !== 'citizenship') setRightPanelTab('citizenship');
+            setRightPanelTab('citizenship');
           }} 
-          className={`px-1 sm:px-1.5 py-0.5 text-[11px] sm:text-xs md:text-sm font-black uppercase tracking-wider transition-colors cursor-pointer bg-transparent border-none shrink-0 ${citizenshipMode === 'bilingual' ? 'text-red-600 font-extrabold' : 'text-slate-500 hover:text-slate-900'}`}
+          className="px-1.5 py-0.5 text-[11px] sm:text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer bg-transparent border-none shrink-0 text-neutral-600 hover:text-black"
         >
           COMPRENDE
         </button>
-        <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-black stroke-[3] shrink-0" />
+        <ArrowRight className="w-3 h-3 text-neutral-400 stroke-[2.2] shrink-0" />
         <button 
           onClick={() => {
             setCitizenshipMode('english');
-            if (rightPanelTab !== 'citizenship') setRightPanelTab('citizenship');
+            setRightPanelTab('citizenship');
           }} 
-          className={`px-1 sm:px-1.5 py-0.5 text-[11px] sm:text-xs md:text-sm font-black uppercase tracking-wider transition-colors cursor-pointer bg-transparent border-none shrink-0 ${citizenshipMode === 'english' ? 'text-red-600 font-extrabold' : 'text-slate-500 hover:text-slate-900'}`}
+          className="px-1.5 py-0.5 text-[11px] sm:text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer bg-transparent border-none shrink-0 text-neutral-600 hover:text-black"
         >
           PRACTICA
         </button>
-        <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-black stroke-[3] shrink-0" />
+        <ArrowRight className="w-3 h-3 text-neutral-400 stroke-[2.2] shrink-0" />
         <button 
           onClick={() => {
             setCitizenshipMode('exam');
-            if (rightPanelTab !== 'citizenship') setRightPanelTab('citizenship');
+            setRightPanelTab('citizenship');
             setIsLiveFullScreen(true);
           }} 
-          className={`px-1 sm:px-1.5 py-0.5 text-[11px] sm:text-xs md:text-sm font-black uppercase tracking-wider transition-colors cursor-pointer bg-transparent border-none shrink-0 ${citizenshipMode === 'exam' ? 'text-red-600 font-extrabold' : 'text-slate-500 hover:text-slate-900'}`}
+          className="px-1.5 py-0.5 text-[11px] sm:text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer bg-transparent border-none shrink-0 text-neutral-600 hover:text-black"
         >
           EXAMEN
         </button>
@@ -7591,7 +7528,7 @@ ${greetingPrompt}`;
  ) : (
  <div className={`flex-grow h-full w-full flex flex-col overflow-hidden ${
    rightPanelTab === 'lessons' ? 'p-0' : 'pt-1 px-[var(--voyager-panel-gutter)] pb-[var(--voyager-panel-gutter)]'
- } min-h-0 ${rightPanelTab === 'lessons' ? 'bg-[#000000]' : (rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F2F2F2]') : 'bg-white')} transition-colors duration-300`}>
+ } min-h-0 ${rightPanelTab === 'lessons' ? 'bg-[#000000]' : (rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F7F3EC]') : 'bg-white')} transition-colors duration-300`}>
  {/* Old sub-header bar has been removed */}
           {(!hasInteracted && hasClickedConnect && rightPanelTab === 'home' && onboardingStep > 0) ? (
  <div className="flex-grow flex flex-col justify-center items-center overflow-y-auto p-4 md:p-6 tab-content-area h-full select-none">
@@ -8457,58 +8394,73 @@ ${greetingPrompt}`;
               />
             </div>
 
-            {/* BOTTOM: Restored Policy Footer Links (Absolute at bottom to preserve vertical and horizontal centering of mascot) */}
-            <div className="absolute bottom-3 sm:bottom-4 z-10 px-2 sm:px-4 flex flex-col items-center w-full left-0 right-0 pointer-events-auto">
-              <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-8 text-xs sm:text-[13px] font-sans font-medium text-neutral-700 select-none max-w-full">
+            {/* BOTTOM: Restored Policy Footer Links (Aligned to baseline of Passport ENTRADA) */}
+            <div
+              data-testid="home-policy-footer"
+              className="absolute bottom-0 z-10 px-2 sm:px-4 flex flex-col items-center w-full left-0 right-0 pointer-events-auto"
+            >
+              <div className="flex flex-wrap items-end justify-center gap-6 sm:gap-8 text-xs sm:text-[13px] leading-none font-sans font-medium text-neutral-700 select-none max-w-full">
                 {/* Copyright Button */}
                 <button 
                   type="button"
                   onClick={() => setActivePolicyModal('copyright')}
-                  className="flex items-center gap-1.5 sm:gap-2 text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
+                  className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
                   title={selectedLang === 'EN' ? 'Copyright' : 'Derechos'}
                 >
                   <Copyright className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
-                  <span>{selectedLang === 'EN' ? 'Copyright' : 'Derechos'}</span>
+                  <span className="leading-none">{selectedLang === 'EN' ? 'Copyright' : 'Derechos'}</span>
                 </button>
 
                 {/* Privacy Button */}
                 <button 
                   type="button"
                   onClick={() => setActivePolicyModal('privacy')}
-                  className="flex items-center gap-1.5 sm:gap-2 text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
+                  className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
                   title={selectedLang === 'EN' ? 'Privacy' : 'Privacidad'}
                 >
                   <Shield className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
-                  <span>{selectedLang === 'EN' ? 'Privacy' : 'Privacidad'}</span>
+                  <span className="leading-none">{selectedLang === 'EN' ? 'Privacy' : 'Privacidad'}</span>
                 </button>
 
                 {/* Terms Button */}
                 <button 
                   type="button"
                   onClick={() => setActivePolicyModal('terms')}
-                  className="flex items-center gap-1.5 sm:gap-2 text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
+                  className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
                   title={selectedLang === 'EN' ? 'Terms' : 'Términos'}
                 >
                   <FileText className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
-                  <span>{selectedLang === 'EN' ? 'Terms' : 'Términos'}</span>
+                  <span className="leading-none">{selectedLang === 'EN' ? 'Terms' : 'Términos'}</span>
                 </button>
 
                 {/* Contact Button */}
                 <button 
                   type="button"
                   onClick={() => setActivePolicyModal('contact')}
-                  className="flex items-center gap-1.5 sm:gap-2 text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
+                  className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
                   title={selectedLang === 'EN' ? 'Contact' : 'Contacto'}
                 >
                   <Mail className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
-                  <span>{selectedLang === 'EN' ? 'Contact' : 'Contacto'}</span>
+                  <span className="leading-none">{selectedLang === 'EN' ? 'Contact' : 'Contacto'}</span>
+                </button>
+
+                {/* About Us / Nosotros Button */}
+                <button 
+                  type="button"
+                  data-testid="home-footer-nosotros-btn"
+                  onClick={() => setActivePolicyModal('about')}
+                  className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
+                  title={selectedLang === 'EN' ? 'About Us' : 'Nosotros'}
+                >
+                  <Info className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
+                  <span className="leading-none">{selectedLang === 'EN' ? 'About Us' : 'Nosotros'}</span>
                 </button>
               </div>
             </div>
           </div>
           
    ) : rightPanelTab === 'chat' ? (
- <div className={`flex-grow flex flex-col overflow-hidden h-full ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F2F2F2]'} transition-colors duration-300`}>
+ <div className={`flex-grow flex flex-col overflow-hidden h-full ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F7F3EC]'} transition-colors duration-300`}>
 
   {/* Loaded Bookmarked Free-Chat Header (non-lesson chats only) */}
   {!isLiveVoiceActive && !activeGuidedLesson && currentBookmarkedChatId && (
@@ -8557,7 +8509,7 @@ ${greetingPrompt}`;
   )}
 
   <div 
-    className={`flex-1 px-1 sm:px-2 pt-1 pb-2 tab-content-area overflow-y-auto min-h-0 transition-colors duration-300 ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F2F2F2]'}`}
+    className={`flex-1 px-1 sm:px-2 pt-1 pb-2 tab-content-area overflow-y-auto min-h-0 transition-colors duration-300 ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F7F3EC]'}`}
     style={!isLiveVoiceActive ? {
       WebkitMaskImage: 'linear-gradient(to bottom, transparent 0px, black 16px, black calc(100% - 16px), transparent 100%)',
       maskImage: 'linear-gradient(to bottom, transparent 0px, black 16px, black calc(100% - 16px), transparent 100%)'
@@ -8891,7 +8843,7 @@ ${greetingPrompt}`;
     />
   )}
   {error && (
-    <div className="mx-2 my-2.5 p-3.5 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs sm:text-sm flex items-start gap-3 shadow-lg backdrop-blur-md animate-fade-in z-30 relative">
+    <div className="mx-2 my-2.5 p-3.5 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs sm:text-sm flex items-start gap-3 shadow-none backdrop-blur-md animate-fade-in z-30 relative">
       <WarningExclamationIcon className="w-5 h-5 shrink-0 mt-0.5" />
       <div className="flex-1 space-y-1">
         <div className="font-bold text-amber-300">
@@ -9055,7 +9007,7 @@ ${greetingPrompt}`;
             <div className={`flex ${isUser ? "items-start justify-end" : "items-start justify-start"} gap-2.5 w-full`}>
               {!isUser && (
                 <div 
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-yellow-200 flex items-center justify-center shrink-0 shadow-xs mt-0.5"
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#F59E0B] flex items-center justify-center shrink-0 shadow-none mt-0.5"
                   title="USA Voyager"
                 >
                   <Bot className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-black stroke-[2.2]" />
@@ -9064,8 +9016,8 @@ ${greetingPrompt}`;
               <div className={`w-full text-[11pt] leading-snug transition-all ${
                 isUser 
                   ? (isDarkMode 
-                      ? "rounded-[22px] p-3.5 sm:p-4 bg-[#14264A] text-white border border-blue-500/20 shadow-md" 
-                      : "rounded-[22px] p-3.5 sm:p-4 bg-slate-100 text-slate-900 border border-slate-200 shadow-sm")
+                      ? "rounded-[22px] p-3.5 sm:p-4 bg-[#14264A] text-white border-0 shadow-none" 
+                      : "rounded-[22px] p-3.5 sm:p-4 bg-white text-slate-900 border-0 shadow-none")
                   : `bg-transparent border-0 shadow-none p-1 sm:p-1.5 ${isDarkMode ? "text-slate-300" : "text-slate-800"}`
               }`}>
 
@@ -9560,7 +9512,7 @@ ${greetingPrompt}`;
 </div>
 {isUser && (
   <div 
-    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-blue-300 flex items-center justify-center shrink-0 shadow-xs mt-0.5"
+    className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#1AB7F1] flex items-center justify-center shrink-0 shadow-none mt-0.5"
     title={visitorFullName || userName || (selectedLang === 'EN' ? 'Student' : 'Estudiante')}
   >
     <User className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-black stroke-[2.2]" />
@@ -9646,7 +9598,18 @@ ${greetingPrompt}`;
 Pregunta del usuario: "${text}"]`;
   handleAskVoyager(profilePrompt);
  }}
- onNavigateTab={(tab) => setRightPanelTab(tab)}
+ onNavigateTab={(tab) => {
+   setRightPanelTab(tab as any);
+   if (tab === 'simulations') window.location.hash = '#/simulations';
+   else if (tab === 'lessons') window.location.hash = '#/lessons';
+   setHasInteracted(true);
+ }}
+ onOpenExploreCatalog={() => {
+   setRightPanelTab('lessons');
+   setRoadmapSubTab('welcome');
+   window.location.hash = '#/lessons';
+   setHasInteracted(true);
+ }}
  onLogout={handleLogout}
  onRedoOnboarding={handleRedoOnboarding}
  onLoadChat={handleLoadSavedChat}
@@ -9819,7 +9782,7 @@ Pregunta del usuario: "${text}"]`;
  />
  ) : rightPanelTab === 'citizenship' ? (
  <CitizenshipCoach 
- selectedLang={'ES'} 
+ selectedLang={selectedLang} 
  userVoiceTranscription={lastUserVoiceTranscription}
  chatMessages={chatMessages}
  onAskVoyager={(prompt) => { if (!isConnected) connect(prompt, true); else { if (isPaused) resume(); sendText(prompt); } }} 
@@ -10158,7 +10121,15 @@ Pregunta del usuario: "${text}"]`;
       <div className="bg-white rounded-2xl p-6 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-neutral-200">
   <div className="flex items-center justify-between border-b border-neutral-300 pb-4 mb-4 gap-2">
   <h3 style={{ fontFamily: '"Raleway", sans-serif' }} className="text-base sm:text-lg md:text-xl font-black text-black uppercase tracking-wider">
-  {activePolicyModal === 'copyright' ? (selectedLang === 'EN' ? 'Copyright Information' : 'Derechos de Autor') : activePolicyModal === 'privacy' ? (selectedLang === 'EN' ? 'Privacy Policy' : 'Política de Privacidad') : activePolicyModal === 'contact' ? (selectedLang === 'EN' ? 'Contact Us' : 'Contacto') : (selectedLang === 'EN' ? 'Terms of Service' : 'Términos de Servicio')}
+  {activePolicyModal === 'copyright'
+    ? (selectedLang === 'EN' ? 'Copyright Information' : 'Derechos de Autor')
+    : activePolicyModal === 'privacy'
+      ? (selectedLang === 'EN' ? 'Privacy Policy' : 'Política de Privacidad')
+      : activePolicyModal === 'contact'
+        ? (selectedLang === 'EN' ? 'Contact Us' : 'Contacto')
+        : activePolicyModal === 'about'
+          ? (selectedLang === 'EN' ? 'About Us' : 'Nosotros')
+          : (selectedLang === 'EN' ? 'Terms of Service' : 'Términos de Servicio')}
   </h3>
   <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
   {/* Language Toggle EN / ES */}
@@ -10202,6 +10173,24 @@ Pregunta del usuario: "${text}"]`;
     : 'YO SOY VOYAGER USA es un producto y una marca propiedad de ©2026 FLORIDA SUNMAN LLC. Se prohíbe la reproducción, distribución, modificación o ingeniería inversa de este software, total o parcialmente, sin autorización previa por escrito.'}
  </p>
  </div>
+) : activePolicyModal === 'about' ? (
+  <div data-testid="about-us-modal-content" className="space-y-4 py-1 text-left">
+    <p className="font-semibold text-neutral-900 text-sm sm:text-base leading-relaxed">
+      {selectedLang === 'EN'
+        ? 'YO SOY USA VOYAGER™ is an American English immersion and learning platform created by FLORIDA SUNMAN LLC to guide Spanish-speaking learners toward real-world fluency and confidence.'
+        : 'YO SOY USA VOYAGER™ es una plataforma de inmersión y aprendizaje de inglés americano creada por FLORIDA SUNMAN LLC para acompañar a estudiantes hispanohablantes hacia una fluidez real y segura.'}
+    </p>
+    <p className="leading-relaxed">
+      {selectedLang === 'EN'
+        ? 'Built around Voyager—our dedicated conversational voice tutor—the platform combines live natural speaking practice, CEFR-aligned lessons, personalized analytics in pronunciation, fluency, vocabulary, and confidence, U.S. Civics preparation, and optional live sessions with certified teachers.'
+        : 'Construida alrededor de Voyager —nuestro tutor conversacional de voz—, la plataforma integra práctica oral en tiempo real, lecciones alineadas al marco MCER, análisis personalizado de pronunciación, fluidez, vocabulario y confianza, preparación de civismo estadounidense y clases en vivo opcionales con docentes certificados.'}
+    </p>
+    <p className="leading-relaxed">
+      {selectedLang === 'EN'
+        ? 'Our mission is to offer every learner a clear, practical, and welcoming passport to communicate naturally at work, in everyday life, and on every milestone of their journey in the United States.'
+        : 'Nuestra misión es ofrecer a cada estudiante un pasaporte claro, práctico y cercano para comunicarse con naturalidad en el trabajo, en la vida diaria y en cada meta de su camino en Estados Unidos.'}
+    </p>
+  </div>
 ) : activePolicyModal === 'contact' ? (
   <div className="flex flex-col space-y-4 py-1">
   {contactSubmitted ? (
@@ -10392,20 +10381,7 @@ Pregunta del usuario: "${text}"]`;
     </div>
   )}
 
-  {/* Bookmark / Chat Notification Toast */}
-  {showBookmarkToast && (
-    <div className="fixed top-16 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#0D224A] border-2 border-amber-400 text-white shadow-2xl animate-fade-in">
-      <BookmarkCheck className="w-5 h-5 text-amber-400 animate-bounce" />
-      <div className="text-xs">
-        <span className="font-bold text-amber-300 block">
-          {toastText || (selectedLang === 'EN' ? 'Chat Saved to Profile! 🔖' : '¡Conversación Guardada en Perfil! 🔖')}
-        </span>
-        <span className="text-slate-300 text-[11px]">
-          {selectedLang === 'EN' ? 'View saved chats in your Saved Conversations modal.' : 'Consulta tus chats en Conversaciones Guardadas.'}
-        </span>
-      </div>
-    </div>
-  )}
+  {/* Bookmark / Chat Notification Toast intentionally omitted per UX refinement */}
 
   {/* Email / Google / Guest Auth Modal */}
   <AuthModal 

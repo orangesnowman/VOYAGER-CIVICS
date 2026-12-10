@@ -627,7 +627,7 @@ export function useConversationSession(config: UseConversationSessionConfig) {
                   : activeLessonData && activeLessonData.title
                   ? (selectedLang === 'EN'
                       ? `Welcome! I am USA Voyager, your American English tutor. We are working on your lesson: "${activeLessonData.title}". Let's begin!`
-                      : `¡Bienvenidos! Yo soy USA Voyager, tu tutor de Inglés Americano. Estamos trabajando en tu lección: "${activeLessonData.title}". ¡Vamos a comenzar!`)
+                      : `¡Bienvenido! Yo soy USA Voyager, tu tutor de Inglés Americano. Estamos trabajando en tu lección: "${activeLessonData.title}". ¡Vamos a comenzar!`)
                   : (selectedLang === 'EN'
                       ? "Welcome! I am USA Voyager, your American English tutor. How can I help you today?"
                       : "¡Bienvenido! Yo soy USA Voyager, tu tutor de Inglés Americano. ¿En qué te puedo ayudar hoy?");
@@ -635,10 +635,11 @@ export function useConversationSession(config: UseConversationSessionConfig) {
                   ? `[INSTRUCCIÓN CRÍTICA DE SISTEMA — ASISTENTE CONTEXTUAL VOYAGER:
 El usuario ha ingresado al ÍNDICE DE LECCIONES (Lesson Index).
 Tu rol es de asistente de ayuda contextual, NO de profesor de inglés. NO enseñes inglés por defecto ni propongas ejercicios.
+Pronuncia siempre el nombre "Voyager" en inglés estadounidense ("VOY-uh-jer"), nunca en español. Usa siempre saludo singular ("Bienvenido"/"Bienvenida"/"Te doy la bienvenida"), nunca plural "Bienvenidos" para una persona.
 Pronuncia en voz alta con tu voz natural de Voyager la siguiente bienvenida: "${welcomeSpeech}". Luego guarda completo silencio hasta que el estudiante te pregunte algo.]`
                   : activeLessonData && activeLessonData.title
-                  ? `[INSTRUCCIÓN DE SISTEMA MANDATORIA: Saluda al estudiante en voz alta diciendo: "${welcomeSpeech}". Conduce la lección "${activeLessonData.title}", explica brevemente el objetivo y formula la primera pregunta o ejercicio de práctica. NO preguntes de qué le gustaría hablar.]`
-                  : `[INSTRUCCIÓN DE SISTEMA MANDATORIA: Preséntate y saluda al usuario en voz alta con tu voz natural de Voyager diciendo: "${welcomeSpeech}". Luego escucha atentamente la respuesta del usuario y conversa naturalmente en voz alta.]`;
+                  ? `[INSTRUCCIÓN DE SISTEMA MANDATORIA: Saluda al estudiante en voz alta diciendo: "${welcomeSpeech}". Pronuncia siempre el nombre "Voyager" en inglés estadounidense ("VOY-uh-jer"), nunca con fonética española, y usa saludo singular ("Bienvenido"/"Bienvenida"), nunca plural "Bienvenidos". Conduce la lección "${activeLessonData.title}", explica brevemente el objetivo y formula la primera pregunta o ejercicio de práctica. NO preguntes de qué le gustaría hablar.]`
+                  : `[INSTRUCCIÓN DE SISTEMA MANDATORIA: Preséntate y saluda al usuario en voz alta con tu voz natural de Voyager diciendo: "${welcomeSpeech}". Pronuncia siempre el nombre "Voyager" en inglés estadounidense ("VOY-uh-jer"), nunca con fonética española, y usa saludo singular ("Bienvenido"/"Bienvenida"), nunca plural "Bienvenidos". Luego escucha atentamente la respuesta del usuario y conversa naturalmente en voz alta.]`;
 
                 if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
                   wsRef.current.send(JSON.stringify({ text: welcomePrompt }));

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Share2, Download, ExternalLink, Link2, Check, Mail, Printer, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Share2, Download, ExternalLink, Link2, Check, Mail, Printer, X, Play, Pause } from 'lucide-react';
 import { 
   CertificateRecord, 
   fetchActiveCertificate, 
@@ -16,6 +16,8 @@ interface StudentCertificatePreviewProps {
   selectedLang: 'EN' | 'ES';
   onAskVoyager?: (prompt: string) => void;
   isDarkMode?: boolean;
+  autoRotate?: boolean;
+  autoRotateIntervalMs?: number;
 }
 
 type TabCefrLevel = 'A2' | 'B1' | 'B2' | 'C1' | 'CITIZENSHIP';
@@ -139,9 +141,13 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
   user,
   selectedLang,
   isDarkMode = false,
+  autoRotate = false,
+  autoRotateIntervalMs = 4500,
 }) => {
   const [cert, setCert] = useState<CertificateRecord | null>(null);
   const [historyList, setHistoryList] = useState<CertificateRecord[]>([]);
+  const [isSlideshowPlaying, setIsSlideshowPlaying] = useState<boolean>(autoRotate);
+  const [isSlideshowHovered, setIsSlideshowHovered] = useState<boolean>(false);
   const [selectedLevel, setSelectedLevel] = useState<TabCefrLevel>(() => {
     try {
       const pending = sessionStorage.getItem('voyager_pending_certificate_level') as TabCefrLevel | null;
@@ -458,6 +464,20 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
     hasManualSelectionRef.current = true;
     setSelectedLevel(orderedLevels[nextIdx]);
   };
+
+  // Smooth slideshow auto-rotation (pauses on hover, drag, share menu, or fullscreen modal)
+  useEffect(() => {
+    if (!autoRotate || !isSlideshowPlaying || isSlideshowHovered || isDragging || isShareMenuOpen || fullscreenCert) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setSelectedLevel((prev) => {
+        const idx = Math.max(0, orderedLevels.indexOf(prev));
+        return orderedLevels[(idx + 1) % orderedLevels.length];
+      });
+    }, Math.max(2500, autoRotateIntervalMs));
+    return () => window.clearInterval(timer);
+  }, [autoRotate, isSlideshowPlaying, isSlideshowHovered, isDragging, isShareMenuOpen, fullscreenCert, autoRotateIntervalMs, orderedLevels.join('|')]);
 
   // Touch & mouse horizontal swipe handlers
   const handleSwipeStart = (clientX: number, clientY: number) => {
@@ -1087,6 +1107,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
         }}
         onTouchEnd={handleSwipeEnd}
         onTouchCancel={handleSwipeEnd}
+        onMouseEnter={() => setIsSlideshowHovered(true)}
         onMouseDown={(e) => {
           if (e.button !== 0) return;
           handleSwipeStart(e.clientX, e.clientY);
@@ -1096,7 +1117,10 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
           handleSwipeMove(e.clientX, e.clientY);
         }}
         onMouseUp={handleSwipeEnd}
-        onMouseLeave={handleSwipeEnd}
+        onMouseLeave={() => {
+          setIsSlideshowHovered(false);
+          handleSwipeEnd();
+        }}
         className={`voyager-certificate-carousel-viewport relative w-full overflow-hidden rounded-[16px] sm:rounded-[20px] touch-pan-y select-none focus:outline-none ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'
         }`}
@@ -1165,10 +1189,10 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
             onClick={handlePrevCertificate}
             aria-label={selectedLang === 'EN' ? 'Previous certificate' : 'Certificado anterior'}
             title={selectedLang === 'EN' ? 'Previous certificate' : 'Certificado anterior'}
-            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-[1.25pt] flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer ${
+            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-0 flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer ${
               isDarkMode
-                ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-blue-600 hover:border-blue-600 hover:text-white'
-                : 'bg-white border-black text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                ? 'bg-slate-800 text-slate-100 hover:bg-blue-600 hover:text-white'
+                : 'bg-white text-black hover:bg-blue-600 hover:text-white'
             }`}
           >
             <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.2]" />
@@ -1178,14 +1202,41 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
             onClick={handleNextCertificate}
             aria-label={selectedLang === 'EN' ? 'Next certificate' : 'Siguiente certificado'}
             title={selectedLang === 'EN' ? 'Next certificate' : 'Siguiente certificado'}
-            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-[1.25pt] flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer ${
+            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-0 flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer ${
               isDarkMode
-                ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-blue-600 hover:border-blue-600 hover:text-white'
-                : 'bg-white border-black text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                ? 'bg-slate-800 text-slate-100 hover:bg-blue-600 hover:text-white'
+                : 'bg-white text-black hover:bg-blue-600 hover:text-white'
             }`}
           >
             <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.2]" />
           </button>
+          {autoRotate && (
+            <button
+              type="button"
+              onClick={() => setIsSlideshowPlaying((prev) => !prev)}
+              aria-label={
+                isSlideshowPlaying
+                  ? (selectedLang === 'EN' ? 'Pause certificate slideshow' : 'Pausar presentación de certificados')
+                  : (selectedLang === 'EN' ? 'Play certificate slideshow' : 'Reproducir presentación de certificados')
+              }
+              title={
+                isSlideshowPlaying
+                  ? (selectedLang === 'EN' ? 'Pause slideshow' : 'Pausar presentación')
+                  : (selectedLang === 'EN' ? 'Play slideshow' : 'Reproducir presentación')
+              }
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-0 flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer ${
+                isDarkMode
+                  ? 'bg-slate-800 text-slate-100 hover:bg-blue-600 hover:text-white'
+                  : 'bg-white text-black hover:bg-blue-600 hover:text-white'
+              }`}
+            >
+              {isSlideshowPlaying ? (
+                <Pause className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.3]" />
+              ) : (
+                <Play className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.3] ml-0.5" />
+              )}
+            </button>
+          )}
         </div>
 
         {/* Centered Small Pagination Dots */}
@@ -1213,14 +1264,14 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
                     ? (selectedLang === 'EN' ? 'U.S. Citizenship Test Proficiency' : 'Suficiencia Ciudadanía EE.UU.')
                     : lvl
                 }
-                className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
+                className={`w-2.5 h-2.5 rounded-full border-0 transition-colors cursor-pointer outline-none focus:outline-none ${
                   isDarkMode
                     ? isDotActive
-                      ? 'bg-blue-600 border-[1.75px] border-blue-600'
-                      : 'bg-transparent border-[1.75px] border-slate-400/70 hover:border-blue-500/80'
+                      ? 'bg-blue-600'
+                      : 'bg-slate-400/45 hover:bg-blue-500/80'
                     : isDotActive
-                      ? 'bg-blue-600 border-[1.75px] border-blue-600'
-                      : 'bg-transparent border-[1.75px] border-[#1F1A14]/50 hover:border-blue-600'
+                      ? 'bg-blue-600'
+                      : 'bg-[#1F1A14]/25 hover:bg-blue-600/70'
                 }`}
               />
             );
@@ -1234,10 +1285,10 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
               <button
                 type="button"
                 onClick={() => setIsShareMenuOpen((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border-[1.25pt] text-xs font-semibold transition-colors duration-200 cursor-pointer active:scale-95 ${
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border-0 text-xs font-semibold transition-colors duration-200 cursor-pointer active:scale-95 ${
                   isDarkMode
-                    ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-blue-600 hover:border-blue-600 hover:text-white'
-                    : 'bg-white border-black text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                    ? 'bg-slate-800 text-slate-100 hover:bg-blue-600 hover:text-white'
+                    : 'bg-white text-black hover:bg-blue-600 hover:text-white'
                 }`}
                 title={selectedLang === 'EN' ? 'Share achieved certificate' : 'Compartir certificado aprobado'}
                 aria-label={selectedLang === 'EN' ? 'Share achieved certificate' : 'Compartir certificado aprobado'}
@@ -1304,10 +1355,10 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
               type="button"
               onClick={handleDownloadAchievedCertificate}
               disabled={isDownloadingCert}
-              className={`w-8 h-8 rounded-full border-[1.25pt] flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 disabled:opacity-60 ${
+              className={`w-8 h-8 rounded-full border-0 flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 disabled:opacity-60 ${
                 isDarkMode
-                  ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-blue-600 hover:border-blue-600 hover:text-white'
-                  : 'bg-white border-black text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                  ? 'bg-slate-800 text-slate-100 hover:bg-blue-600 hover:text-white'
+                  : 'bg-white text-black hover:bg-blue-600 hover:text-white'
               }`}
               title={selectedLang === 'EN' ? 'Download certificate' : 'Descargar certificado'}
               aria-label={selectedLang === 'EN' ? 'Download certificate' : 'Descargar certificado'}
@@ -1318,10 +1369,10 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
             <button
               type="button"
               onClick={() => window.print()}
-              className={`w-8 h-8 rounded-full border-[1.25pt] flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 ${
+              className={`w-8 h-8 rounded-full border-0 flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 ${
                 isDarkMode
-                  ? 'bg-slate-800 border-slate-100 text-slate-100 hover:bg-blue-600 hover:border-blue-600 hover:text-white'
-                  : 'bg-white border-black text-black hover:bg-blue-600 hover:border-blue-600 hover:text-white'
+                  ? 'bg-slate-800 text-slate-100 hover:bg-blue-600 hover:text-white'
+                  : 'bg-white text-black hover:bg-blue-600 hover:text-white'
               }`}
               title={selectedLang === 'EN' ? 'Print certificate' : 'Imprimir certificado'}
               aria-label={selectedLang === 'EN' ? 'Print certificate' : 'Imprimir certificado'}

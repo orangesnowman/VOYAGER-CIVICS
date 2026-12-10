@@ -26,9 +26,9 @@ import {
   Play,
   Info,
   Bot,
-  User,
-  LayoutGrid
+  User
 } from 'lucide-react';
+import { FourDotsGridIcon } from './FourDotsGridIcon';
 import { createGoogleDoc } from '../services/googleDocsService';
 import { VoyagerFundamentalsCard } from './VoyagerFundamentalsCard';
 import { VoyagerFundamentalsModal } from './VoyagerFundamentalsModal';
@@ -102,6 +102,8 @@ interface RecommendedProLessonsCarouselProps {
   onStartLesson?: (lesson: any, assignment?: any) => void;
   onOpenMembershipPlans?: () => void;
   hideHeader?: boolean;
+  suggestionsTabContent?: React.ReactNode;
+  suggestionsCount?: number;
 }
 
 export interface ProLesson {
@@ -132,6 +134,8 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
   onStartLesson,
   onOpenMembershipPlans,
   hideHeader = false,
+  suggestionsTabContent,
+  suggestionsCount,
 }) => {
   // ───────────────────────────────────────────────────────────────────────────
   // STATE MANAGEMENT
@@ -155,10 +159,12 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
   const [selectedScenarioOption, setSelectedScenarioOption] = useState<string>('default');
   const [customScenarioText, setCustomScenarioText] = useState<string>('');
 
-  // Catalog Tab State & Pagination (3 tabs: Asignadas, Por completar, Completadas)
-  type CatalogTabType = 'assigned' | 'to_complete' | 'completed';
+  // Catalog Tab State & Pagination (Sugerencias first when provided, followed by Asignadas, En proceso, Completadas)
+  type CatalogTabType = 'suggestions' | 'assigned' | 'to_complete' | 'completed';
   type LessonOrigin = 'teacher' | 'voyager' | 'student';
-  const [activeTab, setActiveTab] = useState<CatalogTabType>('assigned');
+  const [activeTab, setActiveTab] = useState<CatalogTabType>(
+    suggestionsTabContent !== undefined ? 'suggestions' : 'assigned'
+  );
   const [originFilter, setOriginFilter] = useState<'all' | LessonOrigin>('all');
   const [catalogPage, setCatalogPage] = useState<number>(1);
   const [detailedItemIndex, setDetailedItemIndex] = useState<number | null>(null);
@@ -1072,7 +1078,24 @@ ${lesson.objective}
 
   const totalAssignedLessonsCount = assignedItems.length;
 
-  const catalogTabs = [
+  const catalogTabs: Array<{
+    id: CatalogTabType;
+    labelEN: string;
+    labelES: string;
+    color: string;
+    count?: number;
+  }> = [
+    ...(suggestionsTabContent !== undefined
+      ? [
+          {
+            id: 'suggestions' as const,
+            labelEN: 'Suggestions',
+            labelES: 'Sugerencias',
+            color: 'bg-[#2563EB]',
+            count: suggestionsCount,
+          },
+        ]
+      : []),
     {
       id: 'assigned' as const,
       labelEN: 'Assigned',
@@ -1237,19 +1260,7 @@ ${lesson.objective}
           </filter>
         </defs>
       </svg>
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 max-w-md bg-neutral-900 text-amber-300 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-amber-400">
-          <span className="text-sm font-medium">{toastMessage}</span>
-          <button 
-            type="button"
-            onClick={() => setToastMessage(null)}
-            className="ml-auto text-neutral-400 hover:text-white cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      {/* Floating toast pop-up eliminated per user request */}
 
       {/* ────── MAIN HEADER (Hotlink with Voyager Voice Explanation) ────── */}
       {!hideHeader && (
@@ -1377,8 +1388,10 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       {/* ───────────────────────────────────────────────────────────────────── */}
       {/* FOLDER CONTENT CARD BODY (Visually connected to active index tab)     */}
       {/* ───────────────────────────────────────────────────────────────────── */}
-      <div className={`bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 flex flex-col w-full relative z-0 shadow-xs transition-colors duration-500 ease-out ${hideHeader ? 'mb-0' : 'mb-8'}`}>
-        {detailedItemIndex !== null && filteredTabItems[detailedItemIndex] ? (() => {
+      <div className={`bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-5 flex flex-col w-full relative z-0 shadow-xs transition-colors duration-500 ease-out ${hideHeader ? 'mb-0' : 'mb-8'}`}>
+        {activeTab === 'suggestions' && suggestionsTabContent !== undefined ? (
+          suggestionsTabContent
+        ) : detailedItemIndex !== null && filteredTabItems[detailedItemIndex] ? (() => {
           const item = filteredTabItems[detailedItemIndex];
           const lang: 'EN' | 'ES' = selectedLang === 'EN' ? 'EN' : 'ES';
           const isCompletedDetail = item.isCompleted || (item.progressPercentage !== undefined && item.progressPercentage >= 100);
@@ -1594,7 +1607,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                     id: 'all' as const,
                     label: selectedLang === 'EN' ? 'All' : 'Todas',
                     title: selectedLang === 'EN' ? 'Show all classes' : 'Mostrar todas las clases',
-                    Icon: LayoutGrid,
+                    Icon: FourDotsGridIcon,
                   },
                   {
                     id: 'teacher' as const,

@@ -82,7 +82,7 @@ interface MonthlyBillRecord {
   planNameEs: string;
   amount: number;
   cardLabel: string;
-  status: 'paid' | 'pending';
+  status: 'paid' | 'pending' | 'failed';
   recipient: string;
   billingEmail: string;
 }
@@ -1407,82 +1407,76 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                                   </div>
                                 </div>
                               </div>
-
-                              {/* Subtle billing email below the card */}
-                              <div className="mt-2 text-[12px] text-[#595959] truncate">
-                                {card.billingEmail}
-                              </div>
                             </div>
 
-                            {/* Right Side Controls: 5. "Tarjeta (+)" on top, Edit / Remove below */}
-                            <div className="flex flex-col items-start sm:items-end justify-start gap-4 shrink-0">
+                            {/* Right Side Controls: "Tarjeta (+)", Edit / Remove, and red PAGAR pill anchored on right */}
+                            <div className="flex flex-col items-start sm:items-end justify-between self-stretch gap-4 shrink-0">
+                              <div className="flex flex-col items-start sm:items-end gap-4">
+                                {cardIdx === 0 && (
+                                  <button
+                                    type="button"
+                                    data-testid="payment-add-card-btn"
+                                    onClick={() => openCardEditor('add')}
+                                    className="inline-flex items-center gap-2 bg-transparent border-0 p-0 text-[14.5px] font-semibold text-[#162946] hover:opacity-75 cursor-pointer transition-opacity"
+                                  >
+                                    <span>{isEn ? 'Card' : 'Tarjeta'}</span>
+                                    <span className="w-[28px] h-[28px] rounded-full border-[1.75px] border-[#162946] text-[#162946] inline-flex items-center justify-center shrink-0">
+                                      <Plus className="w-[15px] h-[15px]" strokeWidth={2.6} />
+                                    </span>
+                                  </button>
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-3.5 text-[13px]">
+                                  {!isActiveCard && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSelectActiveCard(card)}
+                                      className="font-semibold text-[#162946] hover:underline cursor-pointer bg-transparent border-0 p-0"
+                                    >
+                                      {isEn ? 'Set active' : 'Usar como activa'}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openCardEditor('edit', card)}
+                                    className="font-semibold text-[#595959] hover:text-[#162946] cursor-pointer bg-transparent border-0 p-0"
+                                  >
+                                    {isEn ? 'Edit' : 'Editar'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteCard(card.id)}
+                                    title={isEn ? 'Remove card' : 'Eliminar tarjeta'}
+                                    aria-label={isEn ? 'Remove card' : 'Eliminar tarjeta'}
+                                    className="inline-flex items-center gap-1 text-[#DC2626] hover:opacity-80 font-semibold cursor-pointer bg-transparent border-0 p-0"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>{isEn ? 'Remove' : 'Eliminar'}</span>
+                                  </button>
+                                </div>
+                              </div>
+
                               {cardIdx === 0 && (
                                 <button
                                   type="button"
-                                  data-testid="payment-add-card-btn"
-                                  onClick={() => openCardEditor('add')}
-                                  className="inline-flex items-center gap-2 bg-transparent border-0 p-0 text-[14.5px] font-semibold text-[#162946] hover:opacity-75 cursor-pointer transition-opacity"
+                                  disabled={isProcessingPayment}
+                                  data-testid="payment-pay-red-pill-btn"
+                                  onClick={handleConfirmDemoPaymentAndOpenInvoice}
+                                  className="inline-flex items-center justify-center rounded-full bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white font-bold uppercase tracking-[0.06em] text-[13.5px] sm:text-[14px] px-8 h-[40px] cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40"
                                 >
-                                  <span>{isEn ? 'Card' : 'Tarjeta'}</span>
-                                  <span className="w-[28px] h-[28px] rounded-full border-[1.75px] border-[#162946] text-[#162946] inline-flex items-center justify-center shrink-0">
-                                    <Plus className="w-[15px] h-[15px]" strokeWidth={2.6} />
-                                  </span>
+                                  {isProcessingPayment
+                                    ? isEn
+                                      ? 'PROCESSING…'
+                                      : 'PROCESANDO…'
+                                    : isEn
+                                      ? 'PAY'
+                                      : 'PAGAR'}
                                 </button>
                               )}
-
-                              <div className="flex flex-wrap items-center gap-3.5 text-[13px]">
-                                {!isActiveCard && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSelectActiveCard(card)}
-                                    className="font-semibold text-[#162946] hover:underline cursor-pointer bg-transparent border-0 p-0"
-                                  >
-                                    {isEn ? 'Set active' : 'Usar como activa'}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => openCardEditor('edit', card)}
-                                  className="font-semibold text-[#595959] hover:text-[#162946] cursor-pointer bg-transparent border-0 p-0"
-                                >
-                                  {isEn ? 'Edit' : 'Editar'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteCard(card.id)}
-                                  title={isEn ? 'Remove card' : 'Eliminar tarjeta'}
-                                  aria-label={isEn ? 'Remove card' : 'Eliminar tarjeta'}
-                                  className="inline-flex items-center gap-1 text-[#DC2626] hover:opacity-80 font-semibold cursor-pointer bg-transparent border-0 p-0"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>{isEn ? 'Remove' : 'Eliminar'}</span>
-                                </button>
-                              </div>
                             </div>
                           </div>
                         );
                       })}
-                    </div>
-                  )}
-
-                  {/* 4. "PAGAR" inside a solid RED PILL (no divider, no pilot disclaimer line) */}
-                  {!isEditingCard && savedPaymentMethods.length > 0 && (
-                    <div className="pt-1 flex items-center justify-start">
-                      <button
-                        type="button"
-                        disabled={isProcessingPayment}
-                        data-testid="payment-pay-red-pill-btn"
-                        onClick={handleConfirmDemoPaymentAndOpenInvoice}
-                        className="inline-flex items-center justify-center rounded-full bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white font-bold uppercase tracking-[0.06em] text-[13.5px] sm:text-[14px] px-8 h-[40px] cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40"
-                      >
-                        {isProcessingPayment
-                          ? isEn
-                            ? 'PROCESSING…'
-                            : 'PROCESANDO…'
-                          : isEn
-                            ? 'PAY'
-                            : 'PAGAR'}
-                      </button>
                     </div>
                   )}
                 </div>
@@ -1589,16 +1583,24 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                           </div>
                           <div
                             className={`mt-1.5 text-[13px] font-bold ${
-                              selectedBill.status === 'paid' ? 'text-[#DC2626]' : 'text-[#B45309]'
+                              selectedBill.status === 'paid'
+                                ? 'text-[#16A34A]'
+                                : selectedBill.status === 'failed'
+                                  ? 'text-[#DC2626]'
+                                  : 'text-[#B45309]'
                             }`}
                           >
                             {selectedBill.status === 'paid'
                               ? isEn
                                 ? 'Paid'
                                 : 'Pagada'
-                              : isEn
-                                ? 'Pending'
-                                : 'Pendiente'}
+                              : selectedBill.status === 'failed'
+                                ? isEn
+                                  ? 'Payment Failed'
+                                  : 'Pago fallido'
+                                : isEn
+                                  ? 'Pending'
+                                  : 'Pendiente'}
                           </div>
                         </div>
                       </div>
@@ -1641,50 +1643,69 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                   ) : (
                     <div className="space-y-4">
                       <div className="divide-y divide-black">
-                        {paginatedBills.map((bill) => (
-                          <button
-                            key={bill.id}
-                            type="button"
-                            onClick={() => setSelectedBillId(bill.id)}
-                            className="w-full py-3.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-left hover:bg-[#F8FAFC] px-1 transition-colors cursor-pointer"
-                          >
-                            <div className="flex items-start gap-3 min-w-0">
-                              <FileText
-                                className="w-4.5 h-4.5 text-[#162946] mt-0.5 shrink-0"
-                                strokeWidth={1.8}
-                              />
-                              <div className="min-w-0">
-                                <div className="text-[14.5px] font-bold text-[#162946]">
-                                  {isEn ? bill.periodEn : bill.periodEs} · #{bill.invoiceNumber}
-                                </div>
-                                <div className="text-[13px] text-[#595959]">
-                                  {isEn ? bill.planNameEn : bill.planNameEs} ·{' '}
-                                  {isEn ? bill.billingDateEn : bill.billingDateEs} · {bill.cardLabel}
+                        {paginatedBills.map((bill) => {
+                          const isFailed = bill.status === 'failed';
+                          const isPaid = bill.status === 'paid';
+                          return (
+                            <button
+                              key={bill.id}
+                              type="button"
+                              onClick={() => setSelectedBillId(bill.id)}
+                              className={`w-full py-3.5 first:pt-2 last:pb-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-left px-2.5 transition-colors cursor-pointer ${
+                                isFailed
+                                  ? 'bg-[#FEE2E2] hover:bg-[#FECACA]'
+                                  : 'hover:bg-[#F8FAFC]'
+                              }`}
+                            >
+                              <div className="flex items-start gap-3 min-w-0">
+                                <span
+                                  data-testid={`invoice-status-${bill.id}`}
+                                  aria-label={
+                                    isPaid
+                                      ? isEn
+                                        ? 'Paid'
+                                        : 'Pagada'
+                                      : isFailed
+                                        ? isEn
+                                          ? 'Payment Failed'
+                                          : 'Pago fallido'
+                                        : isEn
+                                          ? 'Pending'
+                                          : 'Pendiente'
+                                  }
+                                  className={`w-6 h-6 rounded-full inline-flex items-center justify-center mt-0.5 shrink-0 ${
+                                    isPaid
+                                      ? 'bg-[#22C55E] text-white'
+                                      : isFailed
+                                        ? 'bg-[#DC2626] text-white'
+                                        : 'bg-[#F59E0B] text-white'
+                                  }`}
+                                >
+                                  {isFailed ? (
+                                    <X className="w-3.5 h-3.5" strokeWidth={3} />
+                                  ) : (
+                                    <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                                  )}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-[14.5px] font-bold text-[#162946]">
+                                    {isEn ? bill.periodEn : bill.periodEs} · #{bill.invoiceNumber}
+                                  </div>
+                                  <div className="text-[13px] text-[#595959]">
+                                    {isEn ? bill.planNameEn : bill.planNameEs} ·{' '}
+                                    {isEn ? bill.billingDateEn : bill.billingDateEs} · {bill.cardLabel}
+                                  </div>
                                 </div>
                               </div>
-                            </div>
 
-                            <div className="flex items-center gap-4 shrink-0 pl-7 sm:pl-0">
-                              <span className="text-[15px] font-bold text-[#595959]">
-                                ${bill.amount.toFixed(2)}
-                              </span>
-                              <span
-                                data-testid={`invoice-status-${bill.id}`}
-                                className={`text-[12.5px] font-bold ${
-                                  bill.status === 'paid' ? 'text-[#DC2626]' : 'text-[#B45309]'
-                                }`}
-                              >
-                                {bill.status === 'paid'
-                                  ? isEn
-                                    ? 'Paid'
-                                    : 'Pagada'
-                                  : isEn
-                                    ? 'Pending'
-                                    : 'Pendiente'}
-                              </span>
-                            </div>
-                          </button>
-                        ))}
+                              <div className="flex items-center shrink-0 pl-9 sm:pl-0">
+                                <span className="text-[15px] font-bold text-[#595959]">
+                                  ${bill.amount.toFixed(2)}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
 
                       {totalBillsPages > 1 && (

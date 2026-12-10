@@ -960,41 +960,42 @@ IMPORTANTE: Responde de forma fluida y natural en ${isEn ? 'English' : 'Español
 
         {/* IF NOT AUTHENTICATED AS ADMIN, SHOW GATED GATEWAY */}
         {!isAdminAuthenticated ? (
-          <div className="bg-amber-50/70 border-2 border-amber-300 rounded-3xl p-6 text-center shadow-md my-auto flex flex-col items-center justify-center gap-4">
-            <div className="w-16 h-16 rounded-full bg-amber-100 border-2 border-amber-400 flex items-center justify-center text-3xl">
-              🔒
-            </div>
-            <div>
-              <h3 className="text-base font-black text-black uppercase">
-                {isEn ? 'RESTRICTED ADMIN PORTAL' : 'PORTAL ADMINISTRATIVO RESTRENGIDO'}
-              </h3>
-              <p className="text-xs text-black max-w-md mx-auto mt-1">
-                {isEn 
-                  ? 'Only Federico Sandoval (theorangesnowman@gmail.com) is authorized to access the system administration tools.' 
-                  : 'Solo Federico Sandoval (theorangesnowman@gmail.com) está autorizado para acceder a las herramientas de administración.'}
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-center gap-3 mt-2">
-              <button
-                type="button"
-                onClick={handleDirectAdminLogin}
-                className="bg-[#0D224A] hover:bg-[#1A365D] text-amber-300 border-2 border-amber-400 font-black text-xs px-6 py-2.5 rounded-full shadow-lg flex items-center gap-2 cursor-pointer transition-all active:scale-95"
-              >
-                <ShieldCheck className="w-4 h-4 text-amber-400" />
-                <span>{isEn ? 'Log In as Federico Sandoval' : 'Iniciar Sesión como Federico Sandoval'}</span>
-              </button>
-
-              {onOpenAuthModal && (
-                <button
-                  type="button"
-                  onClick={onOpenAuthModal}
-                  className="bg-white hover:bg-slate-100 text-black border border-slate-300 font-bold text-xs px-5 py-2.5 rounded-full shadow-xs cursor-pointer"
-                >
-                  {isEn ? 'Open Sign-In Modal' : 'Abrir Modal de Ingreso'}
-                </button>
-              )}
-            </div>
+          <div
+            data-testid="admin-restricted-portal"
+            className="my-auto py-8 px-4 text-center flex flex-col items-center justify-center gap-4"
+          >
+            <svg
+              data-testid="admin-restricted-warning-lock-icon"
+              viewBox="0 0 64 64"
+              fill="none"
+              className="w-32 h-32 shrink-0"
+              aria-hidden="true"
+            >
+              <path
+                d="M27.44 10.29 4.85 48a5.33 5.33 0 0 0 4.56 8h45.18a5.33 5.33 0 0 0 4.56-8L36.56 10.29a5.33 5.33 0 0 0-9.12 0Z"
+                fill="#2563EB"
+              />
+              <path
+                d="M26 35v-4.2a6 6 0 0 1 12 0V35"
+                stroke="#FFFFFF"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <rect
+                x="22.5"
+                y="34.5"
+                width="19"
+                height="14.5"
+                rx="3"
+                fill="#FFFFFF"
+              />
+              <circle cx="32" cy="40.5" r="1.9" fill="#2563EB" />
+              <rect x="30.9" y="41.2" width="2.2" height="4.2" rx="1" fill="#2563EB" />
+            </svg>
+            <h3 className="text-base font-semibold text-black uppercase tracking-wide">
+              {isEn ? 'RESTRICTED PORTAL' : 'PORTAL RESTRINGIDO'}
+            </h3>
           </div>
         ) : (
           /* AUTHENTICATED SUPER ADMIN CONTENT */

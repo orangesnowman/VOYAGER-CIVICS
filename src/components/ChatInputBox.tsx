@@ -493,7 +493,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
         {/* Input Pill - Layout and behavior matching input B */}
         <div className={`flex-1 rounded-full flex items-center gap-2.5 transition-all ${
           isPassportGold
-            ? 'min-h-[46px] sm:min-h-[48px] px-4.5 sm:px-5 py-2.5 border-2 border-[#CBD4E6]/70 hover:border-[#CBD4E6]/90 focus-within:border-white bg-transparent text-[#B4BAC4] shadow-none'
+            ? 'min-h-[46px] sm:min-h-[48px] px-4.5 sm:px-5 py-2.5 border-2 border-[#CBD4E6]/[0.07] hover:border-[#CBD4E6]/25 focus-within:border-[#CBD4E6]/50 bg-transparent text-[#B4BAC4] shadow-none'
             : isDarkMode
               ? 'px-4 sm:px-4.5 py-2 border border-slate-500/50 hover:border-slate-400/80 focus-within:border-slate-300 bg-[#081530]/80 backdrop-blur-md text-white shadow-xl'
               : 'px-4 sm:px-4.5 py-2 border border-slate-300 hover:border-slate-400 focus-within:border-slate-500 bg-slate-100 backdrop-blur-md text-slate-900 shadow-sm'
@@ -507,7 +507,7 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
             onBlur={() => setIsInputFocused(false)}
             placeholder={placeholder}
             style={isPassportGold ? { fontFamily: '"Merriweather", Georgia, serif' } : undefined}
-            className={`bg-transparent outline-none flex-1 min-w-0 leading-normal ${
+            className={`bg-transparent outline-none flex-1 min-w-0 py-0.5 leading-snug ${
               isPassportGold
                 ? 'text-[13.5px] sm:text-[14.5px] font-medium text-[#B4BAC4] placeholder-[#9CA3AF] caret-[#B4BAC4]'
                 : isDarkMode

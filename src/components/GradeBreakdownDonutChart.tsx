@@ -4,7 +4,7 @@ export const GRADE_SKILL_COLORS = {
   pron: '#20B8AE', // Teal — Pronunciación / Pronunciation
   flu: '#F06A67',  // Coral — Fluidez / Fluency
   vocab: '#5B5EA6', // Indigo — Vocabulario / Vocabulary
-  conf: '#FFCA28', // Warm Gold — Confianza / Confidence
+  conf: '#D97706', // Deep Amber — Confianza / Confidence (high contrast for white numbers)
 } as const;
 
 export interface GradeBreakdownSegment {
@@ -172,6 +172,11 @@ export const GradeBreakdownDonutChart: React.FC<GradeBreakdownDonutChartProps> =
     const p2y = p1y;
     const textX = p2x + (isRightSide ? 7 : -7);
 
+    // Center coordinates inside each colored donut slice for crisp white percentage text
+    const midR = (outerR + innerR) / 2;
+    const insideX = scx + midR * cosA;
+    const insideY = scy + midR * sinA;
+
     return {
       ...seg,
       pathD,
@@ -185,6 +190,8 @@ export const GradeBreakdownDonutChart: React.FC<GradeBreakdownDonutChartProps> =
       p2y,
       textX,
       textY: p2y,
+      insideX,
+      insideY,
     };
   });
 
@@ -241,6 +248,21 @@ export const GradeBreakdownDonutChart: React.FC<GradeBreakdownDonutChartProps> =
               className="transition-all duration-300 ease-out hover:brightness-105"
             />
 
+            {/* Crisp White Percentage Centered Inside Each Colored Slice */}
+            <text
+              x={slice.insideX}
+              y={slice.insideY}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill="#FFFFFF"
+              fontSize="16"
+              fontWeight="700"
+              className="font-sans pointer-events-none select-none"
+              style={{ fontVariantNumeric: 'lining-nums tabular-nums' }}
+            >
+              {`${slice.score}%`}
+            </text>
+
             {/* 2pt Thick Bent Leader Line */}
             <polyline
               points={`${slice.p0x.toFixed(1)},${slice.p0y.toFixed(1)} ${slice.p1x.toFixed(1)},${slice.p1y.toFixed(1)} ${slice.p2x.toFixed(1)},${slice.p2y.toFixed(1)}`}
@@ -252,7 +274,7 @@ export const GradeBreakdownDonutChart: React.FC<GradeBreakdownDonutChartProps> =
               className="pointer-events-none transition-all duration-300"
             />
 
-            {/* External Demibold Category & Real Score Percentage (+2pt larger) */}
+            {/* External Demibold Category Label Only */}
             <text
               x={slice.textX}
               y={slice.textY}
@@ -262,9 +284,8 @@ export const GradeBreakdownDonutChart: React.FC<GradeBreakdownDonutChartProps> =
               fontSize="17"
               fontWeight="600"
               className="font-sans transition-colors duration-200"
-              style={{ fontVariantNumeric: 'lining-nums tabular-nums' }}
             >
-              {`${slice.label}, ${slice.score}%`}
+              {slice.label}
             </text>
           </g>
         ))}

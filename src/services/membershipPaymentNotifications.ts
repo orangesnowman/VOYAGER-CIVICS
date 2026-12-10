@@ -27,7 +27,7 @@ export interface PaymentInvoicePayload {
   planNameEs: string;
   amount: number;
   cardLabel: string;
-  status: 'paid' | 'pending';
+  status: 'paid' | 'pending' | 'failed';
   recipient: string;
   billingEmail: string;
 }

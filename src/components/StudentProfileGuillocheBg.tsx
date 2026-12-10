@@ -13,9 +13,10 @@ export const StudentProfileGuillocheBg: React.FC = () => {
       aria-hidden="true"
       className="absolute inset-0 pointer-events-none select-none overflow-hidden z-0 bg-white"
     >
-      {/* Close-Up Vintage Steel-Plate Engraved Statue of Liberty Bust — Bleeding Off Far Right Edge */}
+      {/* Close-Up Vintage Steel-Plate Engraved Statue of Liberty Bust — Bleeding Off Far Right Edge (10% lighter) */}
       <div
-        className="absolute right-[-54px] sm:right-[-64px] md:right-[-74px] top-1 bottom-[50px] w-[205px] sm:w-[255px] md:w-[285px] flex items-center justify-end pointer-events-none select-none opacity-[0.14] sm:opacity-[0.44]"
+        data-testid="profile-statue-watermark"
+        className="hidden lg:flex absolute right-[-54px] sm:right-[-64px] md:right-[-74px] top-1 bottom-[50px] w-[205px] sm:w-[255px] md:w-[285px] items-center justify-end pointer-events-none select-none opacity-[0.34]"
         style={{
           WebkitMaskImage:
             'linear-gradient(to right, transparent 0%, black 22%, black 100%)',

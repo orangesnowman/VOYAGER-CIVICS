@@ -853,40 +853,47 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                 )}
               </div>
 
-              {/* Combined brief savings message in black */}
+              {/* Combined brief savings message in Roman, 2 lines, next level only when on Monthly */}
               {!activeBreakdown.isFreeTier && (
                 <div
                   data-testid="custom-membership-savings"
                   className="mt-2 space-y-0.5 text-left [font-variant-numeric:lining-nums_tabular-nums]"
                 >
                   {isMonthly ? (
-                    <>
-                      <p
-                        data-testid="higher-period-savings-semiannual"
-                        className="text-[12.5px] sm:text-[13px] font-semibold text-[#1F1A14] leading-snug"
-                      >
-                        {selectedLang === 'EN'
-                          ? `Semiannual: save ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualSavingsAmount)} (${Math.round(activeBreakdown.semiannualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualMonthlyEquivalent)}/mo`
-                          : `Semestral: ahorra ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualSavingsAmount)} (${Math.round(activeBreakdown.semiannualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualMonthlyEquivalent)} al mes`}
-                      </p>
-                      <p
-                        data-testid="higher-period-savings-annual"
-                        className="text-[12.5px] sm:text-[13px] font-semibold text-[#1F1A14] leading-snug"
-                      >
-                        {selectedLang === 'EN'
-                          ? `Annual: save ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualSavingsAmount)} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualMonthlyEquivalent)}/mo`
-                          : `Anual: ahorra ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualSavingsAmount)} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualMonthlyEquivalent)} al mes`}
-                      </p>
-                    </>
-                  ) : (
-                    <p
-                      data-testid="combined-brief-savings-line"
-                      className="text-[13px] sm:text-[13.5px] font-semibold text-[#1F1A14] leading-snug text-left"
+                    <div
+                      data-testid="higher-period-savings-semiannual"
+                      className="text-[12.5px] sm:text-[13px] font-normal text-[#1F1A14] leading-snug"
                     >
-                      {selectedLang === 'EN'
-                        ? `Save ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)}/mo`
-                        : `Ahorras ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)} al mes`}
-                    </p>
+                      <div>
+                        <span className="font-semibold">
+                          {selectedLang === 'EN' ? 'Semiannual:' : 'Semestral:'}
+                        </span>{' '}
+                        {selectedLang === 'EN'
+                          ? `save ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualSavingsAmount)} (${Math.round(activeBreakdown.semiannualDiscountRate * 100)}%)`
+                          : `ahorra ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualSavingsAmount)} (${Math.round(activeBreakdown.semiannualDiscountRate * 100)}%)`}
+                      </div>
+                      <div>
+                        {selectedLang === 'EN'
+                          ? `${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualMonthlyEquivalent)}/mo`
+                          : `${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualMonthlyEquivalent)} al mes`}
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      data-testid="combined-brief-savings-line"
+                      className="text-[13px] sm:text-[13.5px] font-normal text-[#1F1A14] leading-snug text-left"
+                    >
+                      <div>
+                        {selectedLang === 'EN'
+                          ? `Save ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%)`
+                          : `Ahorras ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%)`}
+                      </div>
+                      <div>
+                        {selectedLang === 'EN'
+                          ? `${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)}/mo`
+                          : `${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)} al mes`}
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
@@ -912,7 +919,7 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                 </p>
               )}
 
-              {/* 2. Available Student Study Schedule (directly under savings) */}
+              {/* 2. Available Schedule (1pt black outline day boxes, black type, no highlight fill, no time-window pills) */}
               <div
                 data-testid="membership-student-study-schedule"
                 className="mt-3.5 w-full max-w-[320px] text-left"
@@ -921,16 +928,16 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                   <Calendar className="w-3.5 h-3.5 text-[#0D224A] shrink-0" strokeWidth={2.1} aria-hidden="true" />
                   <span>
                     {selectedLang === 'EN'
-                      ? 'Available study schedule'
-                      : 'Horario disponible para estudiar'}
+                      ? 'Available schedule'
+                      : 'Horario disponible'}
                   </span>
                 </div>
 
-                {/* 7 compact day toggles */}
+                {/* 7 compact day toggles — 1pt black outline, black type, never dark-filled */}
                 <div
                   role="group"
                   aria-label={
-                    selectedLang === 'EN' ? 'Available study days' : 'Días disponibles para estudiar'
+                    selectedLang === 'EN' ? 'Available schedule days' : 'Días de horario disponible'
                   }
                   className="mt-2 flex flex-nowrap items-center gap-1"
                 >
@@ -944,10 +951,8 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                         data-testid={`study-day-btn-${day.id}`}
                         title={selectedLang === 'EN' ? day.fullEn : day.fullEs}
                         onClick={() => handleToggleStudyDay(day)}
-                        className={`w-[29px] h-[26px] rounded-[6px] border text-[11px] leading-none inline-flex items-center justify-center transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#0D224A]/35 ${
-                          isSelected
-                            ? 'bg-[#0D224A] border-[#0D224A] text-white font-semibold'
-                            : 'bg-[#F5F7FA] border-[#E2E8F0] text-[#595959] font-medium hover:border-[#0D224A] hover:text-[#0D224A]'
+                        className={`w-[29px] h-[26px] rounded-[6px] border-[1pt] border-black bg-white text-black text-[11px] leading-none inline-flex items-center justify-center transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-black/35 ${
+                          isSelected ? 'font-bold' : 'font-normal hover:opacity-75'
                         }`}
                       >
                         {selectedLang === 'EN' ? day.shortEn : day.shortEs}
@@ -955,116 +960,13 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                     );
                   })}
                 </div>
-
-                {/* Compact study time-window toggles */}
-                <div
-                  role="group"
-                  aria-label={
-                    selectedLang === 'EN'
-                      ? 'Preferred study time of day'
-                      : 'Horario preferido de estudio'
-                  }
-                  className="mt-1.5 flex flex-wrap items-center gap-1.5"
-                >
-                  {STUDY_TIME_WINDOWS.map((slot) => {
-                    const isSelected = matchesTimeWindow(agreements.availableTimeWindows, slot);
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        aria-pressed={isSelected}
-                        data-testid={`study-time-btn-${slot.id}`}
-                        onClick={() => handleToggleStudyTimeWindow(slot)}
-                        className={`px-2 py-1 rounded-[6px] border text-[11px] leading-none inline-flex items-center gap-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#0D224A]/35 ${
-                          isSelected
-                            ? 'bg-[#0D224A] border-[#0D224A] text-white font-semibold'
-                            : 'bg-[#F5F7FA] border-[#E2E8F0] text-[#595959] font-medium hover:border-[#0D224A] hover:text-[#0D224A]'
-                        }`}
-                      >
-                        <span>{selectedLang === 'EN' ? slot.labelEn : slot.labelEs}</span>
-                        <span className={isSelected ? 'text-white/80' : 'text-[#737373]'}>
-                          {slot.range}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
-
-              {/* Schedule conflict resolution notice — conflicts must be resolved BEFORE moving to Acuerdos */}
-              {agreements.agreedSchedules.some((s) => s.status === 'conflict_attention') && (
-                <div
-                  data-testid="membership-precontract-conflict-notice"
-                  className="mt-4 w-full max-w-[320px] rounded-[10px] bg-[#FEF2F2] px-3 py-2 text-[12px] text-[#991B1B] leading-snug text-left space-y-1.5"
-                >
-                  <div className="font-semibold">
-                    {selectedLang === 'EN'
-                      ? 'Schedule conflict detected before contract'
-                      : 'Conflicto de horario por resolver antes del contrato'}
-                  </div>
-                  <p className="font-normal m-0">
-                    {selectedLang === 'EN'
-                      ? 'Adjust your available schedule or talk with Voyager to resolve teacher time conflicts before continuing to Agreements.'
-                      : 'Ajusta tu horario disponible o habla con Voyager para resolver los conflictos con docente antes de pasar a Acuerdos.'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const cleanSchedules = agreements.agreedSchedules.filter(
-                        (s) => s.status !== 'conflict_attention'
-                      );
-                      const updated = saveCommercialAgreements(
-                        { agreedSchedules: cleanSchedules },
-                        { updatedBy: 'student' }
-                      );
-                      setAgreements(updated);
-                    }}
-                    className="text-[11.5px] font-semibold text-[#0D224A] underline hover:opacity-80 bg-transparent border-0 p-0 cursor-pointer"
-                  >
-                    {selectedLang === 'EN'
-                      ? 'Clear conflicted times and continue'
-                      : 'Descartar horarios con conflicto y continuar'}
-                  </button>
-                </div>
-              )}
-
-              {/* Non-pill, left-aligned horizontal CTA: red circular arrow + Acuerdos (anchored lower in left column) */}
-              <button
-                type="button"
-                data-testid="membership-next-step-btn"
-                disabled={agreements.agreedSchedules.some((s) => s.status === 'conflict_attention')}
-                onClick={() => {
-                  if (agreements.agreedSchedules.some((s) => s.status === 'conflict_attention')) {
-                    return;
-                  }
-                  syncSelectionIntoCommercialAgreements(selection, 'user');
-                  if (onStartPlan) {
-                    onStartPlan();
-                  } else {
-                    handleOpenStartModal();
-                  }
-                }}
-                className="group mt-auto pt-7 inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left text-[#0D224A] hover:opacity-85 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 rounded"
-              >
-                <span
-                  data-testid="membership-next-step-arrow-circle"
-                  className="w-[28px] h-[28px] rounded-full bg-[#DC2626] group-hover:bg-[#B91C1C] text-white inline-flex items-center justify-center shrink-0 transition-colors"
-                >
-                  <ArrowRight className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
-                </span>
-                <span
-                  data-testid="membership-next-step-label-line"
-                  className="text-[14.5px] sm:text-[15px] font-semibold text-[#0D224A] leading-tight whitespace-nowrap"
-                >
-                  {selectedLang === 'EN' ? 'Agreements' : 'Acuerdos'}
-                </span>
-              </button>
             </div>
 
-            {/* RIGHT COLUMN: 4 horizontal sliders + Saved-Proposal / Approval link aligned at bottom */}
+            {/* RIGHT COLUMN: 4 horizontal sliders */}
             <div
               data-testid="membership-sliders-column"
-              className="flex flex-col justify-between gap-5 w-full text-left"
+              className="flex flex-col justify-start gap-5 w-full text-left"
             >
               <div className="flex flex-col gap-3.5 sm:gap-4 w-full text-left">
                 {sliders.map((slider) => {
@@ -1133,57 +1035,93 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                   );
                 })}
               </div>
+            </div>
+          </div>
 
-              {/* Saved-Proposal / Needs-Approval Objection Row aligned at bottom of right column */}
-              <div
-                data-testid="membership-proposal-approval-alert"
-                className="pt-2 text-left"
+          {/* 4. Full-width horizontal divider holding Acuerdos (left) and Saved-Proposal / Approval link (right) together */}
+          <div
+            data-testid="membership-card-footer-divider"
+            className="mt-6 pt-5 border-t border-[#E2E8F0] grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-10 items-center"
+          >
+            {/* Left: Non-pill horizontal CTA: red circular arrow + Acuerdos */}
+            <div className="flex items-center justify-start">
+              <button
+                type="button"
+                data-testid="membership-next-step-btn"
+                onClick={() => {
+                  syncSelectionIntoCommercialAgreements(selection, 'user');
+                  if (onStartPlan) {
+                    onStartPlan();
+                  } else {
+                    handleOpenStartModal();
+                  }
+                }}
+                className="group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left text-[#0D224A] hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 rounded"
               >
-                <button
-                  type="button"
-                  data-testid="membership-save-proposal-link"
-                  onClick={() => {
-                    syncSelectionIntoCommercialAgreements(selection, 'user');
-                    try {
-                      if (agreements.proposalStatus !== 'saved_pending_approval') {
-                        sessionStorage.setItem('voyager_open_proposal_approval_form', '1');
-                      }
-                    } catch {
-                      // ignore
-                    }
-                    if (onStartPlan) {
-                      onStartPlan();
-                    } else {
-                      handleOpenStartModal();
-                    }
-                  }}
-                  className="inline-flex items-start gap-1.5 bg-transparent border-0 p-0 text-left text-[12px] sm:text-[12.5px] leading-snug text-[#595959] hover:text-[#0D224A] transition-colors cursor-pointer"
+                <span
+                  data-testid="membership-next-step-arrow-circle"
+                  className="w-[28px] h-[28px] rounded-full bg-[#DC2626] group-hover:bg-[#B91C1C] text-white inline-flex items-center justify-center shrink-0 transition-colors"
                 >
-                  <AlertTriangle
-                    data-testid="membership-proposal-warning-icon"
-                    className="w-[14px] h-[14px] text-[#B45309] shrink-0 mt-[2px]"
-                    strokeWidth={2.2}
-                    aria-hidden="true"
-                  />
-                  {agreements.proposalStatus === 'saved_pending_approval' && agreements.approvalContext ? (
-                    <span>
-                      <strong className="font-semibold text-[#0D224A]">
-                        {selectedLang === 'EN' ? 'Proposal saved' : 'Propuesta guardada'}
-                      </strong>{' '}
-                      ·{' '}
-                      {selectedLang === 'EN'
-                        ? `Pending approval (${getApproverRoleLabel(agreements.approvalContext.approverRole, true)})`
-                        : `Pendiente de aprobación (${getApproverRoleLabel(agreements.approvalContext.approverRole, false)})`}
-                    </span>
-                  ) : (
-                    <span>
-                      {selectedLang === 'EN'
-                        ? 'Minor or need approval? Save as proposal'
-                        : '¿Menor de edad o requieres aprobación? Guardar como propuesta'}
-                    </span>
-                  )}
-                </button>
-              </div>
+                  <ArrowRight className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                </span>
+                <span
+                  data-testid="membership-next-step-label-line"
+                  className="text-[14.5px] sm:text-[15px] font-semibold text-[#0D224A] leading-tight whitespace-nowrap"
+                >
+                  {selectedLang === 'EN' ? 'Agreements' : 'Acuerdos'}
+                </span>
+              </button>
+            </div>
+
+            {/* Right: Saved-Proposal / Needs-Approval Objection Row */}
+            <div
+              data-testid="membership-proposal-approval-alert"
+              className="text-left"
+            >
+              <button
+                type="button"
+                data-testid="membership-save-proposal-link"
+                onClick={() => {
+                  syncSelectionIntoCommercialAgreements(selection, 'user');
+                  try {
+                    if (agreements.proposalStatus !== 'saved_pending_approval') {
+                      sessionStorage.setItem('voyager_open_proposal_approval_form', '1');
+                    }
+                  } catch {
+                    // ignore
+                  }
+                  if (onStartPlan) {
+                    onStartPlan();
+                  } else {
+                    handleOpenStartModal();
+                  }
+                }}
+                className="inline-flex items-start gap-1.5 bg-transparent border-0 p-0 text-left text-[12px] sm:text-[12.5px] leading-snug text-[#595959] hover:text-[#0D224A] transition-colors cursor-pointer"
+              >
+                <AlertTriangle
+                  data-testid="membership-proposal-warning-icon"
+                  className="w-[14px] h-[14px] text-[#B45309] shrink-0 mt-[2px]"
+                  strokeWidth={2.2}
+                  aria-hidden="true"
+                />
+                {agreements.proposalStatus === 'saved_pending_approval' && agreements.approvalContext ? (
+                  <span>
+                    <strong className="font-semibold text-[#0D224A]">
+                      {selectedLang === 'EN' ? 'Proposal saved' : 'Propuesta guardada'}
+                    </strong>{' '}
+                    ·{' '}
+                    {selectedLang === 'EN'
+                      ? `Pending approval (${getApproverRoleLabel(agreements.approvalContext.approverRole, true)})`
+                      : `Pendiente de aprobación (${getApproverRoleLabel(agreements.approvalContext.approverRole, false)})`}
+                  </span>
+                ) : (
+                  <span>
+                    {selectedLang === 'EN'
+                      ? 'Minor or need approval? Save as proposal'
+                      : '¿Menor de edad o requieres aprobación? Guardar como propuesta'}
+                  </span>
+                )}
+              </button>
             </div>
           </div>
         </div>

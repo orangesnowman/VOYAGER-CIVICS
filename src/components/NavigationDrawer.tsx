@@ -286,13 +286,6 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
         {/* ========================================================= */}
         {navView === 'main' && (
           <div className="flex flex-col h-full overflow-hidden">
-            {/* Header */}
-            <div className="pl-2 pr-1 pt-0.5 pb-2 mb-1 border-b border-slate-100 shrink-0">
-              <span className="text-[11px] font-bold tracking-wider uppercase text-slate-500">
-                {selectedLang === 'EN' ? 'Menu' : 'Menú'}
-              </span>
-            </div>
-
             {/* Menu List */}
             <div className="overflow-y-auto space-y-0.5 pr-0.5 no-scrollbar">
               {/* Home */}
@@ -337,63 +330,6 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                 </div>
               </button>
 
-              {/* My Lessons Workspace */}
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectTab('lessons', '#/lessons');
-                  onClose();
-                }}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'lessons' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <BookOpen className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{t.myLessons || (selectedLang === 'EN' ? 'My Lessons' : 'Mis lecciones')}</span>
-                </div>
-                <div className="flex items-center gap-1">
-                  {combinedLessons.length > 0 && (
-                    <span className="text-[11px] font-mono text-slate-400">
-                      {combinedLessons.length}
-                    </span>
-                  )}
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                </div>
-              </button>
-
-              {/* Scenarios & Capstones (Phase 5) */}
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectTab('simulations', '#/simulations');
-                  onClose();
-                }}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'simulations' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Compass className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{selectedLang === 'EN' ? 'Scenarios & Capstones' : 'Escenarios y Capstones'}</span>
-                </div>
-                <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 font-bold">
-                  CEFR
-                </span>
-              </button>
-
-              {/* Link to existing Student Lesson Catalog */}
-              <button
-                type="button"
-                onClick={onOpenExploreCatalog}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer font-normal"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Compass className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{t.exploreLessons || (selectedLang === 'EN' ? 'Explore Lessons' : 'Explorar lecciones')}</span>
-                </div>
-              </button>
-
               {/* Teachers */}
               <button
                 type="button"
@@ -421,20 +357,6 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                   <span className="text-xs truncate">
                     {cleanDeduplicatedName((visitorFullName || userName || (selectedLang === 'EN' ? 'My Journey' : 'Mi Ruta')).replace(/\s*\([a-z0-9\s_-]+\)/gi, ''))}
                   </span>
-                </div>
-              </button>
-
-              {/* Certificates */}
-              <button
-                type="button"
-                onClick={() => onSelectTab('certificates', '#/certificates')}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'certificates' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <FileBadge className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{selectedLang === 'EN' ? 'Certificates' : 'Certificados'}</span>
                 </div>
               </button>
 
