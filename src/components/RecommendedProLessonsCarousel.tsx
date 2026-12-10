@@ -32,7 +32,7 @@ import {
 import { createGoogleDoc } from '../services/googleDocsService';
 import { VoyagerFundamentalsCard } from './VoyagerFundamentalsCard';
 import { VoyagerFundamentalsModal } from './VoyagerFundamentalsModal';
-import { LessonClassIcon, getLessonIllustrationUrl } from './LessonClassIcon';
+import { LessonClassIcon, getLessonIllustrationUrl, resolveUniqueLessonIllustrationUrls } from './LessonClassIcon';
 import { VOYAGER_FUNDAMENTALS_LESSONS, FundamentalsLesson } from '../data/voyagerFundamentalsData';
 import { getMasterLessons } from '../data/masterLessonsData';
 import { 
@@ -1051,6 +1051,25 @@ ${lesson.objective}
   const pageStartIndex = (currentCatalogPage - 1) * itemsPerPage;
   const paginatedItems = filteredTabItems.slice(pageStartIndex, pageStartIndex + itemsPerPage);
 
+  // Guarantee unique illustrations across all distinct classes regardless of shared category/topic
+  const uniqueCatalogIllustrationMap: Record<string, string> = (() => {
+    const seen = new Set<string>();
+    const entries: Array<{ id: string; lessonId?: string; title?: string; category?: string }> = [];
+    for (const group of [assignedItems, toCompleteItems, completedItems, allCatalogItems]) {
+      for (const it of group) {
+        if (seen.has(it.id)) continue;
+        seen.add(it.id);
+        entries.push({
+          id: it.id,
+          lessonId: it.originalAssignment?.lessonId || it.originalLesson?.id || it.id,
+          title: it.title,
+          category: it.category,
+        });
+      }
+    }
+    return resolveUniqueLessonIllustrationUrls(entries);
+  })();
+
   const totalAssignedLessonsCount = assignedItems.length;
 
   const catalogTabs = [
@@ -1442,6 +1461,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                 setDetailedItemIndex(null);
               }}
               lessonId={item.originalAssignment?.lessonId || item.id}
+              imageUrl={uniqueCatalogIllustrationMap[item.id]}
               title={item.title}
               level={item.level || 'B1–B2'}
               category={item.category}
@@ -1714,6 +1734,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                   >
                     <LessonClassIcon
                       lessonId={item.originalAssignment?.lessonId || item.id}
+                      imageUrl={uniqueCatalogIllustrationMap[item.id]}
                       title={item.title}
                       category={item.category}
                       className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"

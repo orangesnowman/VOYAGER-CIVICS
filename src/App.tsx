@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode, useState, useEffect } from 'react';
 import LiveAgent from './components/LiveAgent';
+import MembershipProposalStandalonePage from './components/MembershipProposalStandalonePage';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -65,16 +66,38 @@ class VoyagerErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
   }
 }
 
+function isStandaloneProposalHash(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase();
+  return h === 'membership-proposal';
+}
+
 const App: React.FC = () => {
   const [isWidgetMode, setIsWidgetMode] = useState(false);
   const [isWidgetOpen, setIsWidgetOpen] = useState(false);
+  const [isStandaloneProposal, setIsStandaloneProposal] = useState<boolean>(() =>
+    isStandaloneProposalHash()
+  );
 
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
     if (searchParams.get('mode') === 'widget') {
       setIsWidgetMode(true);
     }
+    const handleHashChange = () => {
+      setIsStandaloneProposal(isStandaloneProposalHash());
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
+
+  if (isStandaloneProposal) {
+    return (
+      <VoyagerErrorBoundary>
+        <MembershipProposalStandalonePage />
+      </VoyagerErrorBoundary>
+    );
+  }
 
   if (!isWidgetMode) {
     return (

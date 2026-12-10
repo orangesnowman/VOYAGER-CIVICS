@@ -1,0 +1,17 @@
+[
+  {
+    "id": "pi_demo_1796783142072",
+    "receiptId": "REC-MXFIAHGR-7396",
+    "recipient": "USA Voyager",
+    "customerName": "Federico Sandoval",
+    "customerEmail": "theorangesnowman@gmail.com",
+    "cardLast4": "4242",
+    "cardBrand": "Visa",
+    "amount": 25,
+    "currency": "USD",
+    "description": "Plan Personalizado Mensual (Demo) — #VOY-2026-1209",
+    "itemTitle": "Plan Personalizado Mensual (Demo)",
+    "status": "succeeded",
+    "createdAt": "2026-12-09T02:25:42.123Z"
+  }
+]

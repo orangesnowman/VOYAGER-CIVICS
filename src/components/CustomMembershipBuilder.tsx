@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Check, ChevronDown, Volume2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Calendar, Check, ChevronDown, Volume2, X } from 'lucide-react';
 import {
   BillingCycle,
   calculateCustomMembershipPrice,
@@ -26,7 +26,9 @@ import {
   CommercialClosingMode,
   CommercialRequirementsAgreements,
   formatNegotiatedBenefitsList,
+  getApproverRoleLabel,
   readCommercialAgreements,
+  saveCommercialAgreements,
   scheduleIntroConsultationOrHandoff,
   syncSelectionIntoCommercialAgreements,
   VOYAGER_COMMERCIAL_AGREEMENTS_EVENT,
@@ -92,6 +94,34 @@ function stripTrailingZeroDecimals(formatted: string): string {
   return formatted.replace(/\.00\b/g, '');
 }
 
+const STUDY_DAYS_OPTIONS = [
+  { id: 'Lunes', shortEs: 'L', shortEn: 'M', fullEs: 'Lunes', fullEn: 'Monday', aliases: ['lunes', 'lun', 'monday', 'mon'] },
+  { id: 'Martes', shortEs: 'M', shortEn: 'T', fullEs: 'Martes', fullEn: 'Tuesday', aliases: ['martes', 'mar', 'tuesday', 'tue'] },
+  { id: 'Miércoles', shortEs: 'Mi', shortEn: 'W', fullEs: 'Miércoles', fullEn: 'Wednesday', aliases: ['miércoles', 'miercoles', 'mié', 'mie', 'wednesday', 'wed'] },
+  { id: 'Jueves', shortEs: 'J', shortEn: 'Th', fullEs: 'Jueves', fullEn: 'Thursday', aliases: ['jueves', 'jue', 'thursday', 'thu'] },
+  { id: 'Viernes', shortEs: 'V', shortEn: 'F', fullEs: 'Viernes', fullEn: 'Friday', aliases: ['viernes', 'vie', 'friday', 'fri'] },
+  { id: 'Sábado', shortEs: 'S', shortEn: 'Sa', fullEs: 'Sábado', fullEn: 'Saturday', aliases: ['sábado', 'sabado', 'sáb', 'sab', 'saturday', 'sat'] },
+  { id: 'Domingo', shortEs: 'D', shortEn: 'Su', fullEs: 'Domingo', fullEn: 'Sunday', aliases: ['domingo', 'dom', 'sunday', 'sun'] },
+] as const;
+
+const STUDY_TIME_WINDOWS = [
+  { id: 'morning', labelEs: 'Mañana', labelEn: 'Morning', range: '8–12', tokenEs: 'Mañana (8–12)', tokenEn: 'Morning (8–12)', aliases: ['mañana', 'manana', 'morning', '8–12', '8-12'] },
+  { id: 'afternoon', labelEs: 'Tarde', labelEn: 'Afternoon', range: '12–18', tokenEs: 'Tarde (12–18)', tokenEn: 'Afternoon (12–18)', aliases: ['tarde', 'afternoon', '12–18', '12-18'] },
+  { id: 'evening', labelEs: 'Noche', labelEn: 'Evening', range: '18–21', tokenEs: 'Noche (18–21)', tokenEn: 'Evening (18–21)', aliases: ['noche', 'evening', '18–21', '18-21'] },
+] as const;
+
+function matchesStudyDay(availableDays: string[], dayOption: (typeof STUDY_DAYS_OPTIONS)[number]): boolean {
+  return availableDays.some((raw) => {
+    const normalized = raw.trim().toLowerCase();
+    return dayOption.aliases.some((alias) => normalized === alias || normalized.startsWith(alias));
+  });
+}
+
+function matchesTimeWindow(timeWindowsText: string, slot: (typeof STUDY_TIME_WINDOWS)[number]): boolean {
+  const normalized = (timeWindowsText || '').toLowerCase();
+  return slot.aliases.some((alias) => normalized.includes(alias));
+}
+
 export function buildCustomMembershipConsultationPrompt(
   selection: CustomMembershipSelection,
   activeBreakdown: CustomMembershipPriceBreakdown,
@@ -139,9 +169,10 @@ COMMERCIAL & ACADEMIC ADVISOR PLAYBOOK (INTERNAL — NEVER SOUND SCRIPTED):
 - Start now with a warm 2-sentence welcome and ONLY ONE engaging opening question about their main English goal right now.
 - Automatically update the "Requirements & Agreements" bubble under the calendar via \`update_commercial_agreements\` as you learn their goals, interests, budget, availability, teacher preferences, and agreements.
 - Keep all 3 modalities (Monthly, Semiannual 10% off, Annual 20% off), preferentially recommending Annual using established rates (never invent monetary discounts). Add value with authorized complimentary pilot bonuses (+${caps.maxBonusVoyagerHours}h Voyager, +${caps.maxBonusPersonalizedLessons} lessons, ${caps.maxBonusElectives} electives, +${caps.maxBonusGroupTeacherHours}h group or +${caps.maxBonusPrivateTeacherHours}h private) reflected at $0 extra inside \`configure_custom_membership\`.
-- Prioritize combining Voyager with a human teacher. Use \`coordinate_commercial_schedule\` to check teacher availability (clearly stating when it is Demo simulation vs live Google Calendar), verify recurring slots, and resolve schedule conflicts with alternatives, group classes, or non-destructive reorganization requests.
+- Prioritize combining Voyager with a human teacher. Use \`coordinate_commercial_schedule\` to check teacher availability against the teacher's calendar (clearly stating when it is Demo simulation vs live Google Calendar), verify recurring slots, and whenever there is a time conflict, politely ask the student for alternative times and suggest compatible group classes or open slots.
+- If the student is a minor or needs approval from a parent/guardian, boss, or partner/spouse, note and save the plan as a Proposal via \`update_commercial_agreements\` (\`proposalStatus: 'saved_pending_approval'\`, \`requiresApproval: true\`, \`approverRole\`), and explicitly ask their permission to contact them to send (a) a gentle reminder email and (b) free academic English material to keep USA Voyager in mind.
 - If you hit negotiation limits (budget, schedule conflict, trust, wanting to meet the teacher, or requests beyond limits), offer a FREE 15-minute introductory conversation with a human teacher and call \`schedule_intro_consultation_or_handoff\` (Assisted Sale — never treat as lost!).
-- When satisfied, summarize benefits, schedules, and price and warmly invite them to press "Start". Pilot demo only—never confirm or charge automatically.
+- When satisfied, summarize benefits, schedules, and price and warmly invite them to review the proposal in "Agreements". Pilot demo only—never confirm or charge automatically.
 MANDATORY: Speak aloud in your official Voyager voice only.`
     : `[AUTO_SYSTEM: CONSULTA COMERCIAL, PLANIFICACIÓN ACADÉMICA E INTERVENCIÓN HUMANA VOYAGER]
 [NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
@@ -156,11 +187,12 @@ Estado actual de la calculadora en pantalla:
 GUÍA COMERCIAL Y ACADÉMICA (INTERNA — NUNCA SUENES COMO GUION):
 - Sé cálido, espontáneo, ingenioso, empático y convincente. Escucha más de lo que hablas. Nunca presiones ni insistas si el cliente manifiesta claramente que no desea continuar.
 - Abre ahora en 2 oraciones breves y cálidas con UNA SOLA pregunta natural para conocer su meta principal con el inglés.
-- Actualiza automáticamente la burbuja «Requisitos y acuerdos» debajo del calendario con \`update_commercial_agreements\` conforme descubres objetivos, intereses, presupuesto, disponibilidad, preferencias de docente y acuerdos.
+- Actualiza automáticamente la propuesta en «Acuerdos» con \`update_commercial_agreements\` conforme descubres objetivos, intereses, presupuesto, disponibilidad, preferencias de docente y acuerdos.
 - Mantén las 3 modalidades (Mensual, Semestral 10% ahorro, Anual 20% ahorro), promoviendo preferentemente la Anual con las tarifas establecidas (nunca inventes descuentos monetarios). Negocia sumando valor con beneficios piloto autorizados (+${caps.maxBonusVoyagerHours} h Voyager, +${caps.maxBonusPersonalizedLessons} lecciones, ${caps.maxBonusElectives} electivas, +${caps.maxBonusGroupTeacherHours} h grupal o +${caps.maxBonusPrivateTeacherHours} h privada) reflejados a $0 extra dentro de \`configure_custom_membership\`.
-- Prioriza combinar Voyager con docentes humanos. Usa \`coordinate_commercial_schedule\` para consultar disponibilidad docente (indicando con transparencia si es simulación demo o Google Calendar en vivo), comprobar recurrencia y resolver conflictos con alternativas, clases grupales o solicitudes de reorganización sin tocar clases existentes sin consentimiento.
+- Prioriza combinar Voyager con docentes humanos. Usa \`coordinate_commercial_schedule\` para consultar la agenda del docente (indicando con transparencia si es simulación demo o Google Calendar en vivo), comprobar recurrencia y, si hay conflicto de horarios, pedir al estudiante horarios alternativos y sugerir opciones abiertas o clases grupales.
+- Si el estudiante es menor de edad o necesita la aprobación de su padre/tutor, jefe o pareja, anota y guarda el plan como una Propuesta mediante \`update_commercial_agreements\` (\`proposalStatus: 'saved_pending_approval'\`, \`requiresApproval: true\`, \`approverRole\`) y pídele permiso explícito para contactarlo y enviarle (a) un correo recordatorio y (b) material académico gratuito de inglés para mantener a USA Voyager en su mente.
 - Cuando alcances tus límites de negociación (presupuesto, conflicto de horario, dudas, deseo de conocer a la profesora o solicitudes fuera de límites), ofrece una conversación gratuita de 15 minutos con una docente humana mediante \`schedule_intro_consultation_or_handoff\` (Venta asistida, nunca venta perdida).
-- Cuando el cliente esté satisfecho, resume los beneficios, horarios y precio acordado e invítalo amablemente a presionar «Empieza». Etapa demo provisional: nunca cobres ni confirmes por el cliente.
+- Cuando el cliente esté satisfecho, resume los beneficios, horarios y precio acordado e invítalo amablemente a revisar su propuesta en «Acuerdos». Etapa demo provisional: nunca cobres ni confirmes por el cliente.
 MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
 }
 
@@ -349,6 +381,52 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
       setCurrencyMenuOpen(false);
     },
     [updateSelection]
+  );
+
+  const handleToggleStudyDay = useCallback(
+    (dayOption: (typeof STUDY_DAYS_OPTIONS)[number]) => {
+      const current = readCommercialAgreements();
+      const exists = matchesStudyDay(current.availableDays, dayOption);
+      const nextDays = exists
+        ? current.availableDays.filter((raw) => {
+            const normalized = raw.trim().toLowerCase();
+            return !dayOption.aliases.some(
+              (alias) => normalized === alias || normalized.startsWith(alias)
+            );
+          })
+        : [...current.availableDays, dayOption.id];
+      const updated = saveCommercialAgreements(
+        { availableDays: nextDays },
+        { updatedBy: 'student', skipSyncToSelection: true }
+      );
+      setAgreements(updated);
+    },
+    []
+  );
+
+  const handleToggleStudyTimeWindow = useCallback(
+    (slot: (typeof STUDY_TIME_WINDOWS)[number]) => {
+      const current = readCommercialAgreements();
+      const activeSlots = STUDY_TIME_WINDOWS.filter((opt) =>
+        matchesTimeWindow(current.availableTimeWindows, opt)
+      );
+      const isSelected = activeSlots.some((opt) => opt.id === slot.id);
+      const nextSlots = isSelected
+        ? activeSlots.filter((opt) => opt.id !== slot.id)
+        : [...activeSlots, slot];
+      const orderedNext = STUDY_TIME_WINDOWS.filter((opt) =>
+        nextSlots.some((sel) => sel.id === opt.id)
+      );
+      const nextWindowText = orderedNext
+        .map((opt) => (selectedLang === 'EN' ? opt.tokenEn : opt.tokenEs))
+        .join(', ');
+      const updated = saveCommercialAgreements(
+        { availableTimeWindows: nextWindowText },
+        { updatedBy: 'student', skipSyncToSelection: true }
+      );
+      setAgreements(updated);
+    },
+    [selectedLang]
   );
 
   const handleStartVoiceConsultation = useCallback(() => {
@@ -684,7 +762,7 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                       className={`inline-flex items-center justify-center uppercase tracking-[0.01em] text-[10px] sm:text-[10.5px] py-1 px-2.5 rounded-full border-0 whitespace-nowrap shrink-0 cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 ${
                         isSelected
                           ? 'bg-[#DC2626] text-white font-bold'
-                          : 'bg-[#595959] text-white hover:bg-[#DC2626] font-semibold'
+                          : 'bg-[#595959]/60 text-white hover:bg-[#DC2626] font-semibold'
                       }`}
                     >
                       <span>{label}</span>
@@ -775,7 +853,7 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                 )}
               </div>
 
-              {/* Combined brief savings message in unified red style */}
+              {/* Combined brief savings message in black */}
               {!activeBreakdown.isFreeTier && (
                 <div
                   data-testid="custom-membership-savings"
@@ -785,7 +863,7 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                     <>
                       <p
                         data-testid="higher-period-savings-semiannual"
-                        className="text-[12.5px] sm:text-[13px] font-semibold text-[#DC2626] leading-snug"
+                        className="text-[12.5px] sm:text-[13px] font-semibold text-[#1F1A14] leading-snug"
                       >
                         {selectedLang === 'EN'
                           ? `Semiannual: save ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualSavingsAmount)} (${Math.round(activeBreakdown.semiannualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedSemiannualMonthlyEquivalent)}/mo`
@@ -793,7 +871,7 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                       </p>
                       <p
                         data-testid="higher-period-savings-annual"
-                        className="text-[12.5px] sm:text-[13px] font-semibold text-[#DC2626] leading-snug"
+                        className="text-[12.5px] sm:text-[13px] font-semibold text-[#1F1A14] leading-snug"
                       >
                         {selectedLang === 'EN'
                           ? `Annual: save ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualSavingsAmount)} (${Math.round(activeBreakdown.annualDiscountRate * 100)}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedAnnualMonthlyEquivalent)}/mo`
@@ -803,7 +881,7 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                   ) : (
                     <p
                       data-testid="combined-brief-savings-line"
-                      className="text-[13px] sm:text-[13.5px] font-semibold text-[#DC2626] leading-snug text-left"
+                      className="text-[13px] sm:text-[13.5px] font-semibold text-[#1F1A14] leading-snug text-left"
                     >
                       {selectedLang === 'EN'
                         ? `Save ${stripTrailingZeroDecimals(activeBreakdown.formattedSavingsAmount)} (${activeBreakdown.activeDiscountPercent}%) · ${stripTrailingZeroDecimals(activeBreakdown.formattedMonthlyEquivalent)}/mo`
@@ -834,11 +912,131 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                 </p>
               )}
 
-              {/* Non-pill, left-aligned horizontal CTA: red circular arrow + Acuerdos */}
+              {/* 2. Available Student Study Schedule (directly under savings) */}
+              <div
+                data-testid="membership-student-study-schedule"
+                className="mt-3.5 w-full max-w-[320px] text-left"
+              >
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#0D224A] leading-tight">
+                  <Calendar className="w-3.5 h-3.5 text-[#0D224A] shrink-0" strokeWidth={2.1} aria-hidden="true" />
+                  <span>
+                    {selectedLang === 'EN'
+                      ? 'Available study schedule'
+                      : 'Horario disponible para estudiar'}
+                  </span>
+                </div>
+
+                {/* 7 compact day toggles */}
+                <div
+                  role="group"
+                  aria-label={
+                    selectedLang === 'EN' ? 'Available study days' : 'Días disponibles para estudiar'
+                  }
+                  className="mt-2 flex flex-nowrap items-center gap-1"
+                >
+                  {STUDY_DAYS_OPTIONS.map((day) => {
+                    const isSelected = matchesStudyDay(agreements.availableDays, day);
+                    return (
+                      <button
+                        key={day.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        data-testid={`study-day-btn-${day.id}`}
+                        title={selectedLang === 'EN' ? day.fullEn : day.fullEs}
+                        onClick={() => handleToggleStudyDay(day)}
+                        className={`w-[29px] h-[26px] rounded-[6px] border text-[11px] leading-none inline-flex items-center justify-center transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#0D224A]/35 ${
+                          isSelected
+                            ? 'bg-[#0D224A] border-[#0D224A] text-white font-semibold'
+                            : 'bg-[#F5F7FA] border-[#E2E8F0] text-[#595959] font-medium hover:border-[#0D224A] hover:text-[#0D224A]'
+                        }`}
+                      >
+                        {selectedLang === 'EN' ? day.shortEn : day.shortEs}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Compact study time-window toggles */}
+                <div
+                  role="group"
+                  aria-label={
+                    selectedLang === 'EN'
+                      ? 'Preferred study time of day'
+                      : 'Horario preferido de estudio'
+                  }
+                  className="mt-1.5 flex flex-wrap items-center gap-1.5"
+                >
+                  {STUDY_TIME_WINDOWS.map((slot) => {
+                    const isSelected = matchesTimeWindow(agreements.availableTimeWindows, slot);
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        data-testid={`study-time-btn-${slot.id}`}
+                        onClick={() => handleToggleStudyTimeWindow(slot)}
+                        className={`px-2 py-1 rounded-[6px] border text-[11px] leading-none inline-flex items-center gap-1 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#0D224A]/35 ${
+                          isSelected
+                            ? 'bg-[#0D224A] border-[#0D224A] text-white font-semibold'
+                            : 'bg-[#F5F7FA] border-[#E2E8F0] text-[#595959] font-medium hover:border-[#0D224A] hover:text-[#0D224A]'
+                        }`}
+                      >
+                        <span>{selectedLang === 'EN' ? slot.labelEn : slot.labelEs}</span>
+                        <span className={isSelected ? 'text-white/80' : 'text-[#737373]'}>
+                          {slot.range}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Schedule conflict resolution notice — conflicts must be resolved BEFORE moving to Acuerdos */}
+              {agreements.agreedSchedules.some((s) => s.status === 'conflict_attention') && (
+                <div
+                  data-testid="membership-precontract-conflict-notice"
+                  className="mt-4 w-full max-w-[320px] rounded-[10px] bg-[#FEF2F2] px-3 py-2 text-[12px] text-[#991B1B] leading-snug text-left space-y-1.5"
+                >
+                  <div className="font-semibold">
+                    {selectedLang === 'EN'
+                      ? 'Schedule conflict detected before contract'
+                      : 'Conflicto de horario por resolver antes del contrato'}
+                  </div>
+                  <p className="font-normal m-0">
+                    {selectedLang === 'EN'
+                      ? 'Adjust your available schedule or talk with Voyager to resolve teacher time conflicts before continuing to Agreements.'
+                      : 'Ajusta tu horario disponible o habla con Voyager para resolver los conflictos con docente antes de pasar a Acuerdos.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleanSchedules = agreements.agreedSchedules.filter(
+                        (s) => s.status !== 'conflict_attention'
+                      );
+                      const updated = saveCommercialAgreements(
+                        { agreedSchedules: cleanSchedules },
+                        { updatedBy: 'student' }
+                      );
+                      setAgreements(updated);
+                    }}
+                    className="text-[11.5px] font-semibold text-[#0D224A] underline hover:opacity-80 bg-transparent border-0 p-0 cursor-pointer"
+                  >
+                    {selectedLang === 'EN'
+                      ? 'Clear conflicted times and continue'
+                      : 'Descartar horarios con conflicto y continuar'}
+                  </button>
+                </div>
+              )}
+
+              {/* Non-pill, left-aligned horizontal CTA: red circular arrow + Acuerdos (anchored lower in left column) */}
               <button
                 type="button"
                 data-testid="membership-next-step-btn"
+                disabled={agreements.agreedSchedules.some((s) => s.status === 'conflict_attention')}
                 onClick={() => {
+                  if (agreements.agreedSchedules.some((s) => s.status === 'conflict_attention')) {
+                    return;
+                  }
                   syncSelectionIntoCommercialAgreements(selection, 'user');
                   if (onStartPlan) {
                     onStartPlan();
@@ -846,7 +1044,7 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                     handleOpenStartModal();
                   }
                 }}
-                className="group mt-5 inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left text-[#0D224A] hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 rounded"
+                className="group mt-auto pt-7 inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left text-[#0D224A] hover:opacity-85 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 rounded"
               >
                 <span
                   data-testid="membership-next-step-arrow-circle"
@@ -863,76 +1061,129 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
               </button>
             </div>
 
-            {/* RIGHT COLUMN: 4 horizontal sliders vertically centered against the left column */}
+            {/* RIGHT COLUMN: 4 horizontal sliders + Saved-Proposal / Approval link aligned at bottom */}
             <div
               data-testid="membership-sliders-column"
-              className="flex flex-col justify-center gap-3.5 sm:gap-4 w-full text-left"
+              className="flex flex-col justify-between gap-5 w-full text-left"
             >
-              {sliders.map((slider) => {
-                const span = Math.max(1, slider.max - slider.min);
-                const pct = ((slider.value - slider.min) / span) * 100;
-                const inputId = `voyager-membership-slider-${slider.key}`;
+              <div className="flex flex-col gap-3.5 sm:gap-4 w-full text-left">
+                {sliders.map((slider) => {
+                  const span = Math.max(1, slider.max - slider.min);
+                  const pct = ((slider.value - slider.min) / span) * 100;
+                  const inputId = `voyager-membership-slider-${slider.key}`;
 
-                return (
-                  <div key={slider.key} className="w-full text-left">
-                    {/* Quantity highlighted with underscore (bold); unit text after number in Roman (font-normal) */}
-                    <label
-                      htmlFor={inputId}
-                      className="block text-[14.5px] sm:text-[15.5px] font-normal text-[#333333] [font-variant-numeric:lining-nums] leading-tight text-left cursor-pointer"
-                    >
-                      <span
-                        data-testid={`slider-value-underline-${slider.key}`}
-                        className="inline-block font-bold text-[#0D224A] underline decoration-[2px] underline-offset-[3px] decoration-[#0D224A] mr-1.5"
+                  return (
+                    <div key={slider.key} className="w-full text-left">
+                      {/* Quantity highlighted with underscore (bold); unit text after number in Roman (font-normal) */}
+                      <label
+                        htmlFor={inputId}
+                        className="block text-[14.5px] sm:text-[15.5px] font-normal text-[#333333] [font-variant-numeric:lining-nums] leading-tight text-left cursor-pointer"
                       >
-                        {slider.value}
-                      </span>
-                      <span
-                        data-testid={`slider-unit-roman-${slider.key}`}
-                        className="font-normal text-[#333333]"
-                      >
-                        {slider.unitLabel}
-                      </span>
-                    </label>
+                        <span
+                          data-testid={`slider-value-underline-${slider.key}`}
+                          className="inline-block font-bold text-[#0D224A] underline decoration-[2px] underline-offset-[3px] decoration-[#0D224A] mr-1.5"
+                        >
+                          {slider.value}
+                        </span>
+                        <span
+                          data-testid={`slider-unit-roman-${slider.key}`}
+                          className="font-normal text-[#333333]"
+                        >
+                          {slider.unitLabel}
+                        </span>
+                      </label>
 
-                    {/* 25% thicker bar (9px): used portion yellow (#E5B936), unused portion light grey (#E5E7EB), cyan dot (#06B6D4) */}
-                    <div className="relative w-full h-[20px] flex items-center mt-1 select-none">
-                      <div
-                        aria-hidden="true"
-                        data-testid={`slider-track-${slider.key}`}
-                        className="relative w-full h-[9px] rounded-full bg-[#E5E7EB] overflow-hidden"
-                      >
+                      {/* 25% thicker bar (9px): used portion yellow (#E5B936), unused portion light grey (#E5E7EB), red dot */}
+                      <div className="relative w-full h-[20px] flex items-center mt-1 select-none">
                         <div
-                          data-testid={`slider-fill-${slider.key}`}
-                          style={{ width: `${pct}%` }}
-                          className="h-full bg-[#E5B936] rounded-l-full transition-[width] duration-200 ease-out"
+                          aria-hidden="true"
+                          data-testid={`slider-track-${slider.key}`}
+                          className="relative w-full h-[9px] rounded-full bg-[#E5E7EB] overflow-hidden"
+                        >
+                          <div
+                            data-testid={`slider-fill-${slider.key}`}
+                            style={{ width: `${pct}%` }}
+                            className="h-full bg-[#E5B936] rounded-l-full transition-[width] duration-200 ease-out"
+                          />
+                        </div>
+                        <input
+                          id={inputId}
+                          type="range"
+                          min={slider.min}
+                          max={slider.max}
+                          step={slider.step}
+                          value={slider.value}
+                          aria-label={slider.label}
+                          onChange={(e) => {
+                            const nextVal = Number(e.target.value);
+                            updateSelection({ [slider.key]: nextVal });
+                          }}
+                          className="peer absolute inset-0 w-full h-full opacity-0 cursor-pointer m-0"
+                        />
+                        <div
+                          aria-hidden="true"
+                          data-testid={`slider-dot-${slider.key}`}
+                          style={{
+                            left: `calc(${pct}% - ${(pct / 100) * 18}px)`,
+                          }}
+                          className="absolute top-1/2 -translate-y-1/2 w-[18px] h-[18px] rounded-full bg-[#DC2626] pointer-events-none transition-[left] duration-200 ease-out peer-focus-visible:ring-2 peer-focus-visible:ring-[#DC2626]/55 peer-focus-visible:ring-offset-2"
                         />
                       </div>
-                      <input
-                        id={inputId}
-                        type="range"
-                        min={slider.min}
-                        max={slider.max}
-                        step={slider.step}
-                        value={slider.value}
-                        aria-label={slider.label}
-                        onChange={(e) => {
-                          const nextVal = Number(e.target.value);
-                          updateSelection({ [slider.key]: nextVal });
-                        }}
-                        className="peer absolute inset-0 w-full h-full opacity-0 cursor-pointer m-0"
-                      />
-                      <div
-                        aria-hidden="true"
-                        data-testid={`slider-dot-${slider.key}`}
-                        style={{
-                          left: `calc(${pct}% - ${(pct / 100) * 18}px)`,
-                        }}
-                        className="absolute top-1/2 -translate-y-1/2 w-[18px] h-[18px] rounded-full bg-[#DC2626] pointer-events-none transition-[left] duration-200 ease-out peer-focus-visible:ring-2 peer-focus-visible:ring-[#DC2626]/55 peer-focus-visible:ring-offset-2"
-                      />
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+
+              {/* Saved-Proposal / Needs-Approval Objection Row aligned at bottom of right column */}
+              <div
+                data-testid="membership-proposal-approval-alert"
+                className="pt-2 text-left"
+              >
+                <button
+                  type="button"
+                  data-testid="membership-save-proposal-link"
+                  onClick={() => {
+                    syncSelectionIntoCommercialAgreements(selection, 'user');
+                    try {
+                      if (agreements.proposalStatus !== 'saved_pending_approval') {
+                        sessionStorage.setItem('voyager_open_proposal_approval_form', '1');
+                      }
+                    } catch {
+                      // ignore
+                    }
+                    if (onStartPlan) {
+                      onStartPlan();
+                    } else {
+                      handleOpenStartModal();
+                    }
+                  }}
+                  className="inline-flex items-start gap-1.5 bg-transparent border-0 p-0 text-left text-[12px] sm:text-[12.5px] leading-snug text-[#595959] hover:text-[#0D224A] transition-colors cursor-pointer"
+                >
+                  <AlertTriangle
+                    data-testid="membership-proposal-warning-icon"
+                    className="w-[14px] h-[14px] text-[#B45309] shrink-0 mt-[2px]"
+                    strokeWidth={2.2}
+                    aria-hidden="true"
+                  />
+                  {agreements.proposalStatus === 'saved_pending_approval' && agreements.approvalContext ? (
+                    <span>
+                      <strong className="font-semibold text-[#0D224A]">
+                        {selectedLang === 'EN' ? 'Proposal saved' : 'Propuesta guardada'}
+                      </strong>{' '}
+                      ·{' '}
+                      {selectedLang === 'EN'
+                        ? `Pending approval (${getApproverRoleLabel(agreements.approvalContext.approverRole, true)})`
+                        : `Pendiente de aprobación (${getApproverRoleLabel(agreements.approvalContext.approverRole, false)})`}
+                    </span>
+                  ) : (
+                    <span>
+                      {selectedLang === 'EN'
+                        ? 'Minor or need approval? Save as proposal'
+                        : '¿Menor de edad o requieres aprobación? Guardar como propuesta'}
+                    </span>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

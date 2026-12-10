@@ -485,7 +485,11 @@ export const ChatInputBox: React.FC<ChatInputBoxProps> = ({
       </div>
 
       {/* Bottom Control Row (Input Pill + Circular Mic Button) */}
-      <form onSubmit={handleSubmit} className="w-full flex items-center gap-2 sm:gap-2.5">
+      <form
+        onSubmit={handleSubmit}
+        data-testid={isPassportGold ? 'passport-chat-input-form' : 'chat-input-form'}
+        className={`${isPassportGold ? 'w-[85%] mx-auto' : 'w-full'} flex items-center gap-2 sm:gap-2.5`}
+      >
         {/* Input Pill - Layout and behavior matching input B */}
         <div className={`flex-1 rounded-full flex items-center gap-2.5 transition-all ${
           isPassportGold

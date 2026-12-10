@@ -113,15 +113,51 @@ export interface IntroConsultationRecord {
   outcome?: 'scheduled' | 'completed_converted' | 'completed_follow_up' | 'rescheduled' | 'cancelled';
 }
 
+export type ProposalStatus = 'draft' | 'saved_pending_approval' | 'accepted';
+
+export type ProposalApproverRole = 'parent_guardian' | 'boss_company' | 'partner_spouse' | 'other';
+
+export interface ProposalApprovalContext {
+  requiresApproval: boolean;
+  approverRole: ProposalApproverRole;
+  approverNote?: string;
+  savedAt: string;
+}
+
 export interface FollowUpConsentPreferences {
   authorized: boolean;
   preferredChannel?: 'in_app' | 'email' | 'whatsapp' | 'none';
   preferredTiming?: string;
   declinedFurtherContact?: boolean;
+  reminderEmailAuthorized?: boolean;
+  freeAcademicMaterialAuthorized?: boolean;
+  contactEmail?: string;
+}
+
+export interface TeacherWeeklySlotPreview {
+  id: string;
+  dayOfWeek: number; // 1=Mon .. 6=Sat
+  dayShortEs: string;
+  dayShortEn: string;
+  dayLabelEs: string;
+  dayLabelEn: string;
+  dateKey: string;
+  startTime: string;
+  endTime: string;
+  teacherId: string;
+  teacherName: string;
+  kind: 'private_teacher' | 'group_teacher';
+  status: 'available' | 'busy_conflict' | 'confirmed' | 'pending_confirmation';
+  noteEs?: string;
+  noteEn?: string;
 }
 
 export interface CommercialRequirementsAgreements {
   id: string;
+  proposalFolio?: string;
+  proposalIssuedAt?: string;
+  proposalStatus?: ProposalStatus;
+  approvalContext?: ProposalApprovalContext | null;
   studentId: string;
   studentName: string;
   studentEmail: string;
@@ -358,9 +394,20 @@ function createDefaultAgreements(): CommercialRequirementsAgreements {
     .filter(Boolean)
     .slice(0, 6);
 
+  const resolvedStudentId = auth.currentUser?.uid || account.studentId || 'STU-001';
+  const folioYear = new Date().getFullYear();
+  const numericSeed = Math.abs(
+    resolvedStudentId.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) % 9000, 1042)
+  );
+  const proposalFolio = `VOY-${folioYear}-${String(1000 + (numericSeed % 9000)).slice(0, 4)}`;
+
   return {
     id: `agr-${account.studentId || auth.currentUser?.uid || 'guest'}`,
-    studentId: auth.currentUser?.uid || account.studentId || 'STU-001',
+    proposalFolio,
+    proposalIssuedAt: new Date().toISOString(),
+    proposalStatus: 'draft',
+    approvalContext: null,
+    studentId: resolvedStudentId,
     studentName: account.name || auth.currentUser?.displayName || 'Estudiante Voyager',
     studentEmail: auth.currentUser?.email || account.email || '',
     studentObjectives: typeof account.goal === 'string' ? account.goal : '',
@@ -394,6 +441,9 @@ function createDefaultAgreements(): CommercialRequirementsAgreements {
       authorized: true,
       preferredChannel: 'in_app',
       declinedFurtherContact: false,
+      reminderEmailAuthorized: false,
+      freeAcademicMaterialAuthorized: false,
+      contactEmail: auth.currentUser?.email || account.email || '',
     },
     availabilitySource: 'demo_simulation',
     isDemoSimulation: true,
@@ -513,6 +563,22 @@ export function saveCommercialAgreements(
       patch.pendingObjections !== undefined
         ? cleanStringArray(patch.pendingObjections, 10, 180)
         : current.pendingObjections,
+    followUpConsent:
+      patch.followUpConsent !== undefined
+        ? {
+            ...current.followUpConsent,
+            ...patch.followUpConsent,
+            contactEmail:
+              patch.followUpConsent.contactEmail !== undefined
+                ? cleanText(patch.followUpConsent.contactEmail, 140)
+                : current.followUpConsent.contactEmail,
+          }
+        : current.followUpConsent,
+    proposalFolio: patch.proposalFolio || current.proposalFolio,
+    proposalIssuedAt: patch.proposalIssuedAt || current.proposalIssuedAt || new Date().toISOString(),
+    proposalStatus: patch.proposalStatus ?? current.proposalStatus ?? 'draft',
+    approvalContext:
+      patch.approvalContext !== undefined ? patch.approvalContext : current.approvalContext ?? null,
     selectedServices: nextSelection,
     membershipModality: nextSelection.billingCycle,
     negotiatedBenefitsSummary: formatNegotiatedBenefitsList(nextSelection, 'ES'),
@@ -1671,3 +1737,253 @@ export function teacherUpdateOpportunityProposal(params: {
     notifications: [notif],
   });
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SAVED PROPOSAL (MINOR / BOSS / PARTNER APPROVAL) & TINY TEACHER CALENDAR
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface SaveProposalApprovalParams {
+  approverRole: ProposalApproverRole;
+  approverNote?: string;
+  reminderEmailAuthorized: boolean;
+  freeAcademicMaterialAuthorized: boolean;
+  contactEmail?: string;
+  selectedLang?: 'EN' | 'ES';
+}
+
+export function getApproverRoleLabel(role: ProposalApproverRole, isEn: boolean): string {
+  switch (role) {
+    case 'parent_guardian':
+      return isEn ? 'Parent / legal guardian (minor)' : 'Padre, madre o tutor (menor de edad)';
+    case 'boss_company':
+      return isEn ? 'Boss / company sponsor' : 'Jefe o empresa';
+    case 'partner_spouse':
+      return isEn ? 'Partner / spouse' : 'Pareja o cónyuge';
+    default:
+      return isEn ? 'Decision maker' : 'Persona responsable';
+  }
+}
+
+export function saveProposalPendingApproval(
+  params: SaveProposalApprovalParams
+): CommercialRequirementsAgreements {
+  const current = readCommercialAgreements();
+  const isEn = params.selectedLang === 'EN';
+  const roleLabel = getApproverRoleLabel(params.approverRole, isEn);
+  const cleanNote = cleanText(params.approverNote, 160);
+  const approvalPendingEntry = cleanNote
+    ? isEn
+      ? `Proposal saved awaiting approval (${roleLabel}): ${cleanNote}`
+      : `Propuesta guardada en espera de aprobación (${roleLabel}): ${cleanNote}`
+    : isEn
+      ? `Proposal saved awaiting approval (${roleLabel})`
+      : `Propuesta guardada en espera de aprobación (${roleLabel})`;
+
+  const filteredPending = current.pendingConfirmations.filter(
+    (item) =>
+      !item.toLowerCase().includes('propuesta guardada en espera de aprobación') &&
+      !item.toLowerCase().includes('proposal saved awaiting approval')
+  );
+
+  const authorizedAny = params.reminderEmailAuthorized || params.freeAcademicMaterialAuthorized;
+
+  return saveCommercialAgreements(
+    {
+      proposalStatus: 'saved_pending_approval',
+      approvalContext: {
+        requiresApproval: true,
+        approverRole: params.approverRole,
+        approverNote: cleanNote || undefined,
+        savedAt: new Date().toISOString(),
+      },
+      pendingConfirmations: [approvalPendingEntry, ...filteredPending],
+      followUpConsent: {
+        ...current.followUpConsent,
+        authorized: authorizedAny,
+        preferredChannel: authorizedAny ? 'email' : 'none',
+        declinedFurtherContact: !authorizedAny,
+        reminderEmailAuthorized: params.reminderEmailAuthorized,
+        freeAcademicMaterialAuthorized: params.freeAcademicMaterialAuthorized,
+        contactEmail: cleanText(params.contactEmail || current.studentEmail, 140),
+      },
+    },
+    { updatedBy: 'student' }
+  );
+}
+
+/**
+ * Resolves a compact 6-day (Mon–Sat) teacher-checked class schedule preview for
+ * the letterhead Tiny Availability Calendar, checked against the teacher's own
+ * weeklyAvailability, group class catalog, demo busy slots, and student's agreed slots.
+ */
+export function getTeacherWeeklySlotPreview(
+  agreements: CommercialRequirementsAgreements
+): {
+  teacherId: string;
+  teacherName: string;
+  slots: TeacherWeeklySlotPreview[];
+} {
+  const teachers = getTeacherProfiles();
+  const prefLower = (agreements.teacherPreferences || '').toLowerCase();
+  const matchedTeacher: TeacherProfileConfig =
+    teachers.find(
+      (t) =>
+        (prefLower && t.name.toLowerCase().includes(prefLower.split('(')[0].trim())) ||
+        t.id === ALEJANDRA_TEACHER_ID
+    ) ||
+    getTeacherProfileById(ALEJANDRA_TEACHER_ID) ||
+    teachers[0];
+
+  const dayMeta: Array<{
+    dayOfWeek: number;
+    shortEs: string;
+    shortEn: string;
+    labelEs: string;
+    labelEn: string;
+  }> = [
+    { dayOfWeek: 1, shortEs: 'Lun', shortEn: 'Mon', labelEs: 'Lunes', labelEn: 'Monday' },
+    { dayOfWeek: 2, shortEs: 'Mar', shortEn: 'Tue', labelEs: 'Martes', labelEn: 'Tuesday' },
+    { dayOfWeek: 3, shortEs: 'Mié', shortEn: 'Wed', labelEs: 'Miércoles', labelEn: 'Wednesday' },
+    { dayOfWeek: 4, shortEs: 'Jue', shortEn: 'Thu', labelEs: 'Jueves', labelEn: 'Thursday' },
+    { dayOfWeek: 5, shortEs: 'Vie', shortEn: 'Fri', labelEs: 'Viernes', labelEn: 'Friday' },
+    { dayOfWeek: 6, shortEs: 'Sáb', shortEn: 'Sat', labelEs: 'Sábado', labelEn: 'Saturday' },
+  ];
+
+  // Candidate slots per day grounded in the teacher's own weeklyAvailability + group catalog
+  const candidateTimesByDay: Record<number, Array<{ time: string; kind: 'private_teacher' | 'group_teacher' }>> = {
+    1: [
+      { time: '10:00', kind: 'private_teacher' },
+      { time: '19:00', kind: 'private_teacher' }, // Known busy conflict in Alejandra's calendar
+    ],
+    2: [
+      { time: '10:00', kind: 'private_teacher' },
+      { time: '18:00', kind: 'group_teacher' },
+    ],
+    3: [
+      { time: '10:00', kind: 'private_teacher' },
+      { time: '18:00', kind: 'private_teacher' },
+    ],
+    4: [
+      { time: '11:00', kind: 'private_teacher' },
+      { time: '19:00', kind: 'group_teacher' },
+    ],
+    5: [
+      { time: '10:00', kind: 'private_teacher' },
+      { time: '17:00', kind: 'private_teacher' },
+    ],
+    6: [
+      { time: '11:00', kind: 'group_teacher' },
+    ],
+  };
+
+  const today = new Date();
+  const nextDateKeyForDay = (dow: number): string => {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    let delta = (dow - d.getDay() + 7) % 7;
+    if (delta === 0) delta = 7;
+    d.setDate(d.getDate() + delta);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const addOneHour = (hhmm: string): string => {
+    const [h, m] = hhmm.split(':').map(Number);
+    return `${String((h + 1) % 24).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}`;
+  };
+
+  const slots: TeacherWeeklySlotPreview[] = [];
+
+  for (const day of dayMeta) {
+    const dateKey = nextDateKeyForDay(day.dayOfWeek);
+    const teacherWindows = (matchedTeacher.weeklyAvailability || []).filter(
+      (w) => w.dayOfWeek === day.dayOfWeek
+    );
+    const candidates = candidateTimesByDay[day.dayOfWeek] || [];
+
+    for (const cand of candidates) {
+      const endTime = addOneHour(cand.time);
+      const [h, m] = cand.time.split(':').map(Number);
+      const startMins = h * 60 + (m || 0);
+      const endMins = startMins + 60;
+
+      // Check existing student agreed schedule for this day & time
+      const matchedAgreed = agreements.agreedSchedules.find(
+        (s) =>
+          (s.dateKey === dateKey || s.dayOfWeek === day.dayOfWeek) &&
+          s.startTime === cand.time
+      );
+
+      // Check against teacher's own weeklyAvailability windows
+      const fitsTeacherWindow = teacherWindows.some((w) => {
+        const [sh, sm] = w.startTime.split(':').map(Number);
+        const [eh, em] = w.endTime.split(':').map(Number);
+        return startMins >= sh * 60 + (sm || 0) && endMins <= eh * 60 + (em || 0);
+      });
+
+      // Mirror the exact teacher busy rule used in evaluateAndRecordCommercialSchedule (Mon 19:00 busy)
+      const isSimulatedTeacherBusy =
+        matchedTeacher.id === ALEJANDRA_TEACHER_ID && day.dayOfWeek === 1 && cand.time === '19:00';
+
+      let status: TeacherWeeklySlotPreview['status'] = 'available';
+      let noteEs: string | undefined;
+      let noteEn: string | undefined;
+
+      if (matchedAgreed) {
+        if (matchedAgreed.status === 'confirmed') {
+          status = 'confirmed';
+          noteEs = 'Horario reservado';
+          noteEn = 'Reserved slot';
+        } else if (matchedAgreed.status === 'conflict_attention') {
+          status = 'busy_conflict';
+          noteEs = matchedAgreed.statusReason || 'Conflicto en agenda docente';
+          noteEn = matchedAgreed.statusReason || 'Conflict on teacher calendar';
+        } else {
+          status = 'pending_confirmation';
+          noteEs = 'Pendiente de confirmación docente';
+          noteEn = 'Pending teacher confirmation';
+        }
+      } else if (isSimulatedTeacherBusy || !fitsTeacherWindow) {
+        status = 'busy_conflict';
+        noteEs = isSimulatedTeacherBusy
+          ? `${matchedTeacher.name} tiene clase asignada`
+          : `Fuera de horario habitual de ${matchedTeacher.name}`;
+        noteEn = isSimulatedTeacherBusy
+          ? `${matchedTeacher.name} has an existing class`
+          : `Outside ${matchedTeacher.name}'s regular hours`;
+      } else if (cand.kind === 'group_teacher') {
+        noteEs = 'Grupo compatible abierto';
+        noteEn = 'Compatible group open';
+      } else {
+        noteEs = 'Disponible en agenda docente';
+        noteEn = 'Open on teacher calendar';
+      }
+
+      slots.push({
+        id: `slot-${day.dayOfWeek}-${cand.time.replace(':', '')}`,
+        dayOfWeek: day.dayOfWeek,
+        dayShortEs: day.shortEs,
+        dayShortEn: day.shortEn,
+        dayLabelEs: day.labelEs,
+        dayLabelEn: day.labelEn,
+        dateKey,
+        startTime: cand.time,
+        endTime,
+        teacherId: matchedTeacher.id,
+        teacherName: matchedTeacher.name,
+        kind: cand.kind,
+        status,
+        noteEs,
+        noteEn,
+      });
+    }
+  }
+
+  return {
+    teacherId: matchedTeacher.id,
+    teacherName: matchedTeacher.name,
+    slots,
+  };
+}
+

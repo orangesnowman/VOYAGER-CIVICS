@@ -146,7 +146,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
-  const [viewMode, setViewMode] = useState<'month' | 'week' | 'day' | 'tasks'>(() => {
+  const [viewMode, setViewMode] = useState<'month' | 'week' | 'day' | 'tasks' | 'google'>(() => {
     if (typeof window === 'undefined') return 'month';
     try {
       const initTodayKey = formatLocalDateKey(new Date());
@@ -285,7 +285,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
   const [isExecutingGoogleExport, setIsExecutingGoogleExport] = useState<boolean>(false);
   const isInteractiveConnectingRef = useRef<boolean>(false);
 
-  const handleManualViewModeChange = useCallback((nextMode: 'month' | 'week' | 'day' | 'tasks') => {
+  const handleManualViewModeChange = useCallback((nextMode: 'month' | 'week' | 'day' | 'tasks' | 'google') => {
     userManuallyChangedViewRef.current = true;
     hasEvaluatedEntryDefaultRef.current = true;
     setViewMode(nextMode);
@@ -1991,26 +1991,37 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     return `${total} ${selectedLang === 'EN' ? 'active' : 'activas'}`;
   }, [personalTasks, assignments, selectedLang]);
 
-  const calendarTabs = [
+  const calendarTabs: Array<{
+    id: 'month' | 'week' | 'day' | 'tasks' | 'google';
+    label: string;
+    subLabel: string;
+    isCompactSubLabel?: boolean;
+  }> = [
     {
-      id: 'month' as const,
+      id: 'month',
       label: monthTabName,
       subLabel: yearTabNumber,
     },
     {
-      id: 'week' as const,
+      id: 'week',
       label: selectedLang === 'EN' ? 'Week' : 'Semana',
       subLabel: weekRangeFormatted,
     },
     {
-      id: 'day' as const,
+      id: 'day',
       label: selectedLang === 'EN' ? 'Day' : 'Día',
       subLabel: daySubLabel,
     },
     {
-      id: 'tasks' as const,
+      id: 'tasks',
       label: selectedLang === 'EN' ? 'Tasks' : 'Tareas',
       subLabel: tasksSubLabel,
+    },
+    {
+      id: 'google',
+      label: 'Google',
+      subLabel: 'CALENDAR',
+      isCompactSubLabel: true,
     },
   ];
 
@@ -2150,7 +2161,13 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                   }`}>
                     {tab.label}
                   </span>
-                  <span className="text-[11.5px] sm:text-[13px] font-normal text-black leading-none mt-1 sm:mt-1.5 text-center truncate max-w-full">
+                  <span
+                    className={`${
+                      tab.isCompactSubLabel
+                        ? 'text-[9px] sm:text-[10px] font-semibold tracking-[0.06em] uppercase'
+                        : 'text-[11.5px] sm:text-[13px] font-normal'
+                    } text-black leading-none mt-1 sm:mt-1.5 text-center truncate max-w-full`}
+                  >
                     {tab.subLabel}
                   </span>
                 </div>
@@ -2162,328 +2179,396 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
 
       {/* Main Calendar Panel: Uses dynamic membership-tinted index-card palette */}
       <div className="bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-6 md:p-8 shadow-xs relative z-0 transition-colors duration-500 ease-out">
-        {/* Google Calendar Integration Bar */}
-        <div className="mb-4 pb-3 border-b border-[#1F1A14]/10 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                isGoogleConnected && selectedGoogleCalendar
-                  ? 'bg-[#2563EB]'
-                  : isGoogleConnected
-                    ? 'bg-[#FBBF24]'
-                    : 'bg-[#8C827A]/50'
-              }`}
-            />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs sm:text-[13px] font-semibold text-[#1A1816]">
-                  Google Calendar
-                </span>
-                {isGoogleConnected && selectedGoogleCalendar && (
-                  <span className="text-xs font-medium text-[#2563EB] truncate max-w-[200px] sm:max-w-[260px]">
-                    · {selectedGoogleCalendar.summary}
-                    {!canWriteSelectedCalendar
-                      ? ` (${selectedLang === 'EN' ? 'Read-only' : 'Solo lectura'})`
-                      : ''}
-                  </span>
-                )}
-                {isGoogleConnected && googleAccountEmail && (
-                  <span className="text-[11px] font-normal text-[#5C554E] truncate max-w-[200px] sm:max-w-[280px]">
-                    {googleAccountEmail}
-                  </span>
-                )}
-                {isGoogleConnected && selectedGoogleCalendar && (
-                  <span className="text-[11px] font-normal text-[#5C554E]">
-                    · {googleEvents.length}{' '}
-                    {googleEvents.length === 1
-                      ? (selectedLang === 'EN' ? 'event' : 'evento')
-                      : (selectedLang === 'EN' ? 'events' : 'eventos')}
-                    {googleLastSyncedAt
-                      ? ` · ${new Date(googleLastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                      : ''}
-                  </span>
-                )}
-                {isGoogleConnected && googleCalendars.length > 1 && (
+        {/* VIEW 5: GOOGLE CALENDAR TAB (Sync controls + Google Calendar icon button + Color Legend) */}
+        {viewMode === 'google' && (
+          <div data-testid="calendar-google-tab-panel" className="w-full space-y-5">
+            <div className="bg-white rounded-[16px] sm:rounded-[18px] p-5 sm:p-6 space-y-5 text-left">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                  {/* Official Multicolor Google Calendar Icon Tile */}
                   <button
                     type="button"
-                    onClick={() => setShowCalendarPicker((prev) => !prev)}
-                    className="text-[11px] font-medium text-[#1F1A14] underline underline-offset-2 hover:text-blue-600 cursor-pointer"
-                  >
-                    {showCalendarPicker
-                      ? (selectedLang === 'EN' ? 'Hide' : 'Ocultar')
-                      : (selectedLang === 'EN' ? 'Change' : 'Cambiar')}
-                  </button>
-                )}
-              </div>
-              {!isGoogleConnected && (
-                <p className="text-[11px] font-normal text-[#5C554E] leading-snug">
-                  {selectedLang === 'EN'
-                    ? 'Connect your Google account to sync specifically with your "Voyager Student" calendar.'
-                    : 'Conecta tu cuenta de Google para sincronizar específicamente con tu calendario "Voyager Student".'}
-                </p>
-              )}
-              {isGoogleConnected && !selectedGoogleCalendar && !isLoadingGoogleCalendars && (
-                <p className="text-[11px] font-normal text-[#5C554E] leading-snug">
-                  {googleCalendarMatchState === 'multiple'
-                    ? (selectedLang === 'EN'
-                        ? `Found ${voyagerStudentMatches.length} calendars named "Voyager Student". Select one below.`
-                        : `Se encontraron ${voyagerStudentMatches.length} calendarios llamados "Voyager Student". Elige uno abajo.`)
-                    : (selectedLang === 'EN'
-                        ? '"Voyager Student" calendar not found. Your primary calendar was not synced.'
-                        : 'No se encontró el calendario "Voyager Student". Tu calendario principal no fue sincronizado.')}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {!isGoogleConnected ? (
-              <button
-                type="button"
-                onClick={handleConnectGoogleCalendar}
-                disabled={isConnectingGoogle}
-                className="gsi-material-button inline-flex items-center gap-2.5 h-9 px-3.5 rounded-full bg-white hover:bg-[#F8FAFD] border border-[#747775]/60 text-[#1F1F1F] text-[12.5px] font-medium shadow-2xs transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait active:scale-[0.98] outline-none focus:outline-none"
-                aria-label={selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google'}
-              >
-                <svg
-                  version="1.1"
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 48 48"
-                  className="w-[18px] h-[18px] shrink-0 block"
-                  aria-hidden="true"
-                >
-                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-                  <path fill="none" d="M0 0h48v48H0z" />
-                </svg>
-                <span>
-                  {isConnectingGoogle
-                    ? (selectedLang === 'EN' ? 'Connecting...' : 'Conectando...')
-                    : (selectedLang === 'EN' ? 'Sign in with Google' : 'Conectar Google Calendar')}
-                </span>
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (selectedGoogleCalendar) {
-                      void syncGoogleCalendarEvents(selectedGoogleCalendar);
-                    } else {
-                      void resolveUserGoogleCalendars();
+                    data-testid="google-calendar-icon-connect-btn"
+                    onClick={
+                      !isGoogleConnected
+                        ? handleConnectGoogleCalendar
+                        : () => {
+                            if (selectedGoogleCalendar) {
+                              void syncGoogleCalendarEvents(selectedGoogleCalendar);
+                            } else {
+                              void resolveUserGoogleCalendars();
+                            }
+                          }
                     }
-                  }}
-                  disabled={isSyncingGoogle || isLoadingGoogleCalendars}
-                  title={
-                    selectedGoogleCalendar
-                      ? (selectedLang === 'EN' ? 'Sync Google Calendar' : 'Sincronizar Google Calendar')
-                      : (selectedLang === 'EN' ? 'Refresh calendar list' : 'Actualizar lista de calendarios')
-                  }
-                  aria-label={
-                    selectedGoogleCalendar
-                      ? (selectedLang === 'EN' ? 'Sync Google Calendar' : 'Sincronizar Google Calendar')
-                      : (selectedLang === 'EN' ? 'Refresh calendar list' : 'Actualizar lista de calendarios')
-                  }
-                  className="h-8 px-3 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 outline-none focus:outline-none"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 stroke-[2.2] ${(isSyncingGoogle || isLoadingGoogleCalendars) ? 'animate-spin' : ''}`} />
-                  <span>
-                    {selectedGoogleCalendar
-                      ? (selectedLang === 'EN' ? 'Sync' : 'Sincronizar')
-                      : (selectedLang === 'EN' ? 'Refresh' : 'Actualizar')}
+                    disabled={isConnectingGoogle || isSyncingGoogle || isLoadingGoogleCalendars}
+                    title={
+                      !isGoogleConnected
+                        ? (selectedLang === 'EN' ? 'Connect Google Calendar' : 'Conectar Google Calendar')
+                        : (selectedLang === 'EN' ? 'Sync Google Calendar' : 'Sincronizar Google Calendar')
+                    }
+                    aria-label={
+                      !isGoogleConnected
+                        ? (selectedLang === 'EN' ? 'Connect Google Calendar' : 'Conectar Google Calendar')
+                        : (selectedLang === 'EN' ? 'Sync Google Calendar' : 'Sincronizar Google Calendar')
+                    }
+                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white border border-[#D3DAE6] hover:border-[#2563EB] flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-95 disabled:opacity-60 outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/40"
+                  >
+                    <svg
+                      viewBox="0 0 48 48"
+                      className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 block"
+                      aria-hidden="true"
+                    >
+                      <path fill="#4285F4" d="M35 6H13C9.13 6 6 9.13 6 13v22c0 3.87 3.13 7 7 7h14V27h15V13c0-3.87-3.13-7-7-7z" />
+                      <path fill="#1967D2" d="M13 6C9.13 6 6 9.13 6 13v4h10V6h-3z" />
+                      <path fill="#34A853" d="M27 42h8l7-7H27v7z" />
+                      <path fill="#FBBC04" d="M42 27v8h-7v-8h7z" />
+                      <path fill="#EA4335" d="M35 42l7-7h-7v7z" />
+                      <rect x="13" y="13" width="22" height="22" rx="2" fill="#FFFFFF" />
+                      <text
+                        x="24"
+                        y="29"
+                        textAnchor="middle"
+                        fill="#1A73E8"
+                        fontSize="14"
+                        fontWeight="700"
+                        fontFamily="Arial, sans-serif"
+                      >
+                        31
+                      </text>
+                    </svg>
+                  </button>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                          isGoogleConnected && selectedGoogleCalendar
+                            ? 'bg-[#2563EB]'
+                            : isGoogleConnected
+                              ? 'bg-[#FBBF24]'
+                              : 'bg-[#8C827A]/50'
+                        }`}
+                      />
+                      <span className="text-[14px] sm:text-[15px] font-bold text-[#1A1816]">
+                        Google Calendar
+                      </span>
+                      {isGoogleConnected && selectedGoogleCalendar && (
+                        <span className="text-xs font-medium text-[#2563EB] truncate max-w-[200px] sm:max-w-[260px]">
+                          · {selectedGoogleCalendar.summary}
+                          {!canWriteSelectedCalendar
+                            ? ` (${selectedLang === 'EN' ? 'Read-only' : 'Solo lectura'})`
+                            : ''}
+                        </span>
+                      )}
+                      {isGoogleConnected && googleAccountEmail && (
+                        <span className="text-[11px] font-normal text-[#5C554E] truncate max-w-[200px] sm:max-w-[280px]">
+                          {googleAccountEmail}
+                        </span>
+                      )}
+                      {isGoogleConnected && selectedGoogleCalendar && (
+                        <span className="text-[11px] font-normal text-[#5C554E]">
+                          · {googleEvents.length}{' '}
+                          {googleEvents.length === 1
+                            ? (selectedLang === 'EN' ? 'event' : 'evento')
+                            : (selectedLang === 'EN' ? 'events' : 'eventos')}
+                          {googleLastSyncedAt
+                            ? ` · ${new Date(googleLastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                            : ''}
+                        </span>
+                      )}
+                      {isGoogleConnected && googleCalendars.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCalendarPicker((prev) => !prev)}
+                          className="text-[11px] font-medium text-[#1F1A14] underline underline-offset-2 hover:text-blue-600 cursor-pointer"
+                        >
+                          {showCalendarPicker
+                            ? (selectedLang === 'EN' ? 'Hide' : 'Ocultar')
+                            : (selectedLang === 'EN' ? 'Change' : 'Cambiar')}
+                        </button>
+                      )}
+                    </div>
+
+                    {!isGoogleConnected && (
+                      <p className="mt-1 text-[12.5px] font-normal text-[#5C554E] leading-snug">
+                        {selectedLang === 'EN'
+                          ? 'Connect your Google account to sync specifically with your "Voyager Student" calendar.'
+                          : 'Conecta tu cuenta de Google para sincronizar específicamente con tu calendario "Voyager Student".'}
+                      </p>
+                    )}
+
+                    {isGoogleConnected && !selectedGoogleCalendar && !isLoadingGoogleCalendars && (
+                      <p className="mt-1 text-[12px] font-normal text-[#5C554E] leading-snug">
+                        {googleCalendarMatchState === 'multiple'
+                          ? (selectedLang === 'EN'
+                              ? `Found ${voyagerStudentMatches.length} calendars named "Voyager Student". Select one below.`
+                              : `Se encontraron ${voyagerStudentMatches.length} calendarios llamados "Voyager Student". Elige uno abajo.`)
+                          : (selectedLang === 'EN'
+                              ? '"Voyager Student" calendar not found. Your primary calendar was not synced.'
+                              : 'No se encontró el calendario "Voyager Student". Tu calendario principal no fue sincronizado.')}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {!isGoogleConnected ? (
+                    <button
+                      type="button"
+                      data-testid="google-calendar-connect-btn"
+                      onClick={handleConnectGoogleCalendar}
+                      disabled={isConnectingGoogle}
+                      className="inline-flex items-center gap-2.5 h-10 px-4 rounded-xl bg-white hover:bg-[#F8FAFD] border border-[#1F1A14]/30 hover:border-[#2563EB] text-[#1F1F1F] text-[13px] font-semibold transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait active:scale-[0.98] outline-none focus:outline-none"
+                      aria-label={selectedLang === 'EN' ? 'Connect Google Calendar' : 'Conectar Google Calendar'}
+                    >
+                      <svg
+                        viewBox="0 0 48 48"
+                        className="w-5 h-5 shrink-0 block"
+                        aria-hidden="true"
+                      >
+                        <path fill="#4285F4" d="M35 6H13C9.13 6 6 9.13 6 13v22c0 3.87 3.13 7 7 7h14V27h15V13c0-3.87-3.13-7-7-7z" />
+                        <path fill="#1967D2" d="M13 6C9.13 6 6 9.13 6 13v4h10V6h-3z" />
+                        <path fill="#34A853" d="M27 42h8l7-7H27v7z" />
+                        <path fill="#FBBC04" d="M42 27v8h-7v-8h7z" />
+                        <path fill="#EA4335" d="M35 42l7-7h-7v7z" />
+                        <rect x="13" y="13" width="22" height="22" rx="2" fill="#FFFFFF" />
+                        <text x="24" y="29" textAnchor="middle" fill="#1A73E8" fontSize="14" fontWeight="700" fontFamily="Arial, sans-serif">31</text>
+                      </svg>
+                      <span>
+                        {isConnectingGoogle
+                          ? (selectedLang === 'EN' ? 'Connecting...' : 'Conectando...')
+                          : (selectedLang === 'EN' ? 'Connect Google Calendar' : 'Conectar Google Calendar')}
+                      </span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedGoogleCalendar) {
+                            void syncGoogleCalendarEvents(selectedGoogleCalendar);
+                          } else {
+                            void resolveUserGoogleCalendars();
+                          }
+                        }}
+                        disabled={isSyncingGoogle || isLoadingGoogleCalendars}
+                        title={
+                          selectedGoogleCalendar
+                            ? (selectedLang === 'EN' ? 'Sync Google Calendar' : 'Sincronizar Google Calendar')
+                            : (selectedLang === 'EN' ? 'Refresh calendar list' : 'Actualizar lista de calendarios')
+                        }
+                        aria-label={
+                          selectedGoogleCalendar
+                            ? (selectedLang === 'EN' ? 'Sync Google Calendar' : 'Sincronizar Google Calendar')
+                            : (selectedLang === 'EN' ? 'Refresh calendar list' : 'Actualizar lista de calendarios')
+                        }
+                        className="h-9 px-3.5 rounded-full bg-[#F5F7FA] hover:bg-blue-600 text-[#1F1A14] hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 outline-none focus:outline-none"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 stroke-[2.2] ${(isSyncingGoogle || isLoadingGoogleCalendars) ? 'animate-spin' : ''}`} />
+                        <span>
+                          {selectedGoogleCalendar
+                            ? (selectedLang === 'EN' ? 'Sync' : 'Sincronizar')
+                            : (selectedLang === 'EN' ? 'Refresh' : 'Actualizar')}
+                        </span>
+                      </button>
+                      {selectedGoogleCalendar && canWriteSelectedCalendar && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenExportToGoogleModal()}
+                            disabled={isOpeningExportModal || isSyncingGoogle}
+                            title={
+                              selectedLang === 'EN'
+                                ? 'Export personal tasks and assignments to Google Calendar'
+                                : 'Exportar tareas personales y asignaciones a Google Calendar'
+                            }
+                            aria-label={
+                              selectedLang === 'EN'
+                                ? 'Export tasks to Google Calendar'
+                                : 'Exportar tareas a Google Calendar'
+                            }
+                            className="h-9 px-3.5 rounded-full bg-[#F5F7FA] hover:bg-blue-600 text-[#1F1A14] hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 outline-none focus:outline-none"
+                          >
+                            <CalendarCheck className="w-3.5 h-3.5 stroke-[2.2]" />
+                            <span className="hidden sm:inline">
+                              {isOpeningExportModal
+                                ? (selectedLang === 'EN' ? 'Loading...' : 'Cargando...')
+                                : (selectedLang === 'EN' ? 'Export Tasks' : 'Exportar tareas')}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openPushToGoogleModal({
+                                summary: '',
+                                dateKey: selectedDay || todayKey,
+                              })
+                            }
+                            title={selectedLang === 'EN' ? 'New Google Calendar event' : 'Nuevo evento en Google Calendar'}
+                            aria-label={selectedLang === 'EN' ? 'New Google Calendar event' : 'Nuevo evento en Google Calendar'}
+                            className="h-9 px-3.5 rounded-full bg-[#F5F7FA] hover:bg-blue-600 text-[#1F1A14] hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer outline-none focus:outline-none"
+                          >
+                            <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
+                            <span className="hidden sm:inline">
+                              {selectedLang === 'EN' ? 'New Event' : 'Nuevo evento'}
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {isGoogleConnected && selectedGoogleCalendar && !isLoadingGoogleCalendars && !isSyncingGoogle && googleEvents.length === 0 && !googleError && !googleStatusMessage && (
+                <p className="w-full text-[11.5px] font-normal text-[#5C554E] leading-snug">
+                  {selectedLang === 'EN'
+                    ? `No events in "${selectedGoogleCalendar.summary}" for this range. In Google Calendar, make sure new items are saved as Events under "${selectedGoogleCalendar.summary}" (not your primary calendar or Tasks), or click Change.`
+                    : `No hay eventos en "${selectedGoogleCalendar.summary}" para este período. En Google Calendar, verifica que se guarden como Eventos dentro de "${selectedGoogleCalendar.summary}" (no en tu calendario principal ni en Tareas), o haz clic en Cambiar.`}
+                </p>
+              )}
+
+              {isGoogleConnected && showCalendarPicker && (
+                <div className="w-full pt-3 border-t border-[#1F1A14]/10 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-semibold text-[#1A1816]">
+                      {googleCalendarMatchState === 'multiple'
+                        ? (selectedLang === 'EN'
+                            ? 'Select which "Voyager Student" calendar to sync:'
+                            : 'Selecciona qué calendario "Voyager Student" deseas sincronizar:')
+                        : googleCalendarMatchState === 'not_found'
+                          ? (selectedLang === 'EN'
+                              ? 'Available calendars in your Google account (primary calendar is not auto-synced):'
+                              : 'Calendarios disponibles en tu cuenta (tu calendario principal no se sincroniza automáticamente):')
+                          : (selectedLang === 'EN'
+                              ? 'Select Google Calendar:'
+                              : 'Seleccionar Google Calendar:')}
+                    </span>
+                    {selectedGoogleCalendar && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCalendarPicker(false)}
+                        className="text-[11px] text-[#5C554E] hover:text-black cursor-pointer"
+                      >
+                        {selectedLang === 'EN' ? 'Close' : 'Cerrar'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {(googleCalendarMatchState === 'multiple' ? voyagerStudentMatches : googleCalendars).map((cal) => {
+                      const isCurrent = selectedGoogleCalendar?.id === cal.id;
+                      const roleLabel =
+                        cal.accessRole === 'owner'
+                          ? (selectedLang === 'EN' ? 'Owner' : 'Propietario')
+                          : cal.accessRole === 'writer'
+                            ? (selectedLang === 'EN' ? 'Editor' : 'Editor')
+                            : (selectedLang === 'EN' ? 'Read-only' : 'Solo lectura');
+                      return (
+                        <button
+                          key={cal.id}
+                          type="button"
+                          onClick={() => void handleSelectGoogleCalendar(cal)}
+                          className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                            isCurrent
+                              ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                              : 'bg-white text-[#1A1816] border-[#1F1A14]/15 hover:border-black'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold truncate">
+                              {cal.summary}
+                              {cal.primary
+                                ? ` (${selectedLang === 'EN' ? 'Primary' : 'Principal'})`
+                                : ''}
+                            </div>
+                            <div className={`text-[10.5px] truncate ${isCurrent ? 'text-white/85' : 'text-[#5C554E]'}`}>
+                              {roleLabel}
+                              {cal.timeZone ? ` · ${cal.timeZone}` : ''}
+                              {` · ${cal.id.length > 26 ? `${cal.id.slice(0, 24)}…` : cal.id}`}
+                            </div>
+                          </div>
+                          {isCurrent && (
+                            <CheckCircle2 className="w-4 h-4 shrink-0 text-white" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {(googleError || googleStatusMessage) && (
+                <div className="w-full flex items-center justify-between gap-2 pt-2 border-t border-[#1F1A14]/10 text-[12px]">
+                  <span className={googleError ? 'text-[#B91C1C]' : 'text-[#059669]'}>
+                    {googleError || googleStatusMessage}
                   </span>
-                </button>
-                {selectedGoogleCalendar && canWriteSelectedCalendar && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void handleOpenExportToGoogleModal()}
-                      disabled={isOpeningExportModal || isSyncingGoogle}
-                      title={
-                        selectedLang === 'EN'
-                          ? 'Export personal tasks and assignments to Google Calendar'
-                          : 'Exportar tareas personales y asignaciones a Google Calendar'
-                      }
-                      aria-label={
-                        selectedLang === 'EN'
-                          ? 'Export tasks to Google Calendar'
-                          : 'Exportar tareas a Google Calendar'
-                      }
-                      className="h-8 px-3 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 outline-none focus:outline-none"
-                    >
-                      <CalendarCheck className="w-3.5 h-3.5 stroke-[2.2]" />
-                      <span className="hidden sm:inline">
-                        {isOpeningExportModal
-                          ? (selectedLang === 'EN' ? 'Loading...' : 'Cargando...')
-                          : (selectedLang === 'EN' ? 'Export Tasks' : 'Exportar tareas')}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openPushToGoogleModal({
-                          summary: '',
-                          dateKey: selectedDay || todayKey,
-                        })
-                      }
-                      title={selectedLang === 'EN' ? 'New Google Calendar event' : 'Nuevo evento en Google Calendar'}
-                      aria-label={selectedLang === 'EN' ? 'New Google Calendar event' : 'Nuevo evento en Google Calendar'}
-                      className="h-8 px-3 rounded-full bg-white hover:bg-blue-600 text-[#1F1A14] hover:text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer outline-none focus:outline-none"
-                    >
-                      <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
-                      <span className="hidden sm:inline">
-                        {selectedLang === 'EN' ? 'New Event' : 'Nuevo evento'}
-                      </span>
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-
-          {isGoogleConnected && selectedGoogleCalendar && !isLoadingGoogleCalendars && !isSyncingGoogle && googleEvents.length === 0 && !googleError && !googleStatusMessage && (
-            <p className="w-full text-[11px] font-normal text-[#5C554E] leading-snug">
-              {selectedLang === 'EN'
-                ? `No events in "${selectedGoogleCalendar.summary}" for this range. In Google Calendar, make sure new items are saved as Events under "${selectedGoogleCalendar.summary}" (not your primary calendar or Tasks), or click Change.`
-                : `No hay eventos en "${selectedGoogleCalendar.summary}" para este período. En Google Calendar, verifica que se guarden como Eventos dentro de "${selectedGoogleCalendar.summary}" (no en tu calendario principal ni en Tareas), o haz clic en Cambiar.`}
-            </p>
-          )}
-
-          {isGoogleConnected && showCalendarPicker && (
-            <div className="w-full pt-2 mt-1 border-t border-[#1F1A14]/10 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-[#1A1816]">
-                  {googleCalendarMatchState === 'multiple'
-                    ? (selectedLang === 'EN'
-                        ? 'Select which "Voyager Student" calendar to sync:'
-                        : 'Selecciona qué calendario "Voyager Student" deseas sincronizar:')
-                    : googleCalendarMatchState === 'not_found'
-                      ? (selectedLang === 'EN'
-                          ? 'Available calendars in your Google account (primary calendar is not auto-synced):'
-                          : 'Calendarios disponibles en tu cuenta (tu calendario principal no se sincroniza automáticamente):')
-                      : (selectedLang === 'EN'
-                          ? 'Select Google Calendar:'
-                          : 'Seleccionar Google Calendar:')}
-                </span>
-                {selectedGoogleCalendar && (
                   <button
                     type="button"
-                    onClick={() => setShowCalendarPicker(false)}
-                    className="text-[11px] text-[#5C554E] hover:text-black cursor-pointer"
+                    onClick={() => {
+                      setGoogleError(null);
+                      setGoogleStatusMessage(null);
+                    }}
+                    className="text-[#5C554E] hover:text-black cursor-pointer shrink-0"
+                    aria-label={selectedLang === 'EN' ? 'Dismiss notice' : 'Cerrar aviso'}
                   >
-                    {selectedLang === 'EN' ? 'Close' : 'Cerrar'}
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                )}
-              </div>
+                </div>
+              )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {(googleCalendarMatchState === 'multiple' ? voyagerStudentMatches : googleCalendars).map((cal) => {
-                  const isCurrent = selectedGoogleCalendar?.id === cal.id;
-                  const roleLabel =
-                    cal.accessRole === 'owner'
-                      ? (selectedLang === 'EN' ? 'Owner' : 'Propietario')
-                      : cal.accessRole === 'writer'
-                        ? (selectedLang === 'EN' ? 'Editor' : 'Editor')
-                        : (selectedLang === 'EN' ? 'Read-only' : 'Solo lectura');
-                  return (
-                    <button
-                      key={cal.id}
-                      type="button"
-                      onClick={() => void handleSelectGoogleCalendar(cal)}
-                      className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                        isCurrent
-                          ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                          : 'bg-white text-[#1A1816] border-[#1F1A14]/15 hover:border-black'
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="font-semibold truncate">
-                          {cal.summary}
-                          {cal.primary
-                            ? ` (${selectedLang === 'EN' ? 'Primary' : 'Principal'})`
-                            : ''}
-                        </div>
-                        <div className={`text-[10.5px] truncate ${isCurrent ? 'text-white/85' : 'text-[#5C554E]'}`}>
-                          {roleLabel}
-                          {cal.timeZone ? ` · ${cal.timeZone}` : ''}
-                          {` · ${cal.id.length > 26 ? `${cal.id.slice(0, 24)}…` : cal.id}`}
-                        </div>
-                      </div>
-                      {isCurrent && (
-                        <CheckCircle2 className="w-4 h-4 shrink-0 text-white" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {(googleError || googleStatusMessage) && (
-            <div className="w-full flex items-center justify-between gap-2 pt-1 text-[11px]">
-              <span className={googleError ? 'text-[#B91C1C]' : 'text-[#059669]'}>
-                {googleError || googleStatusMessage}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setGoogleError(null);
-                  setGoogleStatusMessage(null);
-                }}
-                className="text-[#5C554E] hover:text-black cursor-pointer shrink-0"
-                aria-label={selectedLang === 'EN' ? 'Dismiss notice' : 'Cerrar aviso'}
+              {/* Calendar Color Legend (moved here from Month header) */}
+              <div
+                data-testid="calendar-color-legend"
+                className="pt-4 border-t border-[#1F1A14]/10 space-y-2.5"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-        </div>
+                <div className="text-[11.5px] font-bold uppercase tracking-[0.04em] text-[#5C554E]">
+                  {selectedLang === 'EN' ? 'Calendar Legend' : 'Leyenda del Calendario'}
+                </div>
+                <div className="flex items-center justify-start flex-wrap gap-x-4 sm:gap-x-5 gap-y-2 text-xs sm:text-sm font-medium text-black leading-none">
+                  {/* Legend: Asignada first (solid red circle) */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#EF4444] shrink-0 inline-block" />
+                    <span className="whitespace-nowrap text-black">{selectedLang === 'EN' ? 'Assigned' : 'Asignada'}</span>
+                  </div>
 
-        {/* VIEW 1: MONTH VIEW (Noviembre: contains monthly goal, progress bar, legend, and full month grid) */}
+                  {/* Legend: En proceso second (solid yellow circle #FBBF24) */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#FBBF24] shrink-0 inline-block" />
+                    <span className="whitespace-nowrap text-black">{selectedLang === 'EN' ? 'In progress' : 'En proceso'}</span>
+                  </div>
+
+                  {/* Legend: Completada third (solid slightly darkened green circle #059669) */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#059669] shrink-0 inline-block" />
+                    <span className="whitespace-nowrap text-black">{selectedLang === 'EN' ? 'Completed' : 'Completada'}</span>
+                  </div>
+
+                  {/* Legend: Google Calendar (solid blue circle #2563EB) */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#2563EB] shrink-0 inline-block" />
+                    <span className="whitespace-nowrap text-black">Google Calendar</span>
+                  </div>
+
+                  {/* Legend: Fecha de entrega fifth (warning triangle icon) */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="inline-flex items-center justify-center shrink-0">
+                      <WarningExclamationIcon className="w-4 h-4 sm:w-[17px] sm:h-[17px] shrink-0" />
+                    </span>
+                    <span className="whitespace-nowrap text-black">{selectedLang === 'EN' ? 'Due date' : 'Fecha de entrega'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* VIEW 1: MONTH VIEW */}
         {viewMode === 'month' && (
           <div className="w-full">
-            {/* Header: Legend and Navigation Arrows (monthly goal label & progress bar removed per user request) */}
-            <div className="flex items-center justify-between flex-wrap gap-x-3 sm:gap-x-4 gap-y-2 mb-4 sm:mb-5">
-              <div className="flex items-center justify-start flex-wrap gap-x-3 sm:gap-x-4 gap-y-1.5 text-xs sm:text-sm font-medium text-black leading-none">
-                {/* Legend: Asignada first (solid red circle) */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#EF4444] shrink-0 inline-block" />
-                  <span className="whitespace-nowrap text-black">{selectedLang === 'EN' ? 'Assigned' : 'Asignada'}</span>
-                </div>
-
-                {/* Legend: En proceso second (solid yellow circle #FBBF24) */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#FBBF24] shrink-0 inline-block" />
-                  <span className="whitespace-nowrap text-black">{selectedLang === 'EN' ? 'In progress' : 'En proceso'}</span>
-                </div>
-
-                {/* Legend: Completada third (solid slightly darkened green circle #059669) */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#059669] shrink-0 inline-block" />
-                  <span className="whitespace-nowrap text-black">{selectedLang === 'EN' ? 'Completed' : 'Completada'}</span>
-                </div>
-
-                {/* Legend: Google Calendar (solid blue circle #2563EB) */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#2563EB] shrink-0 inline-block" />
-                  <span className="whitespace-nowrap text-black">Google Calendar</span>
-                </div>
-
-                {/* Legend: Fecha de entrega fifth (warning triangle icon) */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="inline-flex items-center justify-center shrink-0">
-                    <WarningExclamationIcon className="w-4 h-4 sm:w-[17px] sm:h-[17px] shrink-0" />
-                  </span>
-                  <span className="whitespace-nowrap text-black">{selectedLang === 'EN' ? 'Due date' : 'Fecha de entrega'}</span>
-                </div>
-              </div>
-
-              {/* Full-Page Toggle Button */}
-              <div className="flex items-center">
-                {renderFullPageToggleButton()}
-              </div>
+            {/* Top-Right Full-Page Toggle Button */}
+            <div className="flex items-center justify-end mb-3 sm:mb-4">
+              {renderFullPageToggleButton()}
             </div>
 
             {/* Days of the week & Month Grid wrapped in @container so cells and badges scale cleanly on any resize */}

@@ -1871,8 +1871,29 @@ USA Voyager`,
       });
     };
 
+    const handleExternalSync = (e: any) => {
+      const incoming: ChannelMessage[] = Array.isArray(e?.detail?.messages)
+        ? e.detail.messages
+        : [];
+      if (incoming.length === 0) return;
+      setMessages((prev) => {
+        const existingIds = new Set(prev.map((m) => m.id));
+        const fresh = incoming.filter((m) => m?.id && !existingIds.has(m.id));
+        if (fresh.length === 0) return prev;
+        const next = [...fresh, ...prev];
+        try {
+          localStorage.setItem('voyager_messaging_clean_v6', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    };
+
     window.addEventListener('voyager_invoice_generated', handleInvoiceGenerated);
-    return () => window.removeEventListener('voyager_invoice_generated', handleInvoiceGenerated);
+    window.addEventListener('voyager:messaging-external-sync', handleExternalSync);
+    return () => {
+      window.removeEventListener('voyager_invoice_generated', handleInvoiceGenerated);
+      window.removeEventListener('voyager:messaging-external-sync', handleExternalSync);
+    };
   }, [selectedLang, user]);
 
   const [isFullPage, setIsFullPage] = useState<boolean>(false);

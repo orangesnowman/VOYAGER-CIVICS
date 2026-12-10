@@ -134,8 +134,15 @@ export interface VoiceUpdateCommercialAgreementsPayload {
   pendingConfirmations?: string[];
   pendingObjections?: string[];
   closingMode?: CommercialClosingMode;
+  proposalStatus?: 'draft' | 'saved_pending_approval' | 'accepted';
+  requiresApproval?: boolean;
+  approverRole?: 'parent_guardian' | 'boss_company' | 'partner_spouse' | 'other';
+  approverNote?: string;
   followUpAuthorized?: boolean;
   preferredFollowUpChannel?: 'in_app' | 'email' | 'whatsapp' | 'none';
+  reminderEmailAuthorized?: boolean;
+  freeAcademicMaterialAuthorized?: boolean;
+  contactEmail?: string;
 }
 
 export interface VoiceCoordinateCommercialSchedulePayload {
@@ -798,6 +805,18 @@ export function applyVoiceUpdateCommercialAgreements(
   payload: VoiceUpdateCommercialAgreementsPayload
 ): void {
   if (!payload || typeof payload !== 'object') return;
+  const hasFollowUpFields =
+    payload.followUpAuthorized !== undefined ||
+    payload.preferredFollowUpChannel !== undefined ||
+    payload.reminderEmailAuthorized !== undefined ||
+    payload.freeAcademicMaterialAuthorized !== undefined ||
+    payload.contactEmail !== undefined;
+
+  const hasApprovalFields =
+    payload.requiresApproval !== undefined ||
+    payload.approverRole !== undefined ||
+    payload.approverNote !== undefined;
+
   saveCommercialAgreements(
     {
       ...(payload.studentObjectives !== undefined ? { studentObjectives: payload.studentObjectives } : {}),
@@ -813,12 +832,43 @@ export function applyVoiceUpdateCommercialAgreements(
       ...(payload.pendingConfirmations !== undefined ? { pendingConfirmations: payload.pendingConfirmations } : {}),
       ...(payload.pendingObjections !== undefined ? { pendingObjections: payload.pendingObjections } : {}),
       ...(payload.closingMode !== undefined ? { closingMode: payload.closingMode } : {}),
-      ...(payload.followUpAuthorized !== undefined || payload.preferredFollowUpChannel !== undefined
+      ...(payload.proposalStatus !== undefined
+        ? { proposalStatus: payload.proposalStatus }
+        : payload.requiresApproval
+          ? { proposalStatus: 'saved_pending_approval' }
+          : {}),
+      ...(hasApprovalFields
+        ? {
+            approvalContext: payload.requiresApproval === false
+              ? null
+              : {
+                  requiresApproval: true,
+                  approverRole: payload.approverRole || 'other',
+                  approverNote: payload.approverNote,
+                  savedAt: new Date().toISOString(),
+                },
+          }
+        : {}),
+      ...(hasFollowUpFields
         ? {
             followUpConsent: {
-              authorized: payload.followUpAuthorized !== false,
-              preferredChannel: payload.preferredFollowUpChannel || 'in_app',
-              declinedFurtherContact: payload.followUpAuthorized === false,
+              authorized:
+                payload.followUpAuthorized !== false ||
+                Boolean(payload.reminderEmailAuthorized || payload.freeAcademicMaterialAuthorized),
+              preferredChannel:
+                payload.preferredFollowUpChannel ||
+                (payload.reminderEmailAuthorized || payload.freeAcademicMaterialAuthorized ? 'email' : 'in_app'),
+              declinedFurtherContact:
+                payload.followUpAuthorized === false &&
+                !payload.reminderEmailAuthorized &&
+                !payload.freeAcademicMaterialAuthorized,
+              ...(payload.reminderEmailAuthorized !== undefined
+                ? { reminderEmailAuthorized: payload.reminderEmailAuthorized }
+                : {}),
+              ...(payload.freeAcademicMaterialAuthorized !== undefined
+                ? { freeAcademicMaterialAuthorized: payload.freeAcademicMaterialAuthorized }
+                : {}),
+              ...(payload.contactEmail !== undefined ? { contactEmail: payload.contactEmail } : {}),
             },
           }
         : {}),

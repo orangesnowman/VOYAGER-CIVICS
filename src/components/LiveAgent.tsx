@@ -5029,21 +5029,23 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
    const membershipContextPrompt = selectedLang === 'EN'
      ? `[AUTO_SYSTEM: ARRIVED AT UNIQUE MEMBERSHIP SECTION]
 [NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
-The user has just arrived in the dedicated Membership section (which includes three folder tabs: Membership custom plan builder, Credit Cards, and Invoices).
+The user has just arrived in the dedicated Membership section (which includes four folder tabs: Membership custom plan builder, Agreements proposal letterhead, Payment, and Invoices).
 Leave behind any previous chat or English lesson—you are now strictly acting as Voyager's warm, consultative educational & commercial advisor for this section.
 Your role here:
-1. Immediately recognize that the user is in the Membership section and warmly offer to help formulate a custom plan tailored to their goals, schedule, and budget (also noting they can review Credit Cards and Invoices here, and that discussing membership never deducts practice minutes).
+1. Immediately recognize that the user is in the Membership section and warmly offer to help formulate a custom plan tailored to their goals, schedule, and budget (also noting they can review their Proposal, Payment, and Invoices here, and that discussing membership never deducts practice minutes).
 2. If they accept, ask naturally one question at a time (goals, budget, schedule), promote consistent 6-to-12 month learning, actively recommend combining Voyager with human teachers, promote Annual (20% savings) alongside Semiannual (10% savings) and Monthly using established rates (never invent monetary discounts; add value via authorized complimentary pilot benefits at $0 extra).
-3. Update the calculator sliders live via \`configure_custom_membership\`, keep the Requirements & Agreements bubble synced via \`update_commercial_agreements\`, coordinate teacher schedules via \`coordinate_commercial_schedule\`, and offer a free 15-minute intro consultation with a human teacher via \`schedule_intro_consultation_or_handoff\` when appropriate. Never be pushy; pilot mode has zero real charges.
+3. Update the calculator sliders live via \`configure_custom_membership\`, keep the Agreements proposal letterhead synced via \`update_commercial_agreements\`, and ALWAYS verify teacher class dates against the teacher's calendar via \`coordinate_commercial_schedule\`—if there is a schedule conflict, warmly let the student know and ask for alternative days or times. Offer a free 15-minute intro consultation with a human teacher via \`schedule_intro_consultation_or_handoff\` when appropriate.
+4. APPROVAL-PENDING PROPOSALS (MINOR / BOSS / PARTNER): If the student is a minor or needs approval from a parent/guardian, boss, or partner/spouse, reassure them warmly that we will note and save their plan as an official Proposal (\`update_commercial_agreements\` with \`proposalStatus: 'saved_pending_approval'\`, \`requiresApproval: true\`, and \`approverRole\`). Then explicitly ask their permission to contact them to send (a) a gentle reminder email and (b) free academic English material to keep USA Voyager top of mind—and record their answer in \`update_commercial_agreements\`. Never be pushy; pilot mode has zero real charges.
 MANDATORY IMMEDIATE ACTION: Speak aloud in your official Voyager voice ONLY this warm welcome offer (do not add extra preamble): "${membershipWelcomeSpeech}"`
      : `[AUTO_SYSTEM: LLEGADA A LA SECCIÓN ÚNICA DE MEMBRESÍA]
 [NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
-El usuario acaba de entrar a la sección independiente de Membresía (que cuenta con tres pestañas: Membresía personalizada, Tarjetas de Crédito y Facturas).
+El usuario acaba de entrar a la sección independiente de Membresía (que cuenta con cuatro pestañas: Membresía personalizada, Acuerdos / Propuesta en hoja membretada, Pago y Facturas).
 Deja atrás cualquier conversación previa o lección de inglés; a partir de este momento actúas exclusivamente como el asesor educativo y comercial de USA Voyager para esta sección.
 Tu rol aquí:
-1. Reconoce explícitamente que el usuario llegó a la sección de Membresía y ofrécele con calidez tu ayuda para formular juntos un plan personalizado según sus metas, tiempo disponible y presupuesto (mencionando que también puede consultar aquí sus Tarjetas de Crédito y Facturas, y que conversar sobre su membresía nunca descuenta minutos de práctica).
+1. Reconoce explícitamente que el usuario llegó a la sección de Membresía y ofrécele con calidez tu ayuda para formular juntos un plan personalizado según sus metas, tiempo disponible y presupuesto (mencionando que también puede revisar aquí su Propuesta, Pago y Facturas, y que conversar sobre su membresía nunca descuenta minutos de práctica).
 2. Si acepta, conversa de forma natural haciendo una pregunta a la vez (objetivos, presupuesto, horarios), promueve la constancia de 6 a 12 meses, recomienda combinar Voyager con docentes humanos, y promueve preferentemente la modalidad Anual (20% de ahorro) junto con Semestral (10% de ahorro) y Mensual usando las tarifas establecidas (nunca inventes descuentos monetarios; agrega valor con beneficios piloto de cortesía a $0 extra).
-3. Modifica los deslizadores en vivo con \`configure_custom_membership\`, actualiza la burbuja «Requisitos y acuerdos» con \`update_commercial_agreements\`, coordina horarios con \`coordinate_commercial_schedule\` y ofrece la consulta gratuita de 15 minutos con un docente mediante \`schedule_intro_consultation_or_handoff\` cuando convenga. Nunca presiones; en modo piloto no hay cobros reales.
+3. Modifica los deslizadores en vivo con \`configure_custom_membership\`, mantén sincronizada la propuesta de «Acuerdos» con \`update_commercial_agreements\` y SIEMPRE verifica las fechas de clase contra la agenda del docente con \`coordinate_commercial_schedule\`: si hay un conflicto de horarios, infórmalo con calidez y pídele al estudiante horarios alternativos. Ofrece la consulta gratuita de 15 minutos con un docente mediante \`schedule_intro_consultation_or_handoff\` cuando convenga.
+4. PROPUESTAS QUE REQUIEREN APROBACIÓN (MENOR / JEFE / PAREJA): Si el estudiante es menor de edad o necesita la aprobación de su jefe, pareja o padre/tutor, dile con tranquilidad que guardaremos su plan como una Propuesta oficial (\`update_commercial_agreements\` con \`proposalStatus: 'saved_pending_approval'\`, \`requiresApproval: true\` y \`approverRole\`). Después pídele permiso explícito para contactarlo y enviarle (a) un correo recordatorio amable y (b) material académico gratuito de inglés para mantener a USA Voyager presente en su mente, y registra su autorización en \`update_commercial_agreements\`. Nunca presiones; en modo piloto no hay cobros reales.
 ACCIÓN INMEDIATA OBLIGATORIA: Habla en voz alta únicamente con tu voz oficial de Voyager diciendo con naturalidad: "${membershipWelcomeSpeech}"`;
 
    if (isConnected) {
@@ -6415,11 +6417,13 @@ ${greetingPrompt}`;
 
   const isMiPerfilPassport = rightPanelTab === 'roadmap';
   const localProfileCacheForPassport = getLocalProfileCache() as any;
-  const passportStudentId = localProfileCacheForPassport?.studentId || 'STU-001';
+  const passportStudentId = isLoggedIn ? (localProfileCacheForPassport?.studentId || 'STU-001') : '';
   const passportSurname = (() => {
     if (rightPanelTab === 'membership') {
+      if (!isLoggedIn) return selectedLang === 'EN' ? 'GUEST' : 'INVITADO';
       return (dynamicStudentFullName || 'FEDERICO').trim().split(/\s+/)[0] || 'FEDERICO';
     }
+    if (!isLoggedIn) return '';
     if (rightPanelTab === 'chat') return dynamicStudentFullName;
     if (rightPanelTab !== 'roadmap') return '';
     const extractSurname = (full?: string | null) => {
@@ -6857,15 +6861,15 @@ ${greetingPrompt}`;
           <h1
             style={{
               fontFamily: '"Cinzel", Georgia, serif',
-              letterSpacing: dynamicPassportTitle.length > 15 ? '0.12em' : dynamicPassportTitle.length > 10 ? '0.16em' : '0.24em',
+              letterSpacing: dynamicPassportTitle.length > 15 ? '0.10em' : dynamicPassportTitle.length > 9 ? '0.15em' : '0.20em',
               ...passportFlatGoldStyle,
             }}
             className={`${
               dynamicPassportTitle.length > 15
-                ? 'text-[16px] sm:text-[19px] md:text-[21px] pl-[0.12em]'
+                ? 'text-[13px] sm:text-[15px] md:text-[17px] pl-[0.10em]'
                 : dynamicPassportTitle.length > 10
-                  ? 'text-[20px] sm:text-[24px] md:text-[26px] pl-[0.16em]'
-                  : 'text-[26px] sm:text-[32px] md:text-[36px] pl-[0.24em]'
+                  ? 'text-[16px] sm:text-[19px] md:text-[21px] pl-[0.15em]'
+                  : 'text-[21px] sm:text-[25px] md:text-[29px] pl-[0.20em]'
             } font-bold uppercase block leading-none truncate max-w-full`}
           >
             {dynamicPassportTitle}
@@ -6884,10 +6888,12 @@ ${greetingPrompt}`;
               {passportSurname}
             </span>
           )}
-          <PassportPerforatedId
-            value={passportStudentId}
-            className="h-[38px] sm:h-[44px] w-auto max-w-full select-none mt-5 sm:mt-6"
-          />
+          {passportStudentId && (
+            <PassportPerforatedId
+              value={passportStudentId}
+              className="h-[38px] sm:h-[44px] w-auto max-w-full select-none mt-5 sm:mt-6"
+            />
+          )}
         </>
       )}
     </div>
@@ -6915,8 +6921,8 @@ ${greetingPrompt}`;
      {renderPassportEagleSeal('passport-sidebar-eagle')}
    </div>
 
-   {/* Voice Microphone centered below eagle on Homepage Passport */}
-   {rightPanelTab === 'home' && (
+   {/* Voice Microphone centered below eagle on Homepage Passport (only shown AFTER login) */}
+   {rightPanelTab === 'home' && isLoggedIn && (
      <div className="flex flex-col items-center justify-center z-20 mt-3 sm:mt-4">
        <button
          type="button"
@@ -6939,19 +6945,23 @@ ${greetingPrompt}`;
         <button
           type="button"
           onClick={handleProfilePictureClick}
+          data-testid="passport-home-login-btn"
           className="flex flex-col items-center justify-center group cursor-pointer focus:outline-none border-0 p-0 z-50 pointer-events-auto"
           title={!isLoggedIn ? (selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google') : isCurrentUserAdmin ? (selectedLang === 'EN' ? 'Open Admin Panel' : 'Abrir Panel de Administración') : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')}
           aria-label={!isLoggedIn ? (selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google') : isCurrentUserAdmin ? (selectedLang === 'EN' ? 'Open Admin Panel' : 'Abrir Panel de Administración') : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')}
         >
           {!isLoggedIn ? (
-            <div className="flex items-center justify-center transition-all duration-300 group-hover:scale-105 active:scale-95">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white flex items-center justify-center shadow-sm transition-all duration-300 group-hover:scale-105 active:scale-95">
               <svg
-                viewBox="0 0 24 24"
-                className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 text-[#E8B931] group-hover:text-[#F5C842] transition-colors duration-300"
-                fill="currentColor"
+                viewBox="0 0 48 48"
+                className="w-6 h-6 sm:w-7 sm:h-7 block"
                 aria-hidden="true"
               >
-                <path d="M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z" />
+                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                <path fill="none" d="M0 0h48v48H0z" />
               </svg>
             </div>
           ) : (
@@ -6975,7 +6985,7 @@ ${greetingPrompt}`;
             style={{ fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.18em', ...passportFlatGoldStyle }}
             className="text-[11px] sm:text-xs font-semibold uppercase block leading-none truncate max-w-full mt-3 pl-[0.18em] group-hover:text-[#F5C842] transition-colors"
           >
-            {isLoggedIn ? (authUser?.displayName || visitorFullName || (userName && userName !== 'Estudiante' && userName !== 'Learner' ? userName : null) || 'FEDERICO SANDOVAL') : (selectedLang === 'EN' ? 'SIGN IN WITH GOOGLE' : 'ENTRA CON GOOGLE')}
+            {isLoggedIn ? (authUser?.displayName || visitorFullName || (userName && userName !== 'Estudiante' && userName !== 'Learner' ? userName : null) || 'FEDERICO SANDOVAL') : (selectedLang === 'EN' ? 'ENTER' : 'ENTRADA')}
           </span>
         </button>
 
@@ -8593,15 +8603,15 @@ ${greetingPrompt}`;
        <h1
          style={{
            fontFamily: '"Cinzel", Georgia, serif',
-           letterSpacing: dynamicPassportTitle.length > 15 ? '0.12em' : dynamicPassportTitle.length > 10 ? '0.16em' : '0.24em',
+           letterSpacing: dynamicPassportTitle.length > 15 ? '0.10em' : dynamicPassportTitle.length > 9 ? '0.15em' : '0.20em',
            ...passportFlatGoldStyle,
          }}
          className={`${
            dynamicPassportTitle.length > 15
-             ? 'text-[18px] sm:text-[22px] pl-[0.12em]'
+             ? 'text-[14px] sm:text-[18px] pl-[0.10em]'
              : dynamicPassportTitle.length > 10
-               ? 'text-[22px] sm:text-[26px] pl-[0.16em]'
-               : 'text-[26px] sm:text-[32px] pl-[0.24em]'
+               ? 'text-[18px] sm:text-[21px] pl-[0.15em]'
+               : 'text-[21px] sm:text-[26px] pl-[0.20em]'
          } font-bold uppercase block leading-none truncate max-w-full`}
        >
          {dynamicPassportTitle}
@@ -8620,10 +8630,12 @@ ${greetingPrompt}`;
            {passportSurname}
          </span>
        )}
-       <PassportPerforatedId
-         value={passportStudentId}
-         className="h-[36px] sm:h-[41px] w-auto max-w-full select-none mt-5"
-       />
+       {passportStudentId && (
+         <PassportPerforatedId
+           value={passportStudentId}
+           className="h-[36px] sm:h-[41px] w-auto max-w-full select-none mt-5"
+         />
+       )}
      </div>
 
      {/* Center Embossed Great Seal Eagle & 360° Golden Particle Ring */}
@@ -10448,15 +10460,15 @@ Pregunta del usuario: "${text}"]`;
           <h1
             style={{
               fontFamily: '"Cinzel", Georgia, serif',
-              letterSpacing: dynamicPassportTitle.length > 15 ? '0.12em' : dynamicPassportTitle.length > 10 ? '0.16em' : '0.24em',
+              letterSpacing: dynamicPassportTitle.length > 15 ? '0.10em' : dynamicPassportTitle.length > 9 ? '0.15em' : '0.20em',
               ...passportFlatGoldStyle,
             }}
             className={`${
               dynamicPassportTitle.length > 15
-                ? 'text-[18px] sm:text-[22px] md:text-[26px] pl-[0.12em]'
+                ? 'text-[14px] sm:text-[18px] md:text-[21px] pl-[0.10em]'
                 : dynamicPassportTitle.length > 10
-                  ? 'text-[22px] sm:text-[26px] md:text-[30px] pl-[0.16em]'
-                  : 'text-[24px] sm:text-[30px] md:text-[36px] pl-[0.24em]'
+                  ? 'text-[18px] sm:text-[21px] md:text-[24px] pl-[0.15em]'
+                  : 'text-[19px] sm:text-[24px] md:text-[29px] pl-[0.20em]'
             } font-bold uppercase leading-none truncate max-w-full`}
           >
             {dynamicPassportTitle}
@@ -10475,10 +10487,12 @@ Pregunta del usuario: "${text}"]`;
               {passportSurname}
             </span>
           )}
-          <PassportPerforatedId
-            value={passportStudentId}
-            className="h-[45px] sm:h-[53px] w-auto max-w-full select-none mt-5 sm:mt-6"
-          />
+          {passportStudentId && (
+            <PassportPerforatedId
+              value={passportStudentId}
+              className="h-[45px] sm:h-[53px] w-auto max-w-full select-none mt-5 sm:mt-6"
+            />
+          )}
         </div>
 
         {/* Top-Right Minimize/Exit Fullscreen Button */}
