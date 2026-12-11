@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -10,6 +11,7 @@ import {
   CreditCard,
   FileText,
   Mail,
+  Pencil,
   Plus,
   Printer,
   Trash2,
@@ -35,7 +37,13 @@ import {
   saveCustomMembershipDraft,
   VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT,
 } from '../services/customMembershipStore';
-import { syncSelectionIntoCommercialAgreements } from '../services/commercialNegotiationService';
+import {
+  CommercialRequirementsAgreements,
+  hasActiveProposalCondition,
+  readCommercialAgreements,
+  syncSelectionIntoCommercialAgreements,
+  VOYAGER_COMMERCIAL_AGREEMENTS_EVENT,
+} from '../services/commercialNegotiationService';
 import {
   dispatchMembershipPaymentNotifications,
   PaymentNotificationDispatchResult,
@@ -576,6 +584,7 @@ export const MembershipPanel: React.FC<MembershipPanelProps> = ({
     setCardNumberInput('');
     setCardCvcInput('');
     setCardFormError('');
+    setCardDeleteNotice('');
     setIsEditingCard(false);
     setEditingCardId(null);
     setCardSavedNotice(
@@ -603,7 +612,19 @@ export const MembershipPanel: React.FC<MembershipPanelProps> = ({
     window.setTimeout(() => setCardSavedNotice(''), 3000);
   };
 
+  const [cardDeleteNotice, setCardDeleteNotice] = useState<string>('');
+
   const handleDeleteCard = (cardId: string) => {
+    if (savedPaymentMethods.length <= 1) {
+      setCardDeleteNotice(
+        isEn
+          ? 'You cannot delete your only card on file. You must add a new card first; otherwise your service will be cancelled.'
+          : 'No puedes borrar tu única tarjeta registrada. Debes agregar una nueva tarjeta primero; de lo contrario, tu servicio será cancelado.'
+      );
+      return;
+    }
+
+    setCardDeleteNotice('');
     const nextCards = savedPaymentMethods.filter((c) => c.id !== cardId);
     const nextActive =
       savedPaymentMethod?.id === cardId ? nextCards[0] || null : savedPaymentMethod;
@@ -624,6 +645,9 @@ export const MembershipPanel: React.FC<MembershipPanelProps> = ({
     setSavedPaymentMethod(nextActive);
   };
 
+  const [agreements, setAgreements] = useState<CommercialRequirementsAgreements>(() =>
+    readCommercialAgreements()
+  );
   const [membershipSelection, setMembershipSelection] = useState<CustomMembershipSelection>(() =>
     readCustomMembershipDraft()
   );
@@ -641,9 +665,26 @@ export const MembershipPanel: React.FC<MembershipPanelProps> = ({
         setMembershipSelection(readCustomMembershipDraft());
       }
     };
+    const handleAgreementsUpdated = (event: Event) => {
+      const customEvt = event as CustomEvent<CommercialRequirementsAgreements>;
+      if (customEvt.detail) {
+        setAgreements(customEvt.detail);
+      } else {
+        setAgreements(readCommercialAgreements());
+      }
+    };
+    const handleStorage = (evt: StorageEvent) => {
+      if (evt.key === 'voyager_commercial_agreements_v1') {
+        setAgreements(readCommercialAgreements());
+      }
+    };
     window.addEventListener(VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT, handleMembershipUpdated);
+    window.addEventListener(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, handleAgreementsUpdated);
+    window.addEventListener('storage', handleStorage);
     return () => {
       window.removeEventListener(VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT, handleMembershipUpdated);
+      window.removeEventListener(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, handleAgreementsUpdated);
+      window.removeEventListener('storage', handleStorage);
     };
   }, []);
 
@@ -860,10 +901,23 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
     selectedLang,
   ]);
 
+  const isProposalMode = useMemo(() => hasActiveProposalCondition(agreements), [agreements]);
+
   const folderTabs: Array<{ id: MembershipFolderTab; label: string }> = [
     { id: 'membership', label: isEn ? 'Membership' : 'Membresía' },
     ...(hasCreatedPlanTab
-      ? [{ id: 'agreements' as const, label: isEn ? 'Agreements' : 'Acuerdos' }]
+      ? [
+          {
+            id: 'agreements' as const,
+            label: isProposalMode
+              ? isEn
+                ? 'Proposal'
+                : 'Propuesta'
+              : isEn
+                ? 'Agreements'
+                : 'Acuerdos',
+          },
+        ]
       : []),
     { id: 'creditCards', label: isEn ? 'Payment' : 'Pago' },
     { id: 'bills', label: isEn ? 'Invoices' : 'Facturas' },
@@ -942,13 +996,23 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                 </button>
                 <div className="min-w-0 text-left">
                   <h3 className="text-[19px] sm:text-[21px] font-bold text-[#162946] leading-snug tracking-[-0.01em] text-left">
-                    {isEn ? 'Requirements & agreements' : 'Requisitos y acuerdos'}{' '}
+                    {isProposalMode
+                      ? isEn
+                        ? 'Proposal'
+                        : 'Propuesta'
+                      : isEn
+                        ? 'Requirements & agreements'
+                        : 'Requisitos y acuerdos'}{' '}
                     <span className="font-semibold text-[#595959]">(Demo)</span>
                   </h3>
                   <p className="mt-1 text-[13.5px] sm:text-[14.5px] font-normal text-[#1E2E47] leading-relaxed text-left">
-                    {isEn
-                      ? 'Review your personalized plan summary. Ask Voyager verbally to adjust any detail.'
-                      : 'Revisa el resumen de tu plan personalizado. Pide verbalmente a Voyager cualquier ajuste.'}
+                    {isProposalMode
+                      ? isEn
+                        ? 'Your proposal remains saved until pending conditions are resolved and accepted as an agreement.'
+                        : 'Tu propuesta se guarda hasta que se resuelvan las condiciones pendientes y se convierta en acuerdo.'
+                      : isEn
+                        ? 'Review your personalized plan summary. Ask Voyager verbally to adjust any detail.'
+                        : 'Revisa el resumen de tu plan personalizado. Pide verbalmente a Voyager cualquier ajuste.'}
                   </p>
                 </div>
               </div>
@@ -1153,6 +1217,33 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                     </div>
                   )}
 
+                  {cardDeleteNotice && !isEditingCard && (
+                    <div
+                      data-testid="payment-sole-card-delete-notice"
+                      role="alert"
+                      className="flex items-start gap-2.5 text-[13px] font-normal text-[#991B1B] leading-snug text-left"
+                    >
+                      <AlertTriangle
+                        className="w-[17px] h-[17px] text-[#DC2626] shrink-0 mt-[1px]"
+                        strokeWidth={2.2}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 space-y-1">
+                        <p className="m-0 font-normal text-[#991B1B]">{cardDeleteNotice}</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCardDeleteNotice('');
+                            openCardEditor('add');
+                          }}
+                          className="text-[12.5px] font-semibold text-[#0D224A] underline hover:opacity-75 bg-transparent border-0 p-0 cursor-pointer"
+                        >
+                          {isEn ? 'Add a new card' : 'Agregar una nueva tarjeta'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {isEditingCard ? (
                     <form onSubmit={handleSaveCard} className="space-y-4 text-left max-w-xl">
                       <div className="border-b border-[#E5EAF2] pb-3">
@@ -1317,7 +1408,7 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                         return (
                           <div
                             key={card.id}
-                            className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-5"
+                            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-5"
                           >
                             {/* 2. Realistic Editorial Credit Card Visual */}
                             <div className="w-full max-w-[332px] min-w-0">
@@ -1409,74 +1500,94 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                               </div>
                             </div>
 
-                            {/* Right Side Controls: "Tarjeta (+)", Edit / Remove, and red PAGAR pill anchored on right */}
-                            <div className="flex flex-col items-start sm:items-end justify-between self-stretch gap-4 shrink-0">
-                              <div className="flex flex-col items-start sm:items-end gap-4">
-                                {cardIdx === 0 && (
-                                  <button
-                                    type="button"
-                                    data-testid="payment-add-card-btn"
-                                    onClick={() => openCardEditor('add')}
-                                    className="inline-flex items-center gap-2 bg-transparent border-0 p-0 text-[14.5px] font-semibold text-[#162946] hover:opacity-75 cursor-pointer transition-opacity"
-                                  >
-                                    <span>{isEn ? 'Card' : 'Tarjeta'}</span>
-                                    <span className="w-[28px] h-[28px] rounded-full border-[1.75px] border-[#162946] text-[#162946] inline-flex items-center justify-center shrink-0">
-                                      <Plus className="w-[15px] h-[15px]" strokeWidth={2.6} />
-                                    </span>
-                                  </button>
-                                )}
-
-                                <div className="flex flex-wrap items-center gap-3.5 text-[13px]">
-                                  {!isActiveCard && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSelectActiveCard(card)}
-                                      className="font-semibold text-[#162946] hover:underline cursor-pointer bg-transparent border-0 p-0"
-                                    >
-                                      {isEn ? 'Set active' : 'Usar como activa'}
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => openCardEditor('edit', card)}
-                                    className="font-semibold text-[#595959] hover:text-[#162946] cursor-pointer bg-transparent border-0 p-0"
-                                  >
-                                    {isEn ? 'Edit' : 'Editar'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteCard(card.id)}
-                                    title={isEn ? 'Remove card' : 'Eliminar tarjeta'}
-                                    aria-label={isEn ? 'Remove card' : 'Eliminar tarjeta'}
-                                    className="inline-flex items-center gap-1 text-[#DC2626] hover:opacity-80 font-semibold cursor-pointer bg-transparent border-0 p-0"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    <span>{isEn ? 'Remove' : 'Eliminar'}</span>
-                                  </button>
-                                </div>
-                              </div>
-
+                            {/* 5. Right Side Controls: Tarjeta (+), Editar (pencil), Borrar (trash) — flush right, centered vertically */}
+                            <div
+                              data-testid={`payment-card-actions-${card.id}`}
+                              className="flex flex-col items-end justify-center gap-3 shrink-0"
+                            >
                               {cardIdx === 0 && (
                                 <button
                                   type="button"
-                                  disabled={isProcessingPayment}
-                                  data-testid="payment-pay-red-pill-btn"
-                                  onClick={handleConfirmDemoPaymentAndOpenInvoice}
-                                  className="inline-flex items-center justify-center rounded-full bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white font-bold uppercase tracking-[0.06em] text-[13.5px] sm:text-[14px] px-8 h-[40px] cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40"
+                                  data-testid="payment-add-card-btn"
+                                  onClick={() => {
+                                    setCardDeleteNotice('');
+                                    openCardEditor('add');
+                                  }}
+                                  className="inline-flex items-center justify-end gap-2.5 bg-transparent border-0 p-0 text-[14px] font-semibold text-[#162946] hover:opacity-75 cursor-pointer transition-opacity"
                                 >
-                                  {isProcessingPayment
-                                    ? isEn
-                                      ? 'PROCESSING…'
-                                      : 'PROCESANDO…'
-                                    : isEn
-                                      ? 'PAY'
-                                      : 'PAGAR'}
+                                  <span>{isEn ? 'Card' : 'Tarjeta'}</span>
+                                  <span className="w-[28px] h-[28px] rounded-full border-[1.75px] border-[#162946] text-[#162946] inline-flex items-center justify-center shrink-0">
+                                    <Plus className="w-[14px] h-[14px]" strokeWidth={2.5} aria-hidden="true" />
+                                  </span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                data-testid={`payment-edit-card-btn-${card.id}`}
+                                onClick={() => {
+                                  setCardDeleteNotice('');
+                                  openCardEditor('edit', card);
+                                }}
+                                className="inline-flex items-center justify-end gap-2.5 bg-transparent border-0 p-0 text-[14px] font-semibold text-[#595959] hover:text-[#162946] cursor-pointer transition-colors"
+                              >
+                                <span>{isEn ? 'Edit' : 'Editar'}</span>
+                                <span className="w-[28px] h-[28px] rounded-full border-[1.75px] border-[#162946] text-[#162946] inline-flex items-center justify-center shrink-0">
+                                  <Pencil className="w-[13px] h-[13px]" strokeWidth={2.2} aria-hidden="true" />
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                data-testid={`payment-delete-card-btn-${card.id}`}
+                                onClick={() => handleDeleteCard(card.id)}
+                                title={isEn ? 'Delete card' : 'Borrar tarjeta'}
+                                aria-label={isEn ? 'Delete card' : 'Borrar tarjeta'}
+                                className="inline-flex items-center justify-end gap-2.5 bg-transparent border-0 p-0 text-[14px] font-semibold text-[#DC2626] hover:opacity-80 cursor-pointer transition-opacity"
+                              >
+                                <span>{isEn ? 'Delete' : 'Borrar'}</span>
+                                <span className="w-[28px] h-[28px] rounded-full border-[1.75px] border-[#DC2626] text-[#DC2626] inline-flex items-center justify-center shrink-0">
+                                  <Trash2 className="w-[13px] h-[13px]" strokeWidth={2.2} aria-hidden="true" />
+                                </span>
+                              </button>
+
+                              {!isActiveCard && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSelectActiveCard(card)}
+                                  className="text-[12.5px] font-semibold text-[#162946] hover:underline cursor-pointer bg-transparent border-0 p-0 mt-0.5"
+                                >
+                                  {isEn ? 'Set active' : 'Usar como activa'}
                                 </button>
                               )}
                             </div>
                           </div>
                         );
                       })}
+
+                      {/* 5. Bottom-Left Action Button Matching Previous Steps: Red Arrow Circle + "Autorizo pagar" */}
+                      <div className="pt-1 flex items-center justify-start">
+                        <button
+                          type="button"
+                          disabled={isProcessingPayment}
+                          data-testid="payment-authorize-pay-btn"
+                          onClick={handleConfirmDemoPaymentAndOpenInvoice}
+                          className="group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left text-[#0D224A] hover:opacity-85 disabled:opacity-60 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 rounded"
+                        >
+                          <span className="w-[28px] h-[28px] rounded-full bg-[#DC2626] group-hover:bg-[#B91C1C] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                            <ArrowRight className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                          </span>
+                          <span className="text-[14.5px] sm:text-[15px] font-semibold text-[#0D224A] leading-tight whitespace-nowrap">
+                            {isProcessingPayment
+                              ? isEn
+                                ? 'Processing…'
+                                : 'Procesando…'
+                              : isEn
+                                ? 'Authorize payment'
+                                : 'Autorizo pagar'}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

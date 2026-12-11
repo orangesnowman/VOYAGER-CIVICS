@@ -623,6 +623,70 @@ export function saveCommercialAgreements(
 }
 
 /**
+ * Returns true whenever there is an unresolved condition (pending approval, pending teacher
+ * confirmation, pending objection, unresolved special request, or pending schedule) and the
+ * proposal has not yet been formally accepted into an agreement/contract.
+ */
+export function hasActiveProposalCondition(
+  agreements: CommercialRequirementsAgreements
+): boolean {
+  if (agreements.proposalStatus === 'accepted') return false;
+  if (agreements.proposalStatus === 'saved_pending_approval') return true;
+  if (agreements.approvalContext?.requiresApproval) return true;
+
+  const hasPendingConfirmation = agreements.pendingConfirmations.some(
+    (item) => Boolean(item.trim()) && !/conflicto|conflict/i.test(item)
+  );
+  if (hasPendingConfirmation) return true;
+
+  const hasPendingObjection = agreements.pendingObjections.some(
+    (item) => Boolean(item.trim()) && !/conflicto|conflict/i.test(item)
+  );
+  if (hasPendingObjection) return true;
+
+  const hasPendingRequest = agreements.specialRequests.some(
+    (req) => req.status !== 'resolved' && req.status !== 'declined'
+  );
+  if (hasPendingRequest) return true;
+
+  const hasPendingSchedule = agreements.agreedSchedules.some(
+    (slot) => slot.status === 'pending_confirmation'
+  );
+  return hasPendingSchedule;
+}
+
+/**
+ * Transitions a pending Proposal into an accepted Agreement (contract) and resolves
+ * pending approval/proposal conditions so the flow can proceed to Payment.
+ */
+export function acceptCommercialProposal(): CommercialRequirementsAgreements {
+  const current = readCommercialAgreements();
+  const resolvedSchedules = current.agreedSchedules
+    .filter((slot) => slot.status !== 'conflict_attention')
+    .map((slot) =>
+      slot.status === 'pending_confirmation'
+        ? { ...slot, status: 'confirmed' as CommercialScheduleStatus }
+        : slot
+    );
+
+  return saveCommercialAgreements(
+    {
+      proposalStatus: 'accepted',
+      approvalContext: null,
+      pendingConfirmations: [],
+      pendingObjections: [],
+      specialRequests: current.specialRequests.map((req) =>
+        req.status === 'pending_teacher_review' || req.status === 'alternative_proposed'
+          ? { ...req, status: 'resolved' }
+          : req
+      ),
+      agreedSchedules: resolvedSchedules,
+    },
+    { updatedBy: 'student', skipSyncToSelection: true }
+  );
+}
+
+/**
  * Keeps the Requirements & Agreements bubble automatically synchronized whenever
  * the custom membership calculator changes (from user slider drags or Voyager tool calls).
  */

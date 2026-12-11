@@ -27,6 +27,7 @@ import {
   CommercialRequirementsAgreements,
   formatNegotiatedBenefitsList,
   getApproverRoleLabel,
+  hasActiveProposalCondition,
   readCommercialAgreements,
   saveCommercialAgreements,
   scheduleIntroConsultationOrHandoff,
@@ -960,6 +961,35 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                     );
                   })}
                 </div>
+
+                {/* 1. Hours of availability directly underneath the weekday boxes (1pt black outline, black type) */}
+                <div
+                  role="group"
+                  data-testid="membership-availability-hours"
+                  aria-label={
+                    selectedLang === 'EN' ? 'Hours of availability' : 'Horas de disponibilidad'
+                  }
+                  className="mt-1.5 flex flex-wrap items-center gap-1"
+                >
+                  {STUDY_TIME_WINDOWS.map((slot) => {
+                    const isSelected = matchesTimeWindow(agreements.availableTimeWindows, slot);
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        data-testid={`study-time-window-btn-${slot.id}`}
+                        title={selectedLang === 'EN' ? slot.tokenEn : slot.tokenEs}
+                        onClick={() => handleToggleStudyTimeWindow(slot)}
+                        className={`px-2 h-[26px] rounded-[6px] border-[1pt] border-black bg-white text-black text-[10.5px] leading-none inline-flex items-center justify-center whitespace-nowrap transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-black/35 [font-variant-numeric:lining-nums] ${
+                          isSelected ? 'font-bold' : 'font-normal hover:opacity-75'
+                        }`}
+                      >
+                        {selectedLang === 'EN' ? `${slot.labelEn} ${slot.range}` : `${slot.labelEs} ${slot.range}`}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
@@ -1068,7 +1098,13 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                   data-testid="membership-next-step-label-line"
                   className="text-[14.5px] sm:text-[15px] font-semibold text-[#0D224A] leading-tight whitespace-nowrap"
                 >
-                  {selectedLang === 'EN' ? 'Agreements' : 'Acuerdos'}
+                  {hasActiveProposalCondition(agreements)
+                    ? selectedLang === 'EN'
+                      ? 'Proposal'
+                      : 'Propuesta'
+                    : selectedLang === 'EN'
+                      ? 'Agreements'
+                      : 'Acuerdos'}
                 </span>
               </button>
             </div>
@@ -1089,6 +1125,13 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                     }
                   } catch {
                     // ignore
+                  }
+                  if (agreements.proposalStatus === 'accepted') {
+                    const reopened = saveCommercialAgreements(
+                      { proposalStatus: 'draft' },
+                      { updatedBy: 'student', skipSyncToSelection: true }
+                    );
+                    setAgreements(reopened);
                   }
                   if (onStartPlan) {
                     onStartPlan();

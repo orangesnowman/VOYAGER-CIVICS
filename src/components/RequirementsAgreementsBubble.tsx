@@ -17,12 +17,14 @@ import {
   VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT,
 } from '../services/customMembershipStore';
 import {
+  acceptCommercialProposal,
   CommercialRequirementsAgreements,
   CommercialScheduleStatus,
   evaluateAndRecordCommercialSchedule,
   formatNegotiatedBenefitsList,
   getApproverRoleLabel,
   getTeacherWeeklySlotPreview,
+  hasActiveProposalCondition,
   ProposalApproverRole,
   readCommercialAgreements,
   saveProposalPendingApproval,
@@ -264,33 +266,35 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
 
   const totalStudyHours = voyagerHours + privateTeacherHours + groupTeacherHours;
 
-  // Integrated 4-service exploded donut segments matching GradeBreakdownDonutChart palette
+  const isProposal = useMemo(() => hasActiveProposalCondition(agreements), [agreements]);
+
+  // Integrated 4-service exploded donut segments (numbers rendered inside slices, no "hrs")
   const activeSegments: AgreementChartSegment[] = useMemo(() => {
     const all: AgreementChartSegment[] = [
       {
         id: 'voyager',
-        label: isEn ? 'Voyager practice' : 'Práctica con Voyager',
-        valueText: formatHrs(voyagerHours),
+        label: isEn ? 'With Voyager' : 'Con Voyager',
+        valueText: `${voyagerHours}`,
         fullTitle: isEn
-          ? `Voyager practice: ${formatHrs(voyagerHours)}`
-          : `Práctica con Voyager: ${formatHrs(voyagerHours)}`,
+          ? `With Voyager: ${formatHrs(voyagerHours)}`
+          : `Con Voyager: ${formatHrs(voyagerHours)}`,
         count: voyagerHours,
         color: GRADE_SKILL_COLORS.vocab, // Indigo #5B5EA6
       },
       {
         id: 'private',
-        label: isEn ? 'Private classes' : 'Clases privadas',
-        valueText: formatHrs(privateTeacherHours),
+        label: isEn ? 'Private' : 'Privadas',
+        valueText: `${privateTeacherHours}`,
         fullTitle: isEn
           ? `Private classes with teacher: ${formatHrs(privateTeacherHours)}`
           : `Clases privadas con docente: ${formatHrs(privateTeacherHours)}`,
         count: privateTeacherHours,
-        color: GRADE_SKILL_COLORS.conf, // Warm Gold #FFCA28
+        color: '#F59E0B', // Vibrant Amber
       },
       {
         id: 'group',
-        label: isEn ? 'Group classes' : 'Clases grupales',
-        valueText: formatHrs(groupTeacherHours),
+        label: isEn ? 'Group' : 'Grupales',
+        valueText: `${groupTeacherHours}`,
         fullTitle: isEn
           ? `Group classes with teacher: ${formatHrs(groupTeacherHours)}`
           : `Clases grupales con docente: ${formatHrs(groupTeacherHours)}`,
@@ -299,7 +303,7 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
       },
       {
         id: 'lessons',
-        label: isEn ? 'Personalized lessons' : 'Lecciones personalizadas',
+        label: isEn ? 'Personalized' : 'Personalizadas',
         valueText: `${personalizedLessons}`,
         fullTitle: isEn
           ? `${personalizedLessons} personalized ${personalizedLessons === 1 ? 'lesson' : 'lessons'}`
@@ -362,6 +366,10 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
       const sinA = Math.sin(midRad);
       const isRightSide = activeSegments.length === 1 ? true : cosA >= 0;
 
+      const midR = (innerR + outerR) / 2;
+      const labelX = activeSegments.length === 1 ? cx : scx + midR * cosA;
+      const labelY = activeSegments.length === 1 ? cy - midR : scy + midR * sinA;
+
       const p0x = activeSegments.length === 1 ? scx + outerR : scx + outerR * cosA;
       const p0y = activeSegments.length === 1 ? scy : scy + outerR * sinA;
       const elbowR = outerR + 14;
@@ -376,6 +384,8 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
         pathD,
         isExploded,
         isRightSide,
+        labelX,
+        labelY,
         p0x,
         p0y,
         p1x,
@@ -435,16 +445,39 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
     [agreements.agreedSchedules]
   );
 
-  const hasSchedules =
-    contractSchedules.length > 0 ||
+  // Split confirmed vs pending schedules: everything pending a decision lives under the warning description
+  const confirmedSchedules = useMemo(
+    () => contractSchedules.filter((slot) => slot.status === 'confirmed'),
+    [contractSchedules]
+  );
+
+  const pendingSchedules = useMemo(
+    () => contractSchedules.filter((slot) => slot.status === 'pending_confirmation'),
+    [contractSchedules]
+  );
+
+  const hasAvailableOrConfirmedSchedules =
+    confirmedSchedules.length > 0 ||
     agreements.availableDays.length > 0 ||
     Boolean(agreements.availableTimeWindows?.trim());
+
+  const hasAnySchedules = hasAvailableOrConfirmedSchedules || pendingSchedules.length > 0;
 
   const pendingItems = useMemo(() => {
     const items: string[] = [];
     for (const item of agreements.pendingConfirmations) {
       const clean = item.trim();
       if (clean && !/conflicto|conflict/i.test(clean)) items.push(clean);
+    }
+    for (const slot of pendingSchedules) {
+      const slotSummary = `${slot.title} (${slot.dateKey} · ${slot.startTime})`;
+      const alreadyMentioned = items.some((existing) => {
+        const low = existing.toLowerCase();
+        return low.includes(slot.dateKey.toLowerCase()) && low.includes(slot.startTime.toLowerCase());
+      });
+      if (!alreadyMentioned) {
+        items.push(slotSummary);
+      }
     }
     for (const obj of agreements.pendingObjections) {
       const clean = obj.trim();
@@ -457,6 +490,7 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
       }
     }
     for (const req of agreements.specialRequests) {
+      if (req.status === 'resolved' || req.status === 'declined') continue;
       const summary = `${req.requestedDayLabel} ${req.requestedTime} (${req.teacherName}): ${req.reason}`;
       if (
         !/conflicto|conflict/i.test(summary) &&
@@ -465,7 +499,16 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
         items.push(summary);
       }
     }
-    if (!hasSchedules) {
+    if (agreements.proposalStatus === 'saved_pending_approval' && agreements.approvalContext) {
+      const approverLabel = getApproverRoleLabel(agreements.approvalContext.approverRole, isEn);
+      const approvalLine = isEn
+        ? `Awaiting approval (${approverLabel})${agreements.approvalContext.approverNote ? `: ${agreements.approvalContext.approverNote}` : ''}`
+        : `Pendiente de aprobación (${approverLabel})${agreements.approvalContext.approverNote ? `: ${agreements.approvalContext.approverNote}` : ''}`;
+      if (!items.some((x) => x.toLowerCase().includes(approverLabel.toLowerCase()))) {
+        items.push(approvalLine);
+      }
+    }
+    if (!hasAnySchedules && agreements.proposalStatus !== 'accepted') {
       items.push(isEn ? 'schedules to be coordinated' : 'horarios por coordinar');
     }
     return items;
@@ -473,9 +516,20 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
     agreements.pendingConfirmations,
     agreements.pendingObjections,
     agreements.specialRequests,
-    hasSchedules,
+    agreements.proposalStatus,
+    agreements.approvalContext,
+    pendingSchedules,
+    hasAnySchedules,
     isEn,
   ]);
+
+  const handleAcceptProposalOrProceed = () => {
+    if (isProposal) {
+      const accepted = acceptCommercialProposal();
+      setAgreements(accepted);
+    }
+    onProceedToPayment?.();
+  };
 
   const handlePrintLetterhead = () => {
     if (typeof window === 'undefined') return;
@@ -676,10 +730,13 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
           {showLetterhead ? (
             <header
               data-testid="agreements-letterhead-header"
-              className="pb-4 mb-4 border-b border-[#D8E0EC]"
+              className="mb-4"
             >
-              {/* Top Navy/Gold Official Stationery Accent Strip */}
-              <div className="flex items-start justify-between gap-4">
+              {/* Top Masthead Box — Light Grey Background, No Divider Lines */}
+              <div
+                data-testid="agreements-letterhead-masthead-box"
+                className="bg-[#F1F3F5] rounded-[10px] px-4 sm:px-5 py-3.5 sm:py-4 flex items-start justify-between gap-4"
+              >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="inline-block w-2 h-5 bg-[#0D224A] shrink-0" aria-hidden="true" />
@@ -687,10 +744,28 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                       USA VOYAGER™
                     </div>
                   </div>
-                  <div className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.09em] text-[#595959]">
-                    {isEn
-                      ? 'Official Membership Proposal · Awaiting Acceptance'
-                      : 'Propuesta Oficial de Membresía · Pendiente de Aceptación'}
+                  <div
+                    data-testid="agreements-letterhead-subtitle"
+                    className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.09em] text-[#595959] leading-[1.4]"
+                  >
+                    <div>
+                      {isProposal
+                        ? isEn
+                          ? 'Membership Proposal'
+                          : 'Propuesta de Membresía'
+                        : isEn
+                          ? 'Membership Agreement'
+                          : 'Acuerdo de Membresía'}
+                    </div>
+                    <div>
+                      {isProposal
+                        ? isEn
+                          ? 'Awaiting Acceptance'
+                          : 'Pendiente de Aceptación'
+                        : isEn
+                          ? 'Accepted · Active Contract'
+                          : 'Aceptado · Contrato Vigente'}
+                    </div>
                   </div>
                 </div>
 
@@ -745,8 +820,8 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                 </div>
               </div>
 
-              {/* Prepared-For Line */}
-              <div className="mt-3 pt-2.5 border-t border-[#EEF2F7] flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[12px] text-[#374151]">
+              {/* Prepared-For Line (No horizontal divider lines above or below) */}
+              <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[12px] text-[#374151]">
                 <div>
                   <span className="font-semibold text-[#0D224A]">
                     {isEn ? 'Prepared for:' : 'Preparada para:'}
@@ -759,16 +834,24 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                 <div
                   data-testid="proposal-status-text"
                   className={`text-[11.5px] font-semibold ${
-                    isSavedPendingApproval ? 'text-[#B45309]' : 'text-[#0D224A]'
+                    isSavedPendingApproval
+                      ? 'text-[#B45309]'
+                      : !isProposal
+                        ? 'text-[#059669]'
+                        : 'text-[#0D224A]'
                   }`}
                 >
                   {isSavedPendingApproval
                     ? isEn
                       ? 'Status: Saved Proposal (Pending Approval)'
                       : 'Estado: Propuesta Guardada (En Espera de Aprobación)'
-                    : isEn
-                      ? 'Status: Open Proposal · Ready for Acceptance'
-                      : 'Estado: Propuesta Abierta · Lista para Aceptación'}
+                    : isProposal
+                      ? isEn
+                        ? 'Status: Open Proposal · Ready for Acceptance'
+                        : 'Estado: Propuesta Abierta · Lista para Aceptación'
+                      : isEn
+                        ? 'Status: Accepted Agreement · Active Contract'
+                        : 'Estado: Acuerdo Aceptado · Contrato Vigente'}
                 </div>
               </div>
             </header>
@@ -806,11 +889,18 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
             </div>
           )}
 
-          {/* 4. EXPANDED FULL-WIDTH TOP HERO DONUT CHART (Takes most of the top) */}
+          {/* 3. ASIGNACIÓN DE LECCIONES + EXPANDED FULL-WIDTH TOP HERO DONUT CHART */}
           <div
             data-testid="agreements-top-band"
-            className="w-full py-1 sm:py-2 flex items-center justify-center"
+            className="w-full pt-2 pb-1 sm:pb-2 flex flex-col items-center justify-center"
           >
+            <h4
+              data-testid="agreements-chart-heading"
+              className="mb-1 text-[12.5px] sm:text-[13px] font-bold uppercase tracking-[0.08em] text-[#0D224A] text-center"
+            >
+              {isEn ? 'LESSON ALLOCATION' : 'ASIGNACIÓN DE LECCIONES'}
+            </h4>
+
             <div
               data-testid="agreements-study-hours-donut"
               className="w-full flex items-center justify-center select-none min-w-0"
@@ -820,8 +910,8 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                 role="img"
                 aria-label={
                   isEn
-                    ? `${formatHrs(totalStudyHours)} study hours and services breakdown`
-                    : `Desglose de ${formatHrs(totalStudyHours)} de estudio y servicios`
+                    ? `${totalStudyHours} study hours and services breakdown`
+                    : `Desglose de ${totalStudyHours} horas de estudio y servicios`
                 }
                 className="w-full max-w-[540px] h-auto overflow-visible"
               >
@@ -871,6 +961,22 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                         />
                       )}
 
+                      {/* Numeric Count Inside Each Donut Slice (White, No "hrs") */}
+                      <text
+                        data-testid={`agreements-donut-value-${slice.id}`}
+                        x={slice.labelX}
+                        y={slice.labelY}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill="#FFFFFF"
+                        fontSize="13.5"
+                        fontWeight="700"
+                        className="font-sans pointer-events-none select-none"
+                        style={{ fontVariantNumeric: 'lining-nums tabular-nums' }}
+                      >
+                        {slice.count}
+                      </text>
+
                       {/* Bent Callout Leader Line */}
                       <polyline
                         points={`${slice.p0x.toFixed(1)},${slice.p0y.toFixed(1)} ${slice.p1x.toFixed(1)},${slice.p1y.toFixed(1)} ${slice.p2x.toFixed(1)},${slice.p2y.toFixed(1)}`}
@@ -882,11 +988,11 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                         className="pointer-events-none transition-all duration-300"
                       />
 
-                      {/* Integrated Callout Legend Text */}
+                      {/* Single-Line Short Callout Legend Label */}
                       <text
                         data-testid={`agreements-donut-callout-${slice.id}`}
                         x={slice.textX}
-                        y={slice.textY - 7}
+                        y={slice.textY}
                         textAnchor={slice.isRightSide ? 'start' : 'end'}
                         dominantBaseline="central"
                         fill="#374151"
@@ -896,24 +1002,11 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                       >
                         {slice.label}
                       </text>
-                      <text
-                        x={slice.textX}
-                        y={slice.textY + 9}
-                        textAnchor={slice.isRightSide ? 'start' : 'end'}
-                        dominantBaseline="central"
-                        fill="#0D224A"
-                        fontSize="13"
-                        fontWeight="700"
-                        className="font-sans"
-                        style={{ fontVariantNumeric: 'lining-nums tabular-nums' }}
-                      >
-                        {slice.valueText}
-                      </text>
                     </g>
                   ))
                 )}
 
-                {/* Center Total Study Hours */}
+                {/* Center Total Study Hours (Number Only — "Horas de estudio" sits below) */}
                 <text
                   x={cx}
                   y={cy - 11}
@@ -921,12 +1014,12 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                   dominantBaseline="central"
                   fill="#0D1E4A"
                   data-testid="agreements-donut-total-hours"
-                  fontSize="24"
+                  fontSize="26"
                   fontWeight="700"
                   className="font-sans select-none"
                   style={{ fontVariantNumeric: 'lining-nums' }}
                 >
-                  {formatHrs(totalStudyHours)}
+                  {totalStudyHours}
                 </text>
                 <text
                   x={cx}
@@ -1000,18 +1093,21 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                   )}
                 </div>
 
-                {/* 2-Line Red Savings Message (no small bullet) */}
+                {/* Savings Line (Red) + Monthly Equivalent (Black Text) */}
                 {!breakdown.isFreeTier && breakdown.activeDiscountPercent > 0 && (
                   <div
                     data-testid="agreements-savings-line"
-                    className="mt-2 text-[13px] sm:text-[13.5px] font-semibold text-[#DC2626] leading-snug [font-variant-numeric:lining-nums_tabular-nums] text-left"
+                    className="mt-2 text-[13px] sm:text-[13.5px] leading-snug [font-variant-numeric:lining-nums_tabular-nums] text-left"
                   >
-                    <div>
+                    <div className="font-semibold text-[#DC2626]">
                       {isEn
                         ? `Save ${stripTrailingZeroDecimals(breakdown.formattedSavingsAmount)} (${breakdown.activeDiscountPercent}%)`
                         : `Ahorras ${stripTrailingZeroDecimals(breakdown.formattedSavingsAmount)} (${breakdown.activeDiscountPercent}%)`}
                     </div>
-                    <div className="mt-0.5">
+                    <div
+                      data-testid="agreements-monthly-equivalent"
+                      className="mt-0.5 font-normal text-black"
+                    >
                       {isEn
                         ? `${stripTrailingZeroDecimals(breakdown.formattedMonthlyEquivalent)}/mo`
                         : `${stripTrailingZeroDecimals(breakdown.formattedMonthlyEquivalent)} al mes`}
@@ -1020,50 +1116,50 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                 )}
               </div>
 
-              {/* Included Free & Negotiated Benefits */}
+              {/* Included Free & Negotiated Benefits (Roman weight) */}
               <div
                 data-testid="agreements-benefits-section"
-                className="text-[13.5px] sm:text-[14px] text-[#222222] leading-snug w-full"
+                className="text-[13.5px] sm:text-[14px] font-normal text-[#222222] leading-snug w-full"
               >
                 <div className="font-bold text-[#0D224A]">
                   {isEn ? 'Included benefits:' : 'Beneficios gratuitos:'}
                 </div>
-                <ul className="mt-1 space-y-1 list-none p-0 m-0">
-                  <li className="flex items-start gap-2">
+                <ul className="mt-1 space-y-1 list-none p-0 m-0 font-normal">
+                  <li className="flex items-start gap-2 font-normal">
                     <span
                       aria-hidden="true"
                       className="w-[5px] h-[5px] rounded-full bg-[#0D224A] mt-[7px] shrink-0"
                     />
-                    <span>{isEn ? 'English diagnostic' : 'Diagnóstico de inglés'}</span>
+                    <span className="font-normal">{isEn ? 'English diagnostic' : 'Diagnóstico de inglés'}</span>
                   </li>
-                  <li className="flex items-start gap-2">
+                  <li className="flex items-start gap-2 font-normal">
                     <span
                       aria-hidden="true"
                       className="w-[5px] h-[5px] rounded-full bg-[#0D224A] mt-[7px] shrink-0"
                     />
-                    <span>
+                    <span className="font-normal">
                       {isEn
                         ? '+1 free monthly hr'
                         : '+1 hr mensual gratuita'}
                     </span>
                   </li>
                   {negotiatedBenefits.map((benefit, idx) => (
-                    <li key={`${benefit}-${idx}`} className="flex items-start gap-2">
+                    <li key={`${benefit}-${idx}`} className="flex items-start gap-2 font-normal">
                       <span
                         aria-hidden="true"
                         className="w-[5px] h-[5px] rounded-full bg-[#DC2626] mt-[7px] shrink-0"
                       />
-                      <span className="font-semibold text-[#DC2626]">{benefit}</span>
+                      <span className="font-normal text-[#DC2626]">{benefit}</span>
                     </li>
                   ))}
                 </ul>
               </div>
 
-              {/* Flat Beige Pending Box (no outline, no glow/shadow, warning icon) */}
+              {/* 4. Consolidated Pending Warning Description (NO pill/background box) */}
               {pendingItems.length > 0 ? (
                 <div
                   data-testid="agreements-pending-callout"
-                  className="w-full bg-[#F5EFE6] border-0 shadow-none rounded-[12px] px-4 py-3 text-[13px] text-[#222222] leading-snug text-left flex items-start gap-2.5"
+                  className="w-full bg-transparent border-0 shadow-none p-0 text-[13px] font-normal text-[#222222] leading-snug text-left flex items-start gap-2"
                 >
                   <AlertTriangle
                     data-testid="agreements-pending-icon"
@@ -1071,11 +1167,11 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                     strokeWidth={2.2}
                     aria-hidden="true"
                   />
-                  <div className="min-w-0">
+                  <div className="min-w-0 font-normal">
                     <strong className="font-bold text-[#0D224A]">
                       {isEn ? 'Pending:' : 'Pendiente:'}
                     </strong>{' '}
-                    <span>{pendingItems.join('; ')}.</span>
+                    <span className="font-normal">{pendingItems.join('; ')}.</span>
                   </div>
                 </div>
               ) : (
@@ -1268,20 +1364,26 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
               </div>
               )}
 
-              {/* Acceptance / Next-Step CTA: Red Circular Arrow + Pago */}
+              {/* 4. Acceptance / Next-Step CTA: Red Circular Arrow + "Acepto Propuesta" (when proposal) or "Pago" */}
               {onProceedToPayment && (
                 <div className="voyager-print-hide pt-1 flex items-center justify-start">
                   <button
                     type="button"
                     data-testid="agreements-continue-to-payment"
-                    onClick={onProceedToPayment}
+                    onClick={handleAcceptProposalOrProceed}
                     className="group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left text-[#0D224A] hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 rounded"
                   >
                     <span className="w-[28px] h-[28px] rounded-full bg-[#DC2626] group-hover:bg-[#B91C1C] text-white inline-flex items-center justify-center shrink-0 transition-colors">
                       <ArrowRight className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
                     </span>
                     <span className="text-[14.5px] sm:text-[15px] font-semibold text-[#0D224A] leading-tight whitespace-nowrap">
-                      {isEn ? 'Payment' : 'Pago'}
+                      {isProposal
+                        ? isEn
+                          ? 'Accept Proposal'
+                          : 'Acepto Propuesta'
+                        : isEn
+                          ? 'Payment'
+                          : 'Pago'}
                     </span>
                   </button>
                 </div>
@@ -1335,53 +1437,56 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                 </div>
               )}
 
-              {/* 5b. AVAILABLE / AGREED SCHEDULES (zero conflicts enter the contract) */}
-              <div
-                data-testid="agreements-tiny-calendar"
-                className="space-y-2"
-              >
-                <div className="text-[12px] font-bold uppercase tracking-[0.04em] text-[#0D224A]">
-                  {isEn ? 'AVAILABLE SCHEDULES' : 'HORARIOS DISPONIBLES'}
-                </div>
+              {/* 4. AVAILABLE / CONFIRMED SCHEDULES (pending items live under the Pending warning description) */}
+              {hasAvailableOrConfirmedSchedules && (
+                <div
+                  data-testid="agreements-tiny-calendar"
+                  className="space-y-1.5"
+                >
+                  <div className="text-[12px] font-bold uppercase tracking-[0.04em] text-[#0D224A]">
+                    {isEn ? 'AVAILABLE SCHEDULES:' : 'HORARIOS DISPONIBLES:'}
+                  </div>
 
-                {/* Agreed Schedules Summary (conflict-free only) */}
-                {contractSchedules.length > 0 ? (
-                  <div data-testid="agreement-field-schedules" className="pt-0.5 space-y-1">
-                    <div className="text-[12px] font-bold uppercase tracking-[0.04em] text-[#0D224A]">
-                      {isEn ? 'SCHEDULES:' : 'HORARIOS:'}
+                  {confirmedSchedules.length > 0 && (
+                    <div data-testid="agreement-field-schedules" className="space-y-1">
+                      {confirmedSchedules.slice(0, 4).map((slot) => {
+                        const vis = getStatusVisual(slot.status, isEn);
+                        return (
+                          <div
+                            key={slot.id}
+                            className="flex flex-wrap items-baseline gap-x-1.5 text-[12.5px] font-normal text-[#333333]"
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 translate-y-[-1px] ${vis.dotClass}`}
+                            />
+                            <span className="font-normal text-[#222222]">{slot.title}</span>
+                            <span className="font-normal text-[#595959]">
+                              {slot.dateKey} · {slot.startTime}
+                            </span>
+                            <span className={`text-[11px] font-normal ${vis.textClass}`}>
+                              — {vis.label}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
-                    {contractSchedules.slice(0, 4).map((slot) => {
-                      const vis = getStatusVisual(slot.status, isEn);
-                      return (
-                        <div
-                          key={slot.id}
-                          className="flex flex-wrap items-baseline gap-x-1.5 text-[12.5px] font-normal text-[#333333]"
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 translate-y-[-1px] ${vis.dotClass}`}
-                          />
-                          <span className="font-normal text-[#222222]">{slot.title}</span>
-                          <span className="font-normal text-[#595959]">
-                            {slot.dateKey} · {slot.startTime}
-                          </span>
-                          <span className={`text-[11px] font-normal ${vis.textClass}`}>
-                            — {vis.label}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (agreements.availableDays.length > 0 || Boolean(agreements.availableTimeWindows?.trim())) ? (
-                  <div data-testid="agreement-field-schedules" className="text-[13.5px] sm:text-[14px] font-normal text-[#222222]">
-                    {[
-                      agreements.availableDays.length > 0 ? agreements.availableDays.join(', ') : '',
-                      agreements.availableTimeWindows?.trim() || '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </div>
-                ) : null}
-              </div>
+                  )}
+
+                  {(agreements.availableDays.length > 0 || Boolean(agreements.availableTimeWindows?.trim())) && (
+                    <div
+                      data-testid="agreement-field-availability"
+                      className="text-[13.5px] sm:text-[14px] font-normal text-[#222222]"
+                    >
+                      {[
+                        agreements.availableDays.length > 0 ? agreements.availableDays.join(', ') : '',
+                        agreements.availableTimeWindows?.trim() || '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {agreements.introConsultation && (
                 <div className="text-[12.5px]">
@@ -1398,10 +1503,10 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
           </div>
         </div>
 
-        {/* 5. OFFICIAL STATIONERY LEGAL DISCLOSURES & PRINT ACCEPTANCE FOOTER */}
+        {/* 5. PRINT-ONLY STATIONERY LEGAL DISCLOSURES & ACCEPTANCE SIGNATURE FOOTER */}
         <footer
           data-testid="agreements-legal-footer"
-          className="mt-7 pt-3.5 border-t border-[#E2E8F0] text-left space-y-2.5"
+          className="hidden voyager-print-only mt-7 pt-3.5 border-t border-[#E2E8F0] text-left space-y-2.5"
         >
           {/* Print-Only Formal Acceptance Signature Block */}
           <div className="hidden voyager-print-only pb-3 mb-2 border-b border-[#E2E8F0]">
