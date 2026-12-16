@@ -18,7 +18,6 @@ const REFERENCED_AISTUDIO_ASSETS = new Set([
   'cert_header_title.png',
   'cert_header_tagline_white.png',
   'cert_header_tagline.png',
-  'image_71a5cf72.png',
   'image_8be911d1.png',
 ]);
 

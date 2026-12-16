@@ -87,7 +87,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
   );
   const [selectedDays, setSelectedDays] = useState<number[]>(() => {
     const enabled = state.answers.studentSchedule?.filter((w) => w.enabled).map((w) => w.dayOfWeek);
-    return enabled && enabled.length > 0 ? Array.from(new Set(enabled)) : [1, 3, 5];
+    return enabled && enabled.length > 0 ? Array.from(new Set(enabled)) : [];
   });
   const [startTimeInput, setStartTimeInput] = useState<string>(() => {
     const firstEnabled = state.answers.studentSchedule?.find((w) => w.enabled);
@@ -137,14 +137,19 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
       Array.isArray(state.pendingProposal.value)
         ? (state.pendingProposal.value as StudentScheduleWindow[])
         : state.answers.studentSchedule;
-    if (Array.isArray(sourceWindows)) {
+    if (Array.isArray(sourceWindows) && sourceWindows.length > 0) {
       const normalized = buildMultiBlockScheduleWindows(sourceWindows);
       setScheduleBlocks(normalized);
       if (normalized.length > 0) {
         setSelectedDays(Array.from(new Set(normalized.map((w) => w.dayOfWeek))));
         setStartTimeInput(normalized[0].startTime || '18:00');
         setEndTimeInput(normalized[0].endTime || '19:00');
+      } else {
+        setSelectedDays([]);
       }
+    } else {
+      setScheduleBlocks([]);
+      setSelectedDays([]);
     }
   }, [state.answers.studentSchedule, state.pendingProposal]);
 
@@ -1084,7 +1089,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" data-testid="personal-interests-grid">
                       {presets.map((preset) => {
                         const label = isES ? preset.labelES : preset.labelEN;
                         const active = selectedInterests.some(
@@ -1099,7 +1104,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                             onClick={() => toggleInterestChoice(label)}
                             data-testid={`interest-preset-${preset.id}`}
                             aria-pressed={active}
-                            className={`px-3.5 py-2 rounded-full border text-[13px] font-semibold transition-colors cursor-pointer inline-flex items-center ${
+                            className={`w-full px-3.5 py-2 rounded-full border text-[13px] font-semibold transition-colors cursor-pointer inline-flex items-center justify-start text-left ${
                               active
                                 ? isDarkMode
                                   ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
@@ -1109,7 +1114,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                                   : 'border-[#0D1E4A] bg-white text-[#0D1E4A] hover:bg-[#F1F5F9]'
                             }`}
                           >
-                            <span>{label}</span>
+                            <span className="truncate">{label}</span>
                           </button>
                         );
                       })}
@@ -1119,13 +1124,13 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                           type="button"
                           onClick={() => toggleInterestChoice(item)}
                           aria-pressed={true}
-                          className={`px-3.5 py-2 rounded-full border text-[13px] font-semibold transition-colors cursor-pointer inline-flex items-center ${
+                          className={`w-full px-3.5 py-2 rounded-full border text-[13px] font-semibold transition-colors cursor-pointer inline-flex items-center justify-start text-left ${
                             isDarkMode
                               ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
                               : 'border-[#0D1E4A] bg-[#0D1E4A] text-white'
                           }`}
                         >
-                          <span>{item}</span>
+                          <span className="truncate">{item}</span>
                         </button>
                       ))}
                     </div>
@@ -1208,22 +1213,16 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
               })()}
 
               {/* Multiple-choice steps rendered as clean editorial cards inside the white card */}
-              {options.length > 0 && (
+              {options.length > 0 && state.step !== 'student_weekly_time' && (
                 <div className="space-y-4">
                   <div className="grid gap-2.5 grid-cols-1 sm:grid-cols-2">
                     {options.map((opt) => {
-                      const optHours =
-                        state.step === 'student_weekly_time'
-                          ? parseWeeklyHoursValue(opt.id)
-                          : null;
                       const isVoyagerPicked =
                         voyagerSelectedIndicator?.step === state.step &&
-                        (voyagerSelectedIndicator.value === opt.id ||
-                          (optHours !== null && voyagerSelectedIndicator.value === optHours));
+                        voyagerSelectedIndicator.value === opt.id;
                       const isProposed =
                         state.pendingProposal?.step === state.step &&
-                        (state.pendingProposal.value === opt.id ||
-                          (optHours !== null && state.pendingProposal.value === optHours));
+                        state.pendingProposal.value === opt.id;
 
                       const buttonClass = isVoyagerPicked
                         ? isDarkMode
@@ -1241,13 +1240,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => {
-                            if (state.step === 'student_weekly_time' && optHours !== null) {
-                              onConfirmWeeklyTime(optHours);
-                            } else {
-                              onSelectOption(state.step, opt.id);
-                            }
-                          }}
+                          onClick={() => onSelectOption(state.step, opt.id)}
                           className={`text-left rounded-[12px] border px-4 py-3.5 transition-colors cursor-pointer ${buttonClass}`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -1273,60 +1266,61 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                       );
                     })}
                   </div>
-
-                  {/* Custom weekly hours input for students who want a specific number (e.g., 3, 5, 8 hrs/wk) */}
-                  {state.step === 'student_weekly_time' && (
-                    <form onSubmit={handleWeeklyTimeSubmit} className={`pt-3 border-t ${dividerClass} space-y-3`}>
-                      <div className="flex flex-wrap items-end gap-3">
-                        <div className="w-[170px]">
-                          <label className={fieldLabelClass}>
-                            {isES ? 'Otra cantidad (hrs/sem)' : 'Custom (hrs/week)'}
-                          </label>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            value={customHoursInput}
-                            onChange={(e) => setCustomHoursInput(e.target.value)}
-                            placeholder={isES ? 'Ej. 5 o 3–5' : 'e.g. 5 or 3–5'}
-                            data-testid="student-weekly-time-input"
-                            className={`w-full transition-colors [font-variant-numeric:lining-nums_tabular-nums] ${inputClass}`}
-                          />
-                        </div>
-                        <button
-                          type="submit"
-                          data-testid="confirm-weekly-time-btn"
-                          className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 pb-1.5 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
-                        >
-                          <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
-                            <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
-                          </span>
-                          <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
-                            {isES ? 'Confirmar tiempo' : 'Confirm time'}
-                          </span>
-                        </button>
-                      </div>
-                      {voyagerSelectedIndicator?.step === 'student_weekly_time' &&
-                        typeof voyagerSelectedIndicator.value === 'number' && (
-                          <div
-                            data-testid="voyager-weekly-time-checkmark"
-                            className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#059669] animate-fade-in"
-                          >
-                            <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0">
-                              <Check className="w-[12px] h-[12px] stroke-[3]" />
-                            </span>
-                            <span>
-                              {isES
-                                ? `${formatWeeklyHoursLabel(voyagerSelectedIndicator.value, 'ES')} registrado por Voyager`
-                                : `${formatWeeklyHoursLabel(voyagerSelectedIndicator.value, 'EN')} recorded by Voyager`}
-                            </span>
-                          </div>
-                        )}
-                      {inputError && (
-                        <p className="text-[13px] font-semibold text-[#DC2626]">{inputError}</p>
-                      )}
-                    </form>
-                  )}
                 </div>
+              )}
+
+              {/* Step: Weekly Availability — simple numeric input with text inside pill */}
+              {state.step === 'student_weekly_time' && (
+                <form onSubmit={handleWeeklyTimeSubmit} className="space-y-3" data-testid="student-weekly-time-form">
+                  <div className="w-full max-w-[240px]">
+                    <input
+                      type="number"
+                      min={1}
+                      max={40}
+                      step={1}
+                      inputMode="numeric"
+                      value={customHoursInput}
+                      onChange={(e) => setCustomHoursInput(e.target.value)}
+                      placeholder={isES ? 'Horas por semana' : 'Hours per week'}
+                      aria-label={isES ? 'Horas por semana' : 'Hours per week'}
+                      data-testid="student-weekly-time-input"
+                      className={`w-full transition-colors [font-variant-numeric:lining-nums_tabular-nums] ${inputClass}`}
+                    />
+                  </div>
+                  <div className="pt-0.5">
+                    <button
+                      type="submit"
+                      data-testid="confirm-weekly-time-btn"
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                    >
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                        <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                      </span>
+                      <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
+                        {isES ? 'Confirmar tiempo' : 'Confirm time'}
+                      </span>
+                    </button>
+                  </div>
+                  {voyagerSelectedIndicator?.step === 'student_weekly_time' &&
+                    typeof voyagerSelectedIndicator.value === 'number' && (
+                      <div
+                        data-testid="voyager-weekly-time-checkmark"
+                        className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#059669] animate-fade-in"
+                      >
+                        <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0">
+                          <Check className="w-[12px] h-[12px] stroke-[3]" />
+                        </span>
+                        <span>
+                          {isES
+                            ? `${formatWeeklyHoursLabel(voyagerSelectedIndicator.value, 'ES')} registrado por Voyager`
+                            : `${formatWeeklyHoursLabel(voyagerSelectedIndicator.value, 'EN')} recorded by Voyager`}
+                        </span>
+                      </div>
+                    )}
+                  {inputError && (
+                    <p className="text-[13px] font-semibold text-[#DC2626]">{inputError}</p>
+                  )}
+                </form>
               )}
 
               {/* Step: Student Available Study Schedule (different times per day + multiple blocks per day + weekly hours total confirmation) */}
@@ -1377,7 +1371,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                       <label className={fieldLabelClass}>
                         {isES ? 'Días disponibles' : 'Available days'}
                       </label>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="grid grid-cols-7 gap-1 sm:gap-1.5" data-testid="schedule-days-row">
                         {[
                           { dow: 1, es: 'Lun', en: 'Mon' },
                           { dow: 2, es: 'Mar', en: 'Tue' },
@@ -1394,7 +1388,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                               type="button"
                               onClick={() => toggleScheduleDay(day.dow)}
                               data-testid={`schedule-day-${day.dow}`}
-                              className={`h-[36px] min-w-[48px] px-3 rounded-[10px] border text-[13px] font-semibold transition-colors cursor-pointer ${
+                              className={`w-full h-[34px] px-0.5 rounded-[9px] border text-[12px] sm:text-[12.5px] font-semibold transition-colors cursor-pointer inline-flex items-center justify-center ${
                                 active
                                   ? isDarkMode
                                     ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
@@ -1411,8 +1405,8 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-end gap-3">
-                      <div className="w-[136px]">
+                    <div className="flex flex-nowrap items-end gap-2" data-testid="schedule-time-row">
+                      <div className="flex-1 min-w-0">
                         <label className={fieldLabelClass}>
                           {isES ? 'Desde' : 'From'}
                         </label>
@@ -1424,7 +1418,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                           className={`w-full transition-colors [font-variant-numeric:lining-nums_tabular-nums] ${inputClass}`}
                         />
                       </div>
-                      <div className="w-[136px]">
+                      <div className="flex-1 min-w-0">
                         <label className={fieldLabelClass}>
                           {isES ? 'Hasta' : 'To'}
                         </label>
@@ -1446,20 +1440,20 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                             : 'Add time block (you can add multiple blocks or different times per day)'
                         }
                         aria-label={isES ? 'Agregar bloque de horario' : 'Add time block'}
-                        className={`w-[40px] h-[40px] rounded-full border-[1.5px] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                        className={`w-[38px] h-[38px] rounded-full border-[1.5px] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                           isDarkMode
                             ? 'border-[#3B82F6] bg-[#0D1E4A] text-white hover:bg-[#152B65]'
                             : 'border-[#0D1E4A] bg-[#0D1E4A] text-white hover:bg-[#162E6B]'
                         }`}
                       >
-                        <Plus className="w-[18px] h-[18px]" strokeWidth={2.6} aria-hidden="true" />
+                        <Plus className="w-[17px] h-[17px]" strokeWidth={2.6} aria-hidden="true" />
                       </button>
                     </div>
 
-                    {/* Multi-block schedule list when user or Voyager adds multiple day/time blocks */}
+                    {/* Multi-block schedule list arranged compactly to maximize space */}
                     {scheduleBlocks.length > 0 && (
-                      <div className="space-y-1.5" data-testid="schedule-blocks-list">
-                        <div className="flex flex-wrap gap-2">
+                      <div data-testid="schedule-blocks-list">
+                        <div className="flex flex-wrap gap-1.5">
                           {scheduleBlocks.map((block, idx) => {
                             const dayLabel = isES
                               ? dayNameShortMap[block.dayOfWeek]?.es || String(block.dayOfWeek)
@@ -1467,7 +1461,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                             return (
                               <div
                                 key={`${block.dayOfWeek}_${block.startTime}_${block.endTime}_${idx}`}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[10px] border text-[12.5px] font-semibold [font-variant-numeric:lining-nums_tabular-nums] ${
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-[8px] border text-[11.5px] sm:text-[12px] font-semibold whitespace-nowrap [font-variant-numeric:lining-nums_tabular-nums] ${
                                   isDarkMode
                                     ? 'border-slate-600 bg-slate-800/80 text-slate-100'
                                     : 'border-[#CBD5E1] bg-[#F8FAFC] text-[#0D1E4A]'
@@ -1482,7 +1476,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                                   aria-label={isES ? 'Quitar bloque' : 'Remove block'}
                                   className={`p-0.5 bg-transparent border-0 cursor-pointer transition-opacity hover:opacity-70 ${headingTextClass}`}
                                 >
-                                  <X className="w-[13px] h-[13px]" strokeWidth={2.4} aria-hidden="true" />
+                                  <X className="w-[12px] h-[12px]" strokeWidth={2.4} aria-hidden="true" />
                                 </button>
                               </div>
                             );
@@ -1491,20 +1485,18 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                       </div>
                     )}
 
-                    {/* Clear Weekly Schedule Confirmation & Total Weekly Hours */}
+                    {/* Single-row Weekly Schedule Summary & Total Weekly Hours */}
                     {previewWindows.length > 0 && (
                       <div
                         data-testid="schedule-weekly-total-summary"
-                        className={`rounded-[12px] border px-3.5 py-2.5 space-y-1 ${
+                        title={previewScheduleText}
+                        className={`rounded-[10px] border px-3 py-2 flex flex-nowrap items-center justify-between gap-2 overflow-x-auto text-[11.5px] sm:text-[12px] [font-variant-numeric:lining-nums_tabular-nums] ${
                           isDarkMode
                             ? 'border-slate-700 bg-slate-800/60 text-slate-100'
                             : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#162946]'
                         }`}
                       >
-                        <div className="text-[13px] font-semibold leading-snug">
-                          {previewScheduleText}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] [font-variant-numeric:lining-nums_tabular-nums]">
+                        <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
                           <span className={`font-bold ${headingTextClass}`}>
                             {isES
                               ? `Total semanal: ${totalWeeklySummary}`
@@ -1521,16 +1513,14 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                               }
                             >
                               {isES
-                                ? `(Disponibilidad indicada: ${formatWeeklyHoursLabel(targetHours, 'ES')})`
-                                : `(Stated availability: ${formatWeeklyHoursLabel(targetHours, 'EN')})`}
+                                ? `(${formatWeeklyHoursLabel(targetHours, 'ES')})`
+                                : `(${formatWeeklyHoursLabel(targetHours, 'EN')})`}
                             </span>
                           )}
                         </div>
-                        <p className={`text-[12px] font-normal leading-snug ${mutedTextClass}`}>
-                          {isES
-                            ? 'Confirma que este horario coincide con tu disponibilidad antes de guardar. Puedes cambiarlo después.'
-                            : 'Please confirm this schedule matches your availability before saving. You can change it later.'}
-                        </p>
+                        <span className={`whitespace-nowrap shrink-0 font-normal ${mutedTextClass}`}>
+                          {isES ? 'Puedes cambiarlo después.' : 'You can change it later.'}
+                        </span>
                       </div>
                     )}
 

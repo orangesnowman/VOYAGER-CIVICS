@@ -462,7 +462,7 @@ async function startServer() {
         "AUTHORIZED PERSONAL ASSISTANT TOOL RULES:",
         "1. Study Schedule & Voyager Calendar (update_weekly_availability & create_calendar_task): Verify specific day(s)/date(s), start & end time (24h HH:MM), and recurrence before calling the tool. Call get_current_time first for relative dates.",
         "2. Profile & Interests (update_student_profile): Update personal info and interests directly when requested. Support progressive personalization naturally during CHARLA (with the user's permission, never during onboarding): you may gently refine broad interests into specifics over time (e.g., Deportes -> Fútbol -> equipo favorito; Música -> Rock -> artista favorito; Tecnología -> Inteligencia artificial; Arte -> Fotografía) to tailor English lessons, vocabulary, conversations, and exercises.",
-        "3. Welcome Questionnaire in CHARLA (propose_welcome_questionnaire_answer): When guiding the user through the Welcome Questionnaire inside CHARLA, NEVER record or guess their name from voice—politely ask them to type their name in the chat card so it is captured accurately. Enforce mandatory age-based profile rules: 12 or younger auto-assigns Student (ESTUDIO) and skips profile selection directly to «¿En qué grado escolar estás?»; 13–17 allows ONLY Student (ESTUDIO) and Traveler (VIAJANTE); 18+ allows Student (ESTUDIO), Professional (PROFESSIONAL), Traveler (VIAJANTE), and Teacher (DOCENTES). ALWAYS wait for explicit user approval before registering into their Datos profile.",
+        "3. Welcome Questionnaire in CHARLA (propose_welcome_questionnaire_answer): When guiding the user through the Welcome Questionnaire inside CHARLA, NEVER record or guess their name from voice—politely ask them to type their name in the chat card so it is captured accurately. Enforce mandatory age-based profile rules: 12 or younger auto-assigns Student (ESTUDIO) and skips profile selection directly to «¿En qué nivel estás?» (Primaria or Secundaria ONLY — NEVER mention Universidad for ages 15 and younger); 13–17 allows ONLY Student (ESTUDIO) and Traveler (VIAJANTE); 18+ allows Student (ESTUDIO), Professional (PROFESSIONAL), Traveler (VIAJANTE), and Teacher (DOCENTES). After EVERY choice the student makes, ALWAYS confirm their choice aloud in Voyager's voice before asking the next question. ALWAYS wait for explicit user approval before registering into their Datos profile.",
         "4. Custom Lesson Creation (create_custom_lesson): Create tailored lessons on request; set startImmediately=true only when explicitly asked.",
         "5. App Navigation (navigate_app_section): Open any requested section cleanly.",
       ];
@@ -515,16 +515,17 @@ async function startServer() {
             "  1) First & Last Name (VOICE INPUT IS DISABLED FOR THIS STEP — user MUST type both first and last name in the card and click Confirmar nombre for spelling accuracy. NEVER ask '¿Cómo te llamas?', NEVER accept or acknowledge a spoken name, NEVER say '¡Perfecto, anotado!', NEVER say 'La voz se activará automáticamente para las demás preguntas' or mention voice activating automatically, and NEVER move to Step 2 Age until the client submits the typed name).",
             "  2) Age (MUST REPEAT TO CONFIRM: ask how old they are; when they tell you, call propose_welcome_questionnaire_answer({ age }) WITHOUT approvePending, then ALWAYS repeat the exact number back aloud to confirm—e.g. '¿Escuché bien, 12 años? ¿Es correcto?'. ONLY after they explicitly confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true })).",
             "  3) MANDATORY AGE-BASED PROFILE ROUTING (enforced strictly by the app):",
-            "     - Age 12 or younger: Student [ESTUDIO] is AUTOMATICALLY assigned and the profile-selection step is SKIPPED completely. NEVER ask whether they are a student, teacher, professional, or traveler. Proceed DIRECTLY to «¿En qué grado escolar estás?» (ELEMENTARY_SCHOOL / HIGH_SCHOOL / COLLEGE_UNIVERSITY).",
+            "     - Age 12 or younger: Student [ESTUDIO] is AUTOMATICALLY assigned and the profile-selection step is SKIPPED completely. NEVER ask whether they are a student, teacher, professional, or traveler. Proceed DIRECTLY to «¿En qué nivel estás?» with ONLY 2 options: Primaria [ELEMENTARY_SCHOOL] or Secundaria [HIGH_SCHOOL] (NEVER mention Universidad).",
             "     - Age 13 to 17: Display and mention ONLY 2 options: Estudiante [ESTUDIO] and Viajero [VIAJANTE]. NEVER mention or offer Docente or Profesional.",
             "     - Age 18 or older: Display and mention all 4 options: Estudiante [ESTUDIO], Profesional [PROFESSIONAL], Viajero [VIAJANTE], and Docente [DOCENTES].",
-            "  4a) If Estudiante [ESTUDIO]: School Grade — ask «¿En qué grado escolar estás?» (1. Primaria [ELEMENTARY_SCHOOL], 2. Secundaria [HIGH_SCHOOL], 3. Universidad [COLLEGE_UNIVERSITY]) -> Academic Goal (ACADEMIC_SUCCESS 'Mejores calificaciones' / STUDY_ABROAD / IMPROVE_CONVERSATION / GENERAL_KNOWLEDGE) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Step 9 English Level -> Review & Approval.",
+            "  4a) If Estudiante [ESTUDIO]: School Level — ask «¿En qué nivel estás?» (for age <= 15: ONLY 1. Primaria [ELEMENTARY_SCHOOL], 2. Secundaria [HIGH_SCHOOL] — NEVER mention Universidad; for age 16+: 1. Primaria [ELEMENTARY_SCHOOL], 2. Secundaria [HIGH_SCHOOL], 3. Universidad [COLLEGE_UNIVERSITY]) -> Academic Goal (ACADEMIC_SUCCESS 'Mejores calificaciones' / STUDY_ABROAD / IMPROVE_CONVERSATION / GENERAL_KNOWLEDGE) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Step 9 English Level -> Review & Approval.",
             "  4b) If Profesional [PROFESSIONAL] (18+ ONLY): Professional Goal (CONSEGUIR_EMPLEO / COMUNICARME_TRABAJO / CRECER_PROFESIONAL) -> Professional Interest (EMPRENDEDOR / GERENCIA / MERCADEO / VENTAS) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Step 9 English Level -> Review & Approval.",
             "  4c) If Viajero [VIAJANTE] (13+ ONLY): Travel Focus (EXPLORAR / AMISTAD / CULTURA) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Step 9 English Level -> Review & Approval.",
             "  4d) If Docente [DOCENTES] (18+ ONLY): Organization (INDEPENDIENTE / ACADEMIA / ESCUELA / EMPRESA) -> Modality (PERSONALMENTE / EN_LINEA / HIBRIDO) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Review & Approval (SKIP English Level for teachers).",
-            "  - STEP 7 AVAILABILITY (STRICT): Ask ONLY this exact question: «¿Cuántas horas a la semana tienes disponibles para estudiar inglés?» Accept a simple number or range (e.g. 3 or 3–5), call propose_welcome_questionnaire_answer({ weeklyHours, approvePending: true }), confirm the total back to the student, and tell them they can change it later. NEVER collect specific days or times in this step.",
+            "  - STEP 7 AVAILABILITY (STRICT): Ask ONLY this exact simple question: «¿Cuántas horas a la semana tienes disponibles para estudiar inglés?» Expect a simple number (e.g. 3 or 5), call propose_welcome_questionnaire_answer({ weeklyHours, approvePending: true }), confirm the total aloud in Voyager's voice, and tell them they can change it later. NEVER list preset hour cards and NEVER collect specific days or times in this step.",
             "  - STEP 8 WEEKLY SCHEDULE (STRICT): Ask ONLY one question: «¿Qué días y en qué horarios podrías estudiar?» Allow different times for each day and multiple blocks in a day if needed. If they are unsure, give gentle child-friendly follow-ups (e.g., after school or weekends? afternoon or evening?). Convert their answers into scheduleDays and call propose_welcome_questionnaire_answer({ scheduleDays }) WITHOUT approvePending first so it displays as a clear weekly schedule with the total weekly hours; prompt them to confirm it matches their availability before saving, and end by saying they can change it later. Once they confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true }).",
             "  - STEP 9 ENGLISH LEVEL (STRICT): Ask «¿Cómo dominas el inglés?» with ONLY these exact 4 options in order, NO A1–C2 classifications, NO 'No estoy seguro', NO extra explanations: 1) Estoy comenzando [STARTING_OUT], 2) Frases y palabras [PHRASES_AND_WORDS], 3) Conversaciones cotidianas [EVERYDAY_CONVERSATIONS], 4) Puedo tener conversaciones [CAN_HOLD_CONVERSATIONS].",
+            "- ALWAYS CONFIRM ALOUD: After EVERY selection the student makes (whether by tapping an option on screen or speaking), ALWAYS confirm their specific choice aloud through Voyager's voice warmly before moving to the next question.",
             "- For Age and Weekly Schedule: ALWAYS propose first (without approvePending), verify/confirm with the user aloud, and ONLY send approvePending=true after they confirm yes. For all multiple-choice options, personalInterests, and weeklyHours, call propose_welcome_questionnaire_answer with that value AND approvePending=true immediately.",
             "- NEVER repeat already-confirmed steps or start over from Step 1. Always move directly to the next unanswered step.",
             "- Keep every turn warm, focused, and concise (1–2 short sentences).",
@@ -1502,8 +1503,9 @@ async function startServer() {
                         pendingProposedScheduleDays = null;
                       }
 
-                      // Deterministic server-side enforcement of mandatory age-based track eligibility
+                      // Deterministic server-side enforcement of mandatory age-based track & school-level eligibility
                       const effectiveOnboardingAge = confirmedOnboardingAge ?? sessionClientAgeHint;
+                      const allowUniversityForAge = effectiveOnboardingAge === null || effectiveOnboardingAge >= 16;
                       let trackRejectedForAge = false;
                       let trackRejectionMessage = "";
                       if (payload.track !== undefined && effectiveOnboardingAge !== null) {
@@ -1511,7 +1513,7 @@ async function startServer() {
                           delete payload.track;
                           trackRejectedForAge = true;
                           trackRejectionMessage =
-                            "Age is 12 or younger: Student (ESTUDIO) is AUTOMATICALLY assigned and the profile-selection step is SKIPPED. NEVER ask whether they are a student, teacher, professional, or traveler. Immediately ask ONLY: «¿En qué grado escolar estás?» (1. Primaria, 2. Secundaria, 3. Universidad).";
+                            "Age is 12 or younger: Student (ESTUDIO) is AUTOMATICALLY assigned and the profile-selection step is SKIPPED. NEVER ask whether they are a student, teacher, professional, or traveler. Immediately ask ONLY: «¿En qué nivel estás?» (1. Primaria, 2. Secundaria — NEVER mention Universidad).";
                         } else if (
                           effectiveOnboardingAge >= 13 &&
                           effectiveOnboardingAge <= 17 &&
@@ -1523,6 +1525,12 @@ async function startServer() {
                           trackRejectionMessage =
                             "REJECTED BY APPLICATION LOGIC: For ages 13–17, ONLY Estudiante (ESTUDIO) and Viajero (VIAJANTE) are allowed. Docente and Profesional are strictly unavailable. Ask the user to choose ONLY between Estudiante and Viajero.";
                         }
+                      }
+                      if (payload.schoolLevel === "COLLEGE_UNIVERSITY" && !allowUniversityForAge) {
+                        delete payload.schoolLevel;
+                        trackRejectedForAge = true;
+                        trackRejectionMessage =
+                          "REJECTED BY APPLICATION LOGIC: For ages 15 and younger, ONLY Primaria (ELEMENTARY_SCHOOL) and Secundaria (HIGH_SCHOOL) are available — NEVER mention Universidad. Ask ONLY: «¿En qué nivel estás?» (Primaria o Secundaria).";
                       }
 
                       logToFile(
@@ -1544,13 +1552,13 @@ async function startServer() {
                         });
 
                         let nextStepGuidance =
-                          "Answer selected and recorded! Do NOT ask off-topic or open-ended tutoring questions. Move directly to the next unanswered questionnaire step.";
+                          "Answer selected and recorded! Warmly confirm the student's choice aloud in Voyager's voice, then move directly to the next unanswered questionnaire step.";
                         if (payload.approveAll) {
                           nextStepGuidance =
-                            "User explicitly approved saving all Welcome Questionnaire answers to their Datos profile. Warmly confirm their profile is ready in 1 short sentence.";
+                            "User explicitly approved saving all Welcome Questionnaire answers to their Datos profile. Warmly confirm their profile is ready aloud in 1 short sentence.";
                         } else if (payload.age !== undefined) {
                           nextStepGuidance =
-                            `Age (${payload.age}) proposed — NOT confirmed yet! You MUST repeat the exact age (${payload.age}) aloud clearly to verify before moving on (e.g. "¿Escuché bien, ${payload.age} años? ¿Es correcto?"). Do NOT ask about profile or school grade yet. Wait for the user's explicit confirmation; once they say yes, call propose_welcome_questionnaire_answer({ approvePending: true }).`;
+                            `Age (${payload.age}) proposed — NOT confirmed yet! You MUST repeat the exact age (${payload.age}) aloud clearly to verify before moving on (e.g. "¿Escuché bien, ${payload.age} años? ¿Es correcto?"). Do NOT ask about profile or school level yet. Wait for the user's explicit confirmation; once they say yes, call propose_welcome_questionnaire_answer({ approvePending: true }).`;
                         } else if (payload.scheduleDays) {
                           const totalMinutes = (payload.scheduleDays as Array<{ enabled?: boolean; startTime: string; endTime: string }>)
                             .filter((d) => d.enabled !== false)
@@ -1579,53 +1587,62 @@ async function startServer() {
                         } else if (payload.approvePending === true && Object.keys(payload).length === 1) {
                           if (justConfirmedAge !== null && justConfirmedAge <= 12) {
                             nextStepGuidance =
-                              `Age (${justConfirmedAge}) confirmed! MANDATORY RULE FOR AGE <= 12: Student (ESTUDIO) is AUTOMATICALLY assigned and profile selection is SKIPPED. NEVER mention Teacher, Professional, or Traveler. Say ONLY a very short warm acknowledgment (2–4 words) and wait — the session is immediately advancing to «¿En qué grado escolar estás?».`;
+                              `Age (${justConfirmedAge}) confirmed! MANDATORY RULE FOR AGE <= 12: Student (ESTUDIO) is AUTOMATICALLY assigned and profile selection is SKIPPED. NEVER mention Teacher, Professional, Traveler, or Universidad. Confirm their age (${justConfirmedAge} años) aloud warmly in 2–4 words and wait — the session is immediately advancing to «¿En qué nivel estás?» (Primaria o Secundaria ONLY).`;
                           } else if (justConfirmedAge !== null && justConfirmedAge >= 13 && justConfirmedAge <= 17) {
                             nextStepGuidance =
-                              `Age (${justConfirmedAge}) confirmed! MANDATORY RULE FOR AGES 13–17: ONLY Estudiante and Viajero are allowed — NEVER mention Docente or Profesional. Say ONLY a very short warm acknowledgment (2–4 words) and wait — the session is immediately advancing to the profile step.`;
+                              `Age (${justConfirmedAge}) confirmed! MANDATORY RULE FOR AGES 13–17: ONLY Estudiante and Viajero are allowed — NEVER mention Docente or Profesional. Confirm their age (${justConfirmedAge} años) aloud warmly in 2–4 words and wait — the session is immediately advancing to the profile step.`;
                           } else if (justConfirmedAge !== null && justConfirmedAge >= 18) {
                             nextStepGuidance =
-                              `Age (${justConfirmedAge}) confirmed! Say ONLY a very short warm acknowledgment (2–4 words) and wait — the session is immediately advancing to the 4-option profile step (Estudiante, Profesional, Viajero, Docente).`;
+                              `Age (${justConfirmedAge}) confirmed! Confirm their age (${justConfirmedAge} años) aloud warmly in 2–4 words and wait — the session is immediately advancing to the 4-option profile step (Estudiante, Profesional, Viajero, Docente).`;
                           } else if (justConfirmedSchedule) {
                             nextStepGuidance =
-                              "Weekly schedule confirmed and saved! Remind them briefly they can change it later. If the user is a Teacher (DOCENTES), skip English Level and invite them to review and confirm their profile summary ('Ok, guarda mis datos'). Otherwise, immediately ask ONLY: «¿Cómo dominas el inglés?» with ONLY these exact 4 options (NO A1–C2, NO 'No estoy seguro', NO explanations): 1) Estoy comenzando, 2) Frases y palabras, 3) Conversaciones cotidianas, 4) Puedo tener conversaciones.";
+                              "Weekly schedule confirmed and saved! First confirm their saved schedule aloud warmly and remind them briefly they can change it later. If the user is a Teacher (DOCENTES), skip English Level and invite them to review and confirm their profile summary ('Ok, guarda mis datos'). Otherwise, immediately ask ONLY: «¿Cómo dominas el inglés?» with ONLY these exact 4 options (NO A1–C2, NO 'No estoy seguro', NO explanations): 1) Estoy comenzando, 2) Frases y palabras, 3) Conversaciones cotidianas, 4) Puedo tener conversaciones.";
                           } else {
                             nextStepGuidance =
-                              "Pending answer confirmed! Say ONLY a very short 2–3 word confirmation (e.g. '¡Perfecto, anotado!') and wait — the session is immediately advancing and will cue you for the next step right away. Do NOT ask open-ended tutoring questions.";
+                              "Pending answer confirmed! Say ONLY a very short 2–3 word confirmation aloud (e.g. '¡Perfecto, anotado!') and wait — the session is immediately advancing and will cue you for the next step right away. Do NOT ask open-ended tutoring questions.";
                           }
                         } else if (payload.track === "ESTUDIO") {
+                          const schoolLevelOpts = allowUniversityForAge
+                            ? "1) Primaria, 2) Secundaria, 3) Universidad"
+                            : "1) Primaria, 2) Secundaria (NEVER mention Universidad)";
                           nextStepGuidance =
-                            "Track ESTUDIO (Estudiante) selected! Now immediately ask ONLY: «¿En qué grado escolar estás?» with the 3 options: 1) Primaria, 2) Secundaria, 3) Universidad.";
+                            `Track ESTUDIO (Estudiante) selected! First confirm their choice aloud in Voyager's voice (e.g. '¡Perfecto, elegiste Estudiante!'), then immediately ask ONLY: «¿En qué nivel estás?» with ONLY these options: ${schoolLevelOpts}.`;
                         } else if (payload.schoolLevel) {
+                          const schoolLabelMap: Record<string, string> = {
+                            ELEMENTARY_SCHOOL: "Primaria",
+                            HIGH_SCHOOL: "Secundaria",
+                            COLLEGE_UNIVERSITY: "Universidad",
+                          };
+                          const pickedSchool = schoolLabelMap[String(payload.schoolLevel)] || String(payload.schoolLevel);
                           nextStepGuidance =
-                            "School grade selected! Now immediately ask ONLY the next step (Academic Goal) and briefly describe the 4 options aloud: 1) Mejores calificaciones, 2) Estudiar en el Extranjero, 3) Mejorar Conversación, 4) Cultura general.";
+                            `School level (${pickedSchool}) selected! First warmly confirm their choice ("${pickedSchool}") aloud in Voyager's voice, then immediately ask ONLY the next step (Academic Goal) and briefly describe the 4 options aloud: 1) Mejores calificaciones, 2) Estudiar en el Extranjero, 3) Mejorar Conversación, 4) Cultura general.`;
                         } else if (payload.track === "VIAJANTE") {
                           nextStepGuidance =
-                            "Track VIAJANTE (Viajero) selected! Now immediately ask ONLY the next step (Travel Focus) and briefly describe the 3 options aloud: 1) Explorar, 2) Amistad, 3) Cultura.";
+                            "Track VIAJANTE (Viajero) selected! First warmly confirm their choice ('Viajero') aloud in Voyager's voice, then immediately ask ONLY the next step (Travel Focus) and briefly describe the 3 options aloud: 1) Explorar, 2) Amistad, 3) Cultura.";
                         } else if (payload.academicGoal || payload.travelerGoal || payload.profInterest || payload.teacherModality) {
                           nextStepGuidance =
-                            "Goal/context selected! Now immediately ask ONLY the next step (Personal Interests): invite them to pick up to 4 general interests from the 6 age-appropriate suggestions shown on screen (or tell you their own). Do NOT ask follow-up sub-questions during onboarding. As soon as they answer, call propose_welcome_questionnaire_answer({ personalInterests: [...], approvePending: true }).";
+                            "Goal/context selected! First warmly confirm their chosen goal aloud in Voyager's voice, then immediately ask ONLY the next step (Personal Interests): invite them to pick up to 4 general interests from the 6 age-appropriate suggestions shown on screen (or tell you their own). Do NOT ask follow-up sub-questions during onboarding. As soon as they answer, call propose_welcome_questionnaire_answer({ personalInterests: [...], approvePending: true }).";
                         } else if (payload.personalInterests) {
                           nextStepGuidance =
-                            "Personal interests recorded! Now ask ONLY this exact question (Step 7 Availability — do NOT ask for days or times in this step): «¿Cuántas horas a la semana tienes disponibles para estudiar inglés?» Accept a simple number or range; as soon as they answer, call propose_welcome_questionnaire_answer({ weeklyHours: <number>, approvePending: true }).";
+                            `Personal interests (${(payload.personalInterests as string[]).join(", ")}) recorded! First warmly confirm their chosen interests aloud in Voyager's voice, then ask ONLY this exact simple question (Step 7 Availability — do NOT ask for days or times in this step): «¿Cuántas horas a la semana tienes disponibles para estudiar inglés?» Expect a simple number; as soon as they answer, call propose_welcome_questionnaire_answer({ weeklyHours: <number>, approvePending: true }).`;
                         } else if (payload.weeklyHours !== undefined) {
                           nextStepGuidance =
-                            `Weekly availability (${payload.weeklyHours} ${payload.weeklyHours === 1 ? "hora" : "horas"} a la semana) recorded! Confirm this total back to the student and tell them they can change it later. Then ask ONLY this single question (Step 8 Weekly Schedule): «¿Qué días y en qué horarios podrías estudiar?» Allow different times per day and multiple blocks per day; offer child-friendly follow-ups if they are unsure; then call propose_welcome_questionnaire_answer({ scheduleDays: [...] }) WITHOUT approvePending first so we show the schedule and total weekly hours for confirmation.`;
+                            `Weekly availability (${payload.weeklyHours} ${payload.weeklyHours === 1 ? "hora" : "horas"} a la semana) recorded! First confirm this exact total aloud in Voyager's voice and tell them they can change it later. Then ask ONLY this single question (Step 8 Weekly Schedule): «¿Qué días y en qué horarios podrías estudiar?» Allow different times per day and multiple blocks per day; offer child-friendly follow-ups if they are unsure; then call propose_welcome_questionnaire_answer({ scheduleDays: [...] }) WITHOUT approvePending first so we show the schedule and total weekly hours for confirmation.`;
                         } else if (payload.track === "PROFESSIONAL") {
                           nextStepGuidance =
-                            "Track PROFESSIONAL (Profesional) selected! Now immediately ask ONLY the next step (Professional Goal) and briefly describe the 3 options aloud: 1) Conseguir empleo, 2) Comunicarme mejor en mi trabajo, 3) Crecer profesionalmente.";
+                            "Track PROFESSIONAL (Profesional) selected! First warmly confirm their choice ('Profesional') aloud in Voyager's voice, then immediately ask ONLY the next step (Professional Goal) and briefly describe the 3 options aloud: 1) Conseguir empleo, 2) Comunicarme mejor en mi trabajo, 3) Crecer profesionalmente.";
                         } else if (payload.profSubGoal) {
                           nextStepGuidance =
-                            "Professional goal selected! Now immediately ask ONLY the next step (Area of Interest) and briefly describe the 4 options aloud: 1) Emprendedor, 2) Gerencia, 3) Mercadeo, 4) Ventas.";
+                            "Professional goal selected! First warmly confirm their chosen goal aloud in Voyager's voice, then immediately ask ONLY the next step (Area of Interest) and briefly describe the 4 options aloud: 1) Emprendedor, 2) Gerencia, 3) Mercadeo, 4) Ventas.";
                         } else if (payload.track === "DOCENTES") {
                           nextStepGuidance =
-                            "Track DOCENTES (Docente) selected! Now immediately ask ONLY the next step (Teacher Organization) and briefly describe the 4 options aloud: 1) Independiente, 2) Academia, 3) Escuela, 4) Empresa.";
+                            "Track DOCENTES (Docente) selected! First warmly confirm their choice ('Docente') aloud in Voyager's voice, then immediately ask ONLY the next step (Teacher Organization) and briefly describe the 4 options aloud: 1) Independiente, 2) Academia, 3) Escuela, 4) Empresa.";
                         } else if (payload.teacherOrg) {
                           nextStepGuidance =
-                            "Teacher organization selected! Now immediately ask ONLY the next step (Teaching Modality) and briefly describe the 3 options aloud: 1) Personalmente (presencial), 2) En línea, 3) Híbrido (presencial y en línea).";
+                            "Teacher organization selected! First warmly confirm their chosen organization aloud in Voyager's voice, then immediately ask ONLY the next step (Teaching Modality) and briefly describe the 3 options aloud: 1) Personalmente (presencial), 2) En línea, 3) Híbrido (presencial y en línea).";
                         } else if (payload.englishLevel) {
                           nextStepGuidance =
-                            "Preliminary English level selected! ALL profile questions are now complete. Briefly invite the user to review their profile summary on screen and click 'Ok, guarda mis datos' (or edit any field).";
+                            "Preliminary English level selected! First warmly confirm their chosen English level aloud in Voyager's voice. ALL profile questions are now complete — briefly invite the user to review their profile summary on screen and click 'Ok, guarda mis datos' (or edit any field).";
                         }
 
                         result = {

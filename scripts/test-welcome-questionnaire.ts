@@ -577,10 +577,12 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
 
     // Exact conversational question check
     const gradePromptES = buildQuestionnaireStepPrompt(s.step, s.answers, 'ES');
-    assert.ok(gradePromptES.startsWith('¿En qué grado escolar estás?'));
+    assert.ok(gradePromptES.startsWith('¿En qué nivel estás?'));
+    assert.ok(!gradePromptES.includes('Universidad'), `Age ${childAge} prompt must NOT mention Universidad`);
     const liveCtx = buildQuestionnaireLiveContextSummary(s, 'ES');
     assert.ok(liveCtx.includes('student_school_level'));
-    assert.ok(liveCtx.includes('¿En qué grado escolar estás?'));
+    assert.ok(liveCtx.includes('¿En qué nivel estás?'));
+    assert.ok(!liveCtx.includes('COLLEGE_UNIVERSITY'), `Age ${childAge} live context must omit COLLEGE_UNIVERSITY`);
     assert.ok(!liveCtx.includes('CURRENT ACTIVE STEP = track'));
 
     // Synchronized step counter (no 'track' in step order -> 9 steps, currently 3/9)
@@ -723,10 +725,10 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.equal((tPayload.onboardingResponses as any)?.minorProtectionActive, true);
     assert.equal((tPayload.onboardingResponses as any)?.parentalConsentRequired, true);
 
-    // Path B: Student (ESTUDIO) lands on exact «¿En qué grado escolar estás?» with 10-step order
+    // Path B: Student (ESTUDIO) lands on exact «¿En qué nivel estás?» with 10-step order
     const sFlow = commitApprovedStepAnswer(s, 'track', 'ESTUDIO');
     assert.equal(sFlow.step, 'student_school_level');
-    assert.ok(buildQuestionnaireStepPrompt(sFlow.step, sFlow.answers, 'ES').startsWith('¿En qué grado escolar estás?'));
+    assert.ok(buildQuestionnaireStepPrompt(sFlow.step, sFlow.answers, 'ES').startsWith('¿En qué nivel estás?'));
     const studentTeenOrder = getQuestionnaireStepOrder('ESTUDIO', teenAge);
     assert.equal(studentTeenOrder.length, 10);
     assert.equal(studentTeenOrder.indexOf('student_school_level') + 1, 4);
@@ -829,7 +831,7 @@ test('10. Rendered WelcomeQuestionnaireCard UI matches mandatory rules for ages 
       })
     );
 
-  // Ages 10 & 12: Card renders Grado Escolar (3/9) directly with school options, NEVER Perfil/Docente/Profesional/Viajero
+  // Ages 10 & 12: Card renders Grado Escolar (3/9) directly with ONLY Primaria & Secundaria (NO Universidad), NEVER Perfil/Docente/Profesional/Viajero
   for (const age of [10, 12]) {
     let st = createInitialQuestionnaireState(null, true);
     st = commitApprovedStepAnswer(st, 'name', { firstName: 'Leo', lastName: 'Ruiz' });
@@ -838,7 +840,8 @@ test('10. Rendered WelcomeQuestionnaireCard UI matches mandatory rules for ages 
     assert.ok(html.includes('onboarding-folder-tab-student_school_level'), `Age ${age} UI tab must be student_school_level`);
     assert.ok(html.includes('Grado Escolar'), `Age ${age} UI tab title must be Grado Escolar`);
     assert.ok(html.includes('>3/9<'), `Age ${age} UI step counter must be 3/9`);
-    assert.ok(html.includes('Primaria') && html.includes('Secundaria') && html.includes('Universidad'));
+    assert.ok(html.includes('Primaria') && html.includes('Secundaria'));
+    assert.ok(!html.includes('Universidad'), `Age ${age} UI must NOT show Universidad`);
     assert.ok(!html.includes('Escuela Primaria') && !html.includes('Escuela Secundaria'));
     assert.ok(!html.includes('Docente'), `Age ${age} UI must NEVER show Docente`);
     assert.ok(!html.includes('Profesional'), `Age ${age} UI must NEVER show Profesional`);
@@ -1316,6 +1319,80 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
       );
     }
   }
+});
+
+test('14. Latest 11 edits: nivel/no-Universidad for young ages, 2-col interests, simple numeric hours, clean-slate single-row schedule, smiling robot avatar & optional Google Calendar', () => {
+  const renderCard = (st: ReturnType<typeof createInitialQuestionnaireState>) =>
+    renderToStaticMarkup(
+      React.createElement(WelcomeQuestionnaireCard, {
+        state: st,
+        selectedLang: 'ES',
+        isDarkMode: false,
+        onConfirmName: () => {},
+        onConfirmAge: () => {},
+        onSelectOption: () => {},
+        onConfirmInterests: () => {},
+        onConfirmWeeklyTime: () => {},
+        onConfirmSchedule: () => {},
+        onApprovePending: () => {},
+        onDismissPending: () => {},
+        onEditStep: () => {},
+        onApproveAndSaveAll: () => {},
+        onRejectSaveAll: () => {},
+      })
+    );
+
+  // 1. Age 11: uses "nivel", hides Universidad; Age 18 Student still includes Universidad
+  let young = createInitialQuestionnaireState(null, true);
+  young = commitApprovedStepAnswer(young, 'name', { firstName: 'Mateo', lastName: 'Solís' });
+  young = commitApprovedStepAnswer(young, 'age', 11);
+  assert.equal(young.step, 'student_school_level');
+  assert.deepEqual(
+    getOptionsForStep('student_school_level', 11).map((o) => o.id),
+    ['ELEMENTARY_SCHOOL', 'HIGH_SCHOOL']
+  );
+  assert.ok(buildQuestionnaireStepPrompt('student_school_level', young.answers, 'ES').includes('¿En qué nivel estás?'));
+  assert.ok(!buildQuestionnaireStepPrompt('student_school_level', young.answers, 'ES').includes('Universidad'));
+  assert.deepEqual(
+    getOptionsForStep('student_school_level', 18).map((o) => o.id),
+    ['ELEMENTARY_SCHOOL', 'HIGH_SCHOOL', 'COLLEGE_UNIVERSITY']
+  );
+
+  // 3. Interests rendered as 2-column grid
+  young = commitApprovedStepAnswer(young, 'student_school_level', 'ELEMENTARY_SCHOOL');
+  young = commitApprovedStepAnswer(young, 'student_goal', 'ACADEMIC_SUCCESS');
+  assert.equal(young.step, 'personal_interests');
+  const interestsHtml = renderCard(young);
+  assert.ok(interestsHtml.includes('data-testid="personal-interests-grid"'));
+  assert.ok(interestsHtml.includes('sm:grid-cols-2'), 'Interests must render in a 2-column grid');
+
+  // 4. Weekly hours: no 4 preset cards, simple number input with text inside pill (no OTRA CANTIDAD label, no Ej.)
+  young = commitApprovedStepAnswer(young, 'personal_interests', ['Deportes y competencias']);
+  assert.equal(young.step, 'student_weekly_time');
+  assert.deepEqual(getOptionsForStep('student_weekly_time', 11), []);
+  const hoursHtml = renderCard(young);
+  assert.ok(hoursHtml.includes('data-testid="student-weekly-time-form"'));
+  assert.ok(hoursHtml.includes('type="number"'), 'Weekly time input must be a simple number field');
+  assert.ok(hoursHtml.includes('placeholder="Horas por semana"'), 'Weekly time text must be inside the pill');
+  assert.ok(!hoursHtml.includes('2 horas / semana'), 'Preset hour cards must be removed');
+  assert.ok(!hoursHtml.includes('OTRA CANTIDAD'), 'External OTRA CANTIDAD label must be removed');
+  assert.ok(!hoursHtml.includes('Ej.'), 'Placeholder must not include Ej.');
+
+  // 5, 6, 7, 8, 9. Step 8 Schedule starts from clean slate + single-row days, time row, and summary
+  young = commitApprovedStepAnswer(young, 'student_weekly_time', 4);
+  assert.equal(young.step, 'student_schedule');
+  const cleanScheduleHtml = renderCard(young);
+  assert.ok(!cleanScheduleHtml.includes('schedule-weekly-total-summary'), 'Fresh schedule step must start clean with no pre-selected days or summary');
+  assert.ok(!cleanScheduleHtml.includes('schedule-blocks-list'), 'Fresh schedule step must have no pre-populated blocks');
+  assert.ok(cleanScheduleHtml.includes('grid-cols-7'), 'All 7 days must fit in one row');
+  assert.ok(cleanScheduleHtml.includes('data-testid="schedule-time-row"') && cleanScheduleHtml.includes('flex-nowrap'), 'DESDE, HASTA, and + must fit in one row');
+
+  // 10 & 11. Verify smiling robot face default avatar and optional Google Calendar label in source
+  const roadmapSrc = fs.readFileSync('src/components/RoadmapPanel.tsx', 'utf8');
+  assert.ok(roadmapSrc.includes('data-testid="default-robot-face-avatar"'), 'Default avatar must use smiling robot face');
+  const calendarSrc = fs.readFileSync('src/components/ActivityCalendar.tsx', 'utf8');
+  assert.ok(calendarSrc.includes('Integrar con Google Calendar (opcional)'), 'Google Calendar ES label must be marked optional');
+  assert.ok(calendarSrc.includes('Integrate with Google Calendar (optional)'), 'Google Calendar EN label must be marked optional');
 });
 
 console.log(`\nALL ${passed} WELCOME QUESTIONNAIRE, MINOR SAFEGUARD, AGE-BASED ONBOARDING & REFRESH TESTS PASSED.`);

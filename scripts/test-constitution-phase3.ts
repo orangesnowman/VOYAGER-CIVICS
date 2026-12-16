@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DecodedIdToken } from 'firebase-admin/auth';
+import type { DecodedIdToken } from '../server/security/auth';
 import {
   ACTIVITY_PERSONALIZATION_PRINCIPLE,
   ARTICLE_1_VERSION,

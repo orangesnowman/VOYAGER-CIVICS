@@ -45,6 +45,7 @@ import {
   getOptionsForStep,
   isMinorAge,
   isTrackAllowedForAge,
+  isUniversityAllowedForAge,
   matchOptionFromText,
   parseAgeFromText,
   parseWeeklyHoursValue,
@@ -5580,7 +5581,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
 
  const cueVoyagerForQuestionnaireStep = useCallback(
    (nextState: WelcomeQuestionnaireState, confirmedLabel?: string, skipDuplicateAck = false) => {
-     if (!isConnectedRef.current || !nextState.active) return;
+     if (!nextState.active && nextState.step !== 'completed') return;
      const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
      const nextPrompt = buildQuestionnaireStepPrompt(nextState.step, nextState.answers, lang);
      const nextOptions = getOptionsForStep(nextState.step, nextState.answers.age);
@@ -5602,25 +5603,36 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
            ? `Approved age is ${approvedAge}: adapt your tone, vocabulary, and examples to this age immediately.`
            : '';
      const profileOnlyRule =
-       'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): Do NOT teach English, do NOT ask open-ended tutoring or topic questions (e.g. never ask what they want to practice today), do NOT mention prior goals/travel history, and do NOT go off-topic. Max 1–2 short sentences.';
+       'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): Do NOT teach English, do NOT ask open-ended tutoring or topic questions (e.g. never ask what they want to practice today), do NOT mention prior goals/travel history, and do NOT go off-topic. Always pronounce "Voyager" in crisp American English ("VOY-uh-jer"). Max 1–2 short sentences.';
+     const choiceVoiceConfirm = confirmedLabel
+       ? `MANDATORY VOICE CONFIRMATION: First explicitly confirm the student's chosen answer ("${confirmedLabel}") aloud in Voyager's voice warmly.`
+       : 'MANDATORY VOICE CONFIRMATION: First briefly confirm the student\'s selection aloud in Voyager\'s voice warmly.';
+
+     const deliverVoiceCue = (cue: string) => {
+       if (isConnectedRef.current) {
+         sendText(cue);
+       } else {
+         connect(cue, true, lang);
+       }
+     };
 
      if (nextState.step === 'review_approval') {
-       sendText(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE REVIEW: ${profileOnlyRule} ${nameRule} The user just confirmed "${confirmedLabel || 'their answer'}". All profile questions are answered. Briefly invite them in ${lang === 'ES' ? 'Spanish' : 'English'} to review their summary on screen and approve to save or edit any answer. ${ageRule}]`
+       deliverVoiceCue(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE REVIEW: ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} All profile questions are answered. Then briefly invite them in ${lang === 'ES' ? 'Spanish' : 'English'} to review their summary on screen and approve to save or edit any answer. ${ageRule}]`
        );
        return;
      }
 
      if (nextState.step === 'completed') {
-       sendText(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE COMPLETED: ${profileOnlyRule} ${nameRule} ${nextState.isDemoMode ? 'The Demo Onboarding profile summary was approved (no real profile modified).' : 'The user explicitly approved and saved their profile.'} Briefly confirm their profile is ready in ${lang === 'ES' ? 'Spanish' : 'English'} using their name (${typedFirst}). ${ageRule}]`
+       deliverVoiceCue(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE COMPLETED: ${profileOnlyRule} ${nameRule} ${nextState.isDemoMode ? 'The Demo Onboarding profile summary was approved (no real profile modified).' : 'The user explicitly approved and saved their profile.'} Warmly confirm aloud in Voyager's voice in ${lang === 'ES' ? 'Spanish' : 'English'} that their profile is ready using their name (${typedFirst}). ${ageRule}]`
        );
        return;
      }
 
      if (nextState.step === 'student_weekly_time') {
-       sendText(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (student_weekly_time): ${profileOnlyRule} ${nameRule} The user just confirmed "${confirmedLabel || 'their answer'}". Ask ONLY this exact question in ${lang === 'ES' ? 'Spanish' : 'English'} (do NOT collect specific days or times in this step): "${nextPrompt}". Accept a simple number or range, confirm the total back, and tell them they can change it later. ${ageRule}]`
+       deliverVoiceCue(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (student_weekly_time): ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} Then ask ONLY this exact simple question in ${lang === 'ES' ? 'Spanish' : 'English'} (expect a simple number; do NOT list preset hour cards and do NOT collect specific days or times in this step): "${nextPrompt}". ${ageRule}]`
        );
        return;
      }
@@ -5629,31 +5641,31 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
        const weeklyConfirmNote =
          nextState.answers.studentWeeklyHours !== null
            ? lang === 'ES'
-             ? ` First confirm their total weekly availability (${formatWeeklyHoursLabel(nextState.answers.studentWeeklyHours, 'ES')}) and tell them they can change it later.`
-             : ` First confirm their total weekly availability (${formatWeeklyHoursLabel(nextState.answers.studentWeeklyHours, 'EN')}) and tell them they can change it later.`
-           : '';
-       sendText(
+             ? ` MANDATORY VOICE CONFIRMATION: First explicitly confirm their total weekly availability (${formatWeeklyHoursLabel(nextState.answers.studentWeeklyHours, 'ES')}) aloud in Voyager's voice and tell them they can change it later.`
+             : ` MANDATORY VOICE CONFIRMATION: First explicitly confirm their total weekly availability (${formatWeeklyHoursLabel(nextState.answers.studentWeeklyHours, 'EN')}) aloud in Voyager's voice and tell them they can change it later.`
+           : ` ${choiceVoiceConfirm}`;
+       deliverVoiceCue(
          `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (student_schedule): ${profileOnlyRule} ${nameRule}${weeklyConfirmNote} Then ask ONLY this single question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}". Allow different times per day and multiple blocks per day; provide child-friendly follow-ups if they are unsure; then show the weekly schedule with total weekly hours for confirmation against availability and say they can change it later. ${ageRule}]`
        );
        return;
      }
 
      if (nextState.step === 'english_level') {
-       sendText(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (english_level): ${profileOnlyRule} ${nameRule} The user just confirmed "${confirmedLabel || 'their answer'}". Ask ONLY: "${nextPrompt}" with ONLY these exact 4 options (NO A1–C2 labels, NO "No estoy seguro", NO extra descriptions): ${nextOptions.map((o) => (lang === 'ES' ? o.labelES : o.labelEN)).join(', ')}. ${ageRule}]`
+       deliverVoiceCue(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (english_level): ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} Then ask ONLY: "${nextPrompt}" with ONLY these exact 4 options (NO A1–C2 labels, NO "No estoy seguro", NO extra descriptions): ${nextOptions.map((o) => (lang === 'ES' ? o.labelES : o.labelEN)).join(', ')}. ${ageRule}]`
        );
        return;
      }
 
      const ackInstruction = skipDuplicateAck
-       ? `You ALREADY said a short acknowledgment for "${confirmedLabel || 'their answer'}" — do NOT repeat "¡Perfecto!" or repeat the user's name again. Go straight into noting "${confirmedLabel || 'their answer'}" briefly if helpful and asking ONLY this exact next profile question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".`
-       : `The user just confirmed "${confirmedLabel || 'their answer'}". Briefly acknowledge once (never repeat "¡Perfecto!" or the user's name twice) and ask ONLY this exact next profile question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".`;
+       ? `You ALREADY said a short acknowledgment for "${confirmedLabel || 'their answer'}" — do NOT repeat "¡Perfecto!" or repeat the user's name twice. Briefly confirm "${confirmedLabel || 'their answer'}" aloud in Voyager's voice and ask ONLY this exact next profile question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".`
+       : `${choiceVoiceConfirm} Do NOT repeat "¡Perfecto!" or the user's name twice, and ask ONLY this exact next profile question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".`;
 
-     sendText(
+     deliverVoiceCue(
        `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (${nextState.step}): ${profileOnlyRule} ${nameRule} ${ackInstruction}${optionsHint} ${ageRule}]`
      );
    },
-   [isLoggedIn, selectedLang, sendText]
+   [connect, isLoggedIn, selectedLang, sendText]
  );
 
  const appendQuestionnairePromptLog = useCallback(
@@ -5700,13 +5712,9 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      });
      setWelcomeQuestionnaire(nextState);
      syncQuestionnaireContextToSession(nextState, { verifiedDisplayName: fullName });
-     if (isConnectedRef.current) {
-       cueVoyagerForQuestionnaireStep(nextState, fullName);
-     } else {
-       appendQuestionnairePromptLog(nextState.step, nextState.answers);
-     }
+     cueVoyagerForQuestionnaireStep(nextState, fullName);
    },
-   [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, syncQuestionnaireContextToSession]
+   [addUserMessage, cueVoyagerForQuestionnaireStep, syncQuestionnaireContextToSession]
  );
 
  const handleQuestionnaireConfirmAge = useCallback(
@@ -5724,20 +5732,23 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      const nextState = commitApprovedStepAnswer(current, 'age', clamped);
      setWelcomeQuestionnaire(nextState);
      syncQuestionnaireContextToSession(nextState);
-     // Age updates trigger a server policy boundary reconnect; cueVoyagerForQuestionnaireStep is queued & flushed cleanly right after reconnect
-     if (isConnectedRef.current) {
-       cueVoyagerForQuestionnaireStep(nextState, ageDisplay, fromVoiceTool);
-     } else {
-       appendQuestionnairePromptLog(nextState.step, nextState.answers);
-     }
+     // Always confirm via Voyager voice (if connected, queues/flushes cleanly after policy reconnect; if disconnected, connects voice)
+     cueVoyagerForQuestionnaireStep(nextState, ageDisplay, fromVoiceTool);
    },
-   [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
+   [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
  );
 
   const handleQuestionnaireSelectOption = useCallback(
     (step: WelcomeQuestionnaireStep, optionId: string, fromVoiceTool = false) => {
       const current = welcomeQuestionnaireRef.current;
       if (step === 'track' && !isTrackAllowedForAge(optionId, current.answers.age)) {
+        return;
+      }
+      if (
+        step === 'student_school_level' &&
+        optionId === 'COLLEGE_UNIVERSITY' &&
+        !isUniversityAllowedForAge(current.answers.age)
+      ) {
         return;
       }
       const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
@@ -5749,14 +5760,10 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
       setWelcomeQuestionnaire(nextState);
       syncQuestionnaireContextToSession(nextState);
       if (!fromVoiceTool) {
-        if (isConnectedRef.current) {
-          cueVoyagerForQuestionnaireStep(nextState, label || optionId);
-        } else {
-          appendQuestionnairePromptLog(nextState.step, nextState.answers);
-        }
+        cueVoyagerForQuestionnaireStep(nextState, label || optionId);
       }
     },
-    [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
+    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
   );
 
   const handleQuestionnaireConfirmInterests = useCallback(
@@ -5775,14 +5782,10 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
       setWelcomeQuestionnaire(nextState);
       syncQuestionnaireContextToSession(nextState);
       if (!fromVoiceTool) {
-        if (isConnectedRef.current) {
-          cueVoyagerForQuestionnaireStep(nextState, label);
-        } else {
-          appendQuestionnairePromptLog(nextState.step, nextState.answers);
-        }
+        cueVoyagerForQuestionnaireStep(nextState, label);
       }
     },
-    [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, syncQuestionnaireContextToSession]
+    [addUserMessage, cueVoyagerForQuestionnaireStep, syncQuestionnaireContextToSession]
   );
 
   const handleQuestionnaireConfirmWeeklyTime = useCallback(
@@ -5801,30 +5804,10 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
       setWelcomeQuestionnaire(nextState);
       syncQuestionnaireContextToSession(nextState);
       if (!fromVoiceTool) {
-        if (isConnectedRef.current) {
-          cueVoyagerForQuestionnaireStep(nextState, label);
-        } else {
-          const confirmText =
-            lang === 'ES'
-              ? `Perfecto, anotamos ${label}. Puedes cambiarlo después.`
-              : `Great, we recorded ${label}. You can change it later.`;
-          const targetTab = rightPanelTab === 'home' ? 'home' : 'chat';
-          setChatMessages((prev) => [
-            ...prev,
-            {
-              id: `welcome_q_confirm_hours_${Date.now()}`,
-              sender: 'voyager',
-              text: confirmText,
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              timeMs: Date.now(),
-              tab: targetTab,
-            },
-          ]);
-          appendQuestionnairePromptLog(nextState.step, nextState.answers);
-        }
+        cueVoyagerForQuestionnaireStep(nextState, label);
       }
     },
-    [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, isLoggedIn, rightPanelTab, selectedLang, setChatMessages, syncQuestionnaireContextToSession]
+    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
   );
 
   const handleQuestionnaireConfirmSchedule = useCallback(
@@ -5842,14 +5825,10 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
       setWelcomeQuestionnaire(nextState);
       syncQuestionnaireContextToSession(nextState);
       if (!fromVoiceTool) {
-        if (isConnectedRef.current) {
-          cueVoyagerForQuestionnaireStep(nextState, label);
-        } else {
-          appendQuestionnairePromptLog(nextState.step, nextState.answers);
-        }
+        cueVoyagerForQuestionnaireStep(nextState, label);
       }
     },
-    [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
+    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
   );
 
   const handleQuestionnaireApproveAndSaveAll = useCallback(async () => {

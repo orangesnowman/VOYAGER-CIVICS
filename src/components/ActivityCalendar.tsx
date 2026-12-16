@@ -2176,7 +2176,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
           <span>
             {isGoogleConnected
               ? (selectedLang === 'EN' ? 'Google Calendar Connected' : 'Google Calendar conectado')
-              : (selectedLang === 'EN' ? 'Integrate with Google Calendar' : 'Integrar con Google Calendar')}
+              : (selectedLang === 'EN' ? 'Integrate with Google Calendar (optional)' : 'Integrar con Google Calendar (opcional)')}
           </span>
           {isGoogleConnected && (
             <span

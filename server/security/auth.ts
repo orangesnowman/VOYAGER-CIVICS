@@ -2,9 +2,23 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Request, Response, NextFunction } from "express";
-import { initializeApp, getApps, getApp, type App as FirebaseAdminApp } from "firebase-admin/app";
-import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import { logSecurityEvent } from "./rateLimiter";
+
+export interface DecodedIdToken {
+  uid: string;
+  sub: string;
+  aud: string;
+  iss: string;
+  iat: number;
+  exp: number;
+  auth_time?: number;
+  email?: string;
+  email_verified?: boolean;
+  name?: string;
+  picture?: string;
+  firebase?: Record<string, unknown>;
+  [key: string]: unknown;
+}
 
 export type VoyagerRole =
   | "SUPER_ADMIN"
@@ -38,9 +52,8 @@ declare global {
 }
 
 let cachedProjectId: string | null = null;
-let cachedAdminApp: FirebaseAdminApp | null = null;
 
-function readFirebaseProjectId(): string {
+export function readFirebaseProjectId(): string {
   if (cachedProjectId) return cachedProjectId;
   if (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_PROJECT_ID.trim()) {
     cachedProjectId = process.env.FIREBASE_PROJECT_ID.trim();
@@ -61,14 +74,40 @@ function readFirebaseProjectId(): string {
   return "";
 }
 
-export function getFirebaseAdminApp(): FirebaseAdminApp {
-  if (cachedAdminApp) return cachedAdminApp;
-  const projectId = readFirebaseProjectId();
-  if (!projectId) {
-    throw new Error("Firebase projectId is not configured for token verification.");
+const FIREBASE_CERTS_URL =
+  "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+
+let cachedPublicCerts: Record<string, string> = {};
+let certsExpiresAtMs = 0;
+
+async function fetchFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && certsExpiresAtMs > now && Object.keys(cachedPublicCerts).length > 0) {
+    return cachedPublicCerts;
   }
-  cachedAdminApp = getApps().length ? getApp() : initializeApp({ projectId });
-  return cachedAdminApp;
+  const res = await fetch(FIREBASE_CERTS_URL, {
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) {
+    throw new Error(`certs_http_${res.status}`);
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get("cache-control") || "";
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.max(60, Number.parseInt(maxAgeMatch[1], 10)) : 3600;
+  cachedPublicCerts = certs;
+  certsExpiresAtMs = now + maxAgeSec * 1000;
+  return certs;
+}
+
+function decodeBase64UrlJson(segment: string): Record<string, any> | null {
+  try {
+    const json = Buffer.from(segment, "base64url").toString("utf8");
+    const parsed = JSON.parse(json);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 function parseEmailSet(envValue: string | undefined, defaults: string[]): Set<string> {
@@ -195,21 +234,92 @@ export function extractBearerToken(req: Request): string | null {
 }
 
 /**
- * Cryptographically verifies a Firebase ID token using Firebase Admin SDK.
- * Uses verifyIdToken(token) (signature + expiry + audience + issuer check; requires zero IAM).
+ * Cryptographically verifies a Firebase ID token (RS256 signature + expiry + audience + issuer)
+ * against Google's official Secure Token X.509 public certificates using native Node crypto.
+ * Requires zero IAM and zero heavyweight Admin SDK runtime dependencies.
  */
 export async function verifyFirebaseIdToken(token: string): Promise<AuthenticatedCaller | null> {
   if (!token || token.length < 40 || token.length > 8192) {
     return null;
   }
   try {
-    const app = getFirebaseAdminApp();
-    const decoded = await getAuth(app).verifyIdToken(token);
-    if (!decoded || !decoded.uid) return null;
+    const projectId = readFirebaseProjectId();
+    if (!projectId) {
+      throw new Error("missing_project_id");
+    }
+
+    const parts = token.split(".");
+    if (parts.length !== 3) {
+      return null;
+    }
+    const [headerB64, payloadB64, signatureB64] = parts;
+    const header = decodeBase64UrlJson(headerB64);
+    const payload = decodeBase64UrlJson(payloadB64);
+    if (!header || !payload) {
+      return null;
+    }
+
+    if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) {
+      return null;
+    }
+
+    let certs = await fetchFirebasePublicCerts(false);
+    let certPem = certs[header.kid];
+    if (!certPem) {
+      certs = await fetchFirebasePublicCerts(true);
+      certPem = certs[header.kid];
+    }
+    if (!certPem) {
+      logSecurityEvent("AUTH_TOKEN_INVALID", { code: "unknown_kid" });
+      return null;
+    }
+
+    const verifier = crypto.createVerify("RSA-SHA256");
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const signatureValid = verifier.verify(certPem, Buffer.from(signatureB64, "base64url"));
+    if (!signatureValid) {
+      logSecurityEvent("AUTH_TOKEN_INVALID", { code: "invalid_signature" });
+      return null;
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expectedIssuer = `https://securetoken.google.com/${projectId}`;
+    const sub = typeof payload.sub === "string" ? payload.sub : "";
+
+    if (
+      payload.aud !== projectId ||
+      payload.iss !== expectedIssuer ||
+      !sub ||
+      sub.length > 128 ||
+      typeof payload.exp !== "number" ||
+      payload.exp <= nowSec - 60 ||
+      typeof payload.iat !== "number" ||
+      payload.iat > nowSec + 300 ||
+      (typeof payload.auth_time === "number" && payload.auth_time > nowSec + 300)
+    ) {
+      logSecurityEvent("AUTH_TOKEN_INVALID", { code: "invalid_claims" });
+      return null;
+    }
+
+    const decoded: DecodedIdToken = {
+      ...(payload as Record<string, unknown>),
+      uid: sub,
+      sub,
+      aud: payload.aud,
+      iss: payload.iss,
+      iat: payload.iat,
+      exp: payload.exp,
+      auth_time: typeof payload.auth_time === "number" ? payload.auth_time : undefined,
+      email: typeof payload.email === "string" ? payload.email : undefined,
+      email_verified: payload.email_verified === true,
+      name: typeof payload.name === "string" ? payload.name : undefined,
+    };
+
     return buildCallerFromDecodedToken(decoded);
   } catch (err: any) {
     logSecurityEvent("AUTH_TOKEN_INVALID", {
-      code: err?.code || "invalid_token",
+      code: err?.code || err?.message || "invalid_token",
     });
     return null;
   }

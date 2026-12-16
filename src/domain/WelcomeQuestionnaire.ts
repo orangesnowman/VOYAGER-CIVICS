@@ -632,6 +632,10 @@ export const ENGLISH_LEVEL_OPTIONS: readonly QuestionnaireOption[] = [
   },
 ];
 
+export function isUniversityAllowedForAge(age: number | null | undefined): boolean {
+  return typeof age !== 'number' || !Number.isFinite(age) || age >= 16;
+}
+
 export function getOptionsForStep(
   step: WelcomeQuestionnaireStep,
   age?: number | null
@@ -645,13 +649,15 @@ export function getOptionsForStep(
       return TRACK_OPTIONS.filter((opt) => (allowed as readonly string[]).includes(opt.id));
     }
     case 'student_school_level':
-      return STUDENT_SCHOOL_LEVEL_OPTIONS;
+      return isUniversityAllowedForAge(age)
+        ? STUDENT_SCHOOL_LEVEL_OPTIONS
+        : STUDENT_SCHOOL_LEVEL_OPTIONS.filter((opt) => opt.id !== 'COLLEGE_UNIVERSITY');
     case 'student_goal':
       return STUDENT_GOAL_OPTIONS;
     case 'traveler_goal':
       return TRAVELER_GOAL_OPTIONS;
     case 'student_weekly_time':
-      return STUDENT_WEEKLY_TIME_OPTIONS;
+      return [];
     case 'prof_goal':
       return PROF_GOAL_OPTIONS;
     case 'prof_interest':
@@ -942,10 +948,17 @@ export function buildQuestionnaireStepPrompt(
         ? '¿Con cuál de estos cuatro perfiles te identificas mejor? Estudiante, Profesional, Viajero o Docente. Dímelo y yo lo marco por ti.'
         : 'Which of these four profiles fits you best? Student, Professional, Traveler, or Teacher. Tell me and I will mark it for you.';
     }
-    case 'student_school_level':
-      return lang === 'ES'
-        ? '¿En qué grado escolar estás? Las opciones son: Primaria, Secundaria o Universidad. Solo dímelo y yo lo marco por ti.'
-        : 'What grade or school level are you in? The options are: Elementary, High School, or College / University. Just tell me and I will pick it for you.';
+    case 'student_school_level': {
+      const allowUni = isUniversityAllowedForAge(answers.age);
+      if (lang === 'ES') {
+        return allowUni
+          ? '¿En qué nivel estás? Puede ser Primaria, Secundaria o Universidad. Solo dímelo y yo lo marco por ti.'
+          : '¿En qué nivel estás? Puede ser Primaria o Secundaria. Solo dímelo y yo lo marco por ti.';
+      }
+      return allowUni
+        ? 'What school level are you in? It can be Elementary, High School, or College / University. Just tell me and I will pick it for you.'
+        : 'What school level are you in? It can be Elementary or High School. Just tell me and I will pick it for you.';
+    }
     case 'student_goal':
       return lang === 'ES'
         ? '¿Por qué quieres estudiar inglés? Puedes elegir entre: Mejores calificaciones, Estudiar en el Extranjero, Mejorar Conversación o Cultura General. Dime cuál prefieres y la selecciono por ti.'
@@ -1583,10 +1596,12 @@ export function buildQuestionnaireLiveContextSummary(
     return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step 1: FIRST & LAST NAME (VOICE INPUT IS DISABLED FOR THIS STEP). Ask the user to TYPE both their first name and last name in the card below and press Confirmar nombre (so there are no spelling mistakes). NEVER say "La voz se activará automáticamente para las demás preguntas" or mention voice activating automatically. NEVER ask "¿Cómo te llamas?" or "What is your name?", NEVER say "¡Perfecto, anotado!", and NEVER move to Step 2 (Age) until the system confirms their typed name.`;
   }
   if (state.step === 'age') {
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step 2: AGE (MUST REPEAT TO CONFIRM). Ask ONLY how old they are (they can say it out loud). As soon as they tell you their age, call propose_welcome_questionnaire_answer({ age }) WITHOUT approvePending, then ALWAYS repeat the exact age back aloud to confirm (e.g. "¿Escuché bien, 12 años? ¿Es correcto?"). Wait for their confirmation before moving on; as soon as they confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true }). MANDATORY AGE BRANCHING: age <= 12 auto-assigns Student and SKIPS Track to ask "¿En qué grado escolar estás?"; age 13–17 offers ONLY Student & Traveler; age 18+ offers Student, Professional, Traveler, Teacher.${pendingNote}`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step 2: AGE (MUST REPEAT TO CONFIRM). Ask ONLY how old they are (they can say it out loud). As soon as they tell you their age, call propose_welcome_questionnaire_answer({ age }) WITHOUT approvePending, then ALWAYS repeat the exact age back aloud to confirm (e.g. "¿Escuché bien, 12 años? ¿Es correcto?"). Wait for their confirmation before moving on; as soon as they confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true }). MANDATORY AGE BRANCHING: age <= 12 auto-assigns Student and SKIPS Track to ask "¿En qué nivel estás?" (Primaria o Secundaria ONLY — NEVER mention Universidad); age 13–17 offers ONLY Student & Traveler; age 18+ offers Student, Professional, Traveler, Teacher.${pendingNote}`;
   }
   if (state.step === 'student_school_level') {
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Current Step: student_school_level. Ask EXACTLY: "${lang === 'ES' ? '¿En qué grado escolar estás?' : 'What grade or school level are you in?'}" Valid options: ${optList}. NEVER ask if they are a teacher, professional, or traveler. As soon as they answer, call propose_welcome_questionnaire_answer({ schoolLevel: <ID>, approvePending: true }).${pendingNote}`;
+    const allowUni = isUniversityAllowedForAge(state.answers.age);
+    const noUniRule = allowUni ? '' : ' NEVER mention Universidad for this age.';
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Current Step: student_school_level. Ask EXACTLY: "${lang === 'ES' ? '¿En qué nivel estás?' : 'What school level are you in?'}" Valid options: ${optList}.${noUniRule} NEVER ask if they are a teacher, professional, or traveler. As soon as they answer, call propose_welcome_questionnaire_answer({ schoolLevel: <ID>, approvePending: true }) and ALWAYS confirm their selection aloud in Voyager's voice.${pendingNote}`;
   }
   if (state.step === 'personal_interests') {
     const presets = getAgeAdaptiveInterestPresets({
@@ -1596,10 +1611,10 @@ export function buildQuestionnaireLiveContextSummary(
     })
       .map((o) => `"${lang === 'ES' ? o.labelES : o.labelEN}"`)
       .join(', ');
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step: PERSONAL INTERESTS (EXACTLY 6 AGE-ADAPTIVE SUGGESTIONS ON SCREEN: ${presets}). Ask the user to pick up to 4 general interests from these 6 on-screen options or mention their own (do NOT ask follow-up sub-questions about favorite teams/artists during onboarding—keep it quick and general). As soon as they answer, call propose_welcome_questionnaire_answer({ personalInterests: [...], approvePending: true }) immediately.${pendingNote}`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step: PERSONAL INTERESTS (EXACTLY 6 AGE-ADAPTIVE SUGGESTIONS ON SCREEN: ${presets}). Ask the user to pick up to 4 general interests from these 6 on-screen options or mention their own (do NOT ask follow-up sub-questions about favorite teams/artists during onboarding—keep it quick and general). As soon as they answer, call propose_welcome_questionnaire_answer({ personalInterests: [...], approvePending: true }) immediately and confirm their chosen interests aloud.${pendingNote}`;
   }
   if (state.step === 'student_weekly_time') {
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step: AVAILABILITY (WEEKLY HOURS ONLY). Ask ONLY this exact question: "${lang === 'ES' ? '¿Cuántas horas a la semana tienes disponibles para estudiar inglés?' : 'How many hours per week do you have available to study English?'}" Accept a simple number or range (e.g. 3 or 3–5). Do NOT ask for specific days or times in this step. When they answer, call propose_welcome_questionnaire_answer({ weeklyHours: <number>, approvePending: true }), confirm the total hours back to them, and remind them they can change it later.${pendingNote}`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step: AVAILABILITY (WEEKLY HOURS ONLY). Ask ONLY this exact simple question: "${lang === 'ES' ? '¿Cuántas horas a la semana tienes disponibles para estudiar inglés?' : 'How many hours per week do you have available to study English?'}" Expect a simple number (e.g. 3 or 5). Do NOT list preset hour cards and do NOT ask for specific days or times in this step. When they answer, call propose_welcome_questionnaire_answer({ weeklyHours: <number>, approvePending: true }), confirm the total hours aloud, and remind them they can change it later.${pendingNote}`;
   }
   if (state.step === 'student_schedule') {
     const goalHint =

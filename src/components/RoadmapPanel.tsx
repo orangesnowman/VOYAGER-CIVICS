@@ -3346,10 +3346,40 @@ REGLA ESTRICTA: NO des clases de inglés, NO hagas preguntas de práctica. Mant�
       );
     }
 
-    // Default neutral outline user icon
+    // Default smiling robot face avatar (face only)
     return (
-      <div className="w-full h-full rounded-full bg-[#102244] text-slate-300 flex items-center justify-center border-2 border-slate-400/40 shadow-inner hover:border-amber-400/80 transition-colors p-2">
-        <User className="w-3/5 h-3/5 text-slate-300 hover:text-amber-300 transition-colors" strokeWidth={1.8} />
+      <div
+        data-testid="default-robot-face-avatar"
+        className="w-full h-full rounded-full bg-[#102244] text-slate-100 flex items-center justify-center border-2 border-slate-400/40 shadow-inner hover:border-amber-400/80 transition-colors p-1.5"
+      >
+        <svg
+          viewBox="0 0 64 64"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className="w-4/5 h-4/5"
+          aria-label="Voyager smiling robot face"
+        >
+          {/* Antenna */}
+          <line x1="32" y1="9" x2="32" y2="16" stroke="#CBD5E1" strokeWidth="3" strokeLinecap="round" />
+          <circle cx="32" cy="7.5" r="3" fill="#F5C542" />
+          {/* Side ear pods */}
+          <rect x="7" y="27" width="5" height="14" rx="2.5" fill="#94A3B8" />
+          <rect x="52" y="27" width="5" height="14" rx="2.5" fill="#94A3B8" />
+          {/* Robot head / face shell only */}
+          <rect x="12" y="16" width="40" height="36" rx="13" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="2.2" />
+          {/* Visor screen */}
+          <rect x="18" y="23" width="28" height="22" rx="8" fill="#0D1E4A" />
+          {/* Happy smiling eyes */}
+          <circle cx="26" cy="31.5" r="2.7" fill="#F5C542" />
+          <circle cx="38" cy="31.5" r="2.7" fill="#F5C542" />
+          {/* Warm robot smile */}
+          <path
+            d="M25.5 38.2C27.2 40.9 36.8 40.9 38.5 38.2"
+            stroke="#F5C542"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+        </svg>
       </div>
     );
   };

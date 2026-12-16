@@ -1,0 +1,11 @@
+.aistudio/
+.backups/
+.git/
+node_modules/
+scripts/
+*.log
+*.md
+.DS_Store
+.env
+.env.*
+!.env.example
