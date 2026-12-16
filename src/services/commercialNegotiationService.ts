@@ -12,7 +12,7 @@
  */
 
 import { doc, setDoc } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from './firebaseAuth';
+import { auth, db, getAuthHeaders, handleFirestoreError, OperationType } from './firebaseAuth';
 import {
   BillingCycle,
   calculateCustomMembershipPrice,
@@ -24,7 +24,9 @@ import {
 } from '../config/membershipPricingConfig';
 import {
   confirmCustomMembershipDemo,
+  CustomMembershipUpdateDetail,
   readCustomMembershipDraft,
+  resetCustomMembershipDraft,
   saveCustomMembershipDraft,
   saveDemoMembershipOnBackend,
 } from './customMembershipStore';
@@ -42,8 +44,18 @@ import {
   fetchTeacherFreeBusy,
   isGoogleCalendarConnected,
 } from './googleCalendarService';
-import { emitVoyagerEcosystemEvent, getStoredStudentAccount } from './voyagerSystemContext';
+import {
+  clearTemporaryCommercialEcosystemEvent,
+  emitVoyagerEcosystemEvent,
+  getStoredStudentAccount,
+} from './voyagerSystemContext';
 import { studyPlanEngine } from '../domain/StudyPlanEngine';
+import {
+  applyVoiceAvailabilityToLocalStorage,
+  StudentScheduleWindow,
+  VOYAGER_VOICE_AVAILABILITY_EVENT,
+  VoiceAvailabilityUpdatePayload,
+} from '../domain/WeeklyTimeManagement';
 
 export type CommercialScheduleStatus =
   | 'confirmed' // Green #059669
@@ -285,10 +297,50 @@ export const DEMO_COMPATIBLE_GROUP_CLASSES: CompatibleGroupClassSlot[] = [
 
 export const VOYAGER_COMMERCIAL_AGREEMENTS_EVENT = 'voyager:commercial-agreements-updated';
 export const VOYAGER_COMMERCIAL_OPPORTUNITIES_EVENT = 'voyager:commercial-opportunities-updated';
+export const VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT = 'voyager:membership-calculator-reset';
 
 const AGREEMENTS_STORAGE_KEY = 'voyager_commercial_agreements_v1';
+export const FINALIZED_AGREEMENTS_STORAGE_KEY = 'voyager_finalized_commercial_agreements_v1';
 const OPPORTUNITIES_STORAGE_KEY = 'voyager_commercial_opportunities_v1';
 const PERSONAL_TASKS_STORAGE_KEY = 'voyager_student_personal_tasks';
+
+export function readFinalizedCommercialAgreements(): CommercialRequirementsAgreements[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(FINALIZED_AGREEMENTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [];
+}
+
+function archiveFinalizedCommercialAgreement(
+  agreement: CommercialRequirementsAgreements
+): CommercialRequirementsAgreements[] {
+  const existing = readFinalizedCommercialAgreements();
+  const key =
+    agreement.lastConfirmationId ||
+    `${agreement.proposalFolio || agreement.id}-${agreement.activatedAt || agreement.updatedAt}`;
+  const filtered = existing.filter((item) => {
+    const itemKey =
+      item.lastConfirmationId ||
+      `${item.proposalFolio || item.id}-${item.activatedAt || item.updatedAt}`;
+    return itemKey !== key;
+  });
+  const next = [{ ...agreement }, ...filtered].slice(0, 25);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(FINALIZED_AGREEMENTS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore quota errors
+    }
+  }
+  return next;
+}
 
 function cleanText(raw: unknown, maxLen: number = 220): string {
   if (typeof raw !== 'string') return '';
@@ -513,6 +565,32 @@ export function readCommercialAgreements(): CommercialRequirementsAgreements {
   return createDefaultAgreements();
 }
 
+/**
+ * Recursively removes keys (and array entries) whose value is `undefined`
+ * so payloads sent to Firestore `setDoc()` never trigger
+ * `Unsupported field value: undefined`. Preserves `null`, primitives, and Date objects.
+ */
+export function stripUndefinedDeep<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  if (value instanceof Date) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  const result: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (val !== undefined) {
+      result[key] = stripUndefinedDeep(val);
+    }
+  }
+  return result as T;
+}
+
 export function saveCommercialAgreements(
   patch: Partial<CommercialRequirementsAgreements>,
   options?: { updatedBy?: 'voyager' | 'teacher' | 'student' | 'system'; skipSyncToSelection?: boolean }
@@ -609,13 +687,21 @@ export function saveCommercialAgreements(
     if (auth.currentUser) {
       const uid = auth.currentUser.uid;
       const path = `users/${uid}/commercialAgreements/active`;
-      setDoc(doc(db, 'users', uid, 'commercialAgreements', 'active'), next, { merge: true }).catch((err) => {
+      const firestorePayload = stripUndefinedDeep(next);
+      const logSyncError = (err: unknown) => {
         try {
           handleFirestoreError(err, OperationType.WRITE, path);
         } catch (logged) {
           console.warn('Saved commercial agreements locally; Firestore sync note:', logged);
         }
-      });
+      };
+      try {
+        void setDoc(doc(db, 'users', uid, 'commercialAgreements', 'active'), firestorePayload, {
+          merge: true,
+        }).catch(logSyncError);
+      } catch (err) {
+        logSyncError(err);
+      }
     }
   }
 
@@ -669,7 +755,7 @@ export function acceptCommercialProposal(): CommercialRequirementsAgreements {
         : slot
     );
 
-  return saveCommercialAgreements(
+  const accepted = saveCommercialAgreements(
     {
       proposalStatus: 'accepted',
       approvalContext: null,
@@ -684,6 +770,246 @@ export function acceptCommercialProposal(): CommercialRequirementsAgreements {
     },
     { updatedBy: 'student', skipSyncToSelection: true }
   );
+  archiveFinalizedCommercialAgreement(accepted);
+  return accepted;
+}
+
+export interface MembershipCalculatorResetDetail {
+  source: 'manual' | 'voice';
+  reason?: string;
+  draftDetail: CustomMembershipUpdateDetail;
+  agreements: CommercialRequirementsAgreements;
+  preservedFinalizedAgreementsCount: number;
+  removedTemporaryCalendarTasksCount: number;
+  removedPendingOpportunitiesCount: number;
+  resetAt: string;
+}
+
+/**
+ * Single authoritative reset function for the Membership Calculator.
+ * Invoked identically by both the manual "Comenzar de cero" button and the
+ * conversational voice tool (`reset_membership_calculator`).
+ *
+ * Clears:
+ *  - Temporary schedules and availability selections
+ *  - Additional hours, selected paid services, and negotiated complimentary bonuses
+ *  - Objections, pending confirmations, reorganization requests, and warning indicators
+ *  - Pending negotiations and temporary/unfinalized agreements
+ *  - Calculator-specific conversational context caches
+ *
+ * Strictly preserves:
+ *  - User personal profile & identity (`voyager_user_account`, `voyager_student_availability_*`)
+ *  - Active confirmed membership & purchased hours (`voyager_custom_membership_confirmed`, `voyager_user_account.customMembership`)
+ *  - Saved payment methods (`voyager_saved_payment_method*`) & completed payments / invoices (`voyager_monthly_bills`)
+ *  - Finalized agreements (`voyager_finalized_commercial_agreements_v1`, `voyager_user_account.commercialRecord`)
+ *  - Finalized commercial opportunities (`full_sale` / `partial_sale`) & personal/finalized calendar tasks
+ */
+export function resetMembershipCalculator(options?: {
+  source?: 'manual' | 'voice';
+  reason?: string;
+  preserveCurrency?: boolean;
+}): MembershipCalculatorResetDetail {
+  const source: 'manual' | 'voice' = options?.source === 'voice' ? 'voice' : 'manual';
+  const resetAt = new Date().toISOString();
+
+  // 1. Protect any finalized agreement before resetting the working calculator draft
+  const previousWorking = readCommercialAgreements();
+  const isPreviouslyFinalized =
+    previousWorking.proposalStatus === 'accepted' ||
+    Boolean(previousWorking.activatedAt) ||
+    Boolean(previousWorking.lastConfirmationId);
+  if (isPreviouslyFinalized) {
+    archiveFinalizedCommercialAgreement(previousWorking);
+  }
+
+  const finalizedAgreements = readFinalizedCommercialAgreements();
+  const finalizedScheduleIds = new Set<string>();
+  for (const agr of finalizedAgreements) {
+    for (const slot of agr.agreedSchedules || []) {
+      if (slot?.id) finalizedScheduleIds.add(`commercial-${slot.id}`);
+    }
+  }
+  const storedAccount = getStoredStudentAccount();
+  const accountRecordSchedules = storedAccount?.commercialRecord?.agreements?.agreedSchedules;
+  if (Array.isArray(accountRecordSchedules)) {
+    for (const slot of accountRecordSchedules) {
+      if (slot?.id) finalizedScheduleIds.add(`commercial-${slot.id}`);
+    }
+  }
+
+  // 2. Restore calculator draft strictly to $0 Discover Voyager initial values (1 free Voyager hr + diagnostic)
+  const draftDetail = resetCustomMembershipDraft({
+    source: source === 'voice' ? 'voyager' : 'user',
+    preserveCurrency: options?.preserveCurrency === true,
+  });
+
+  // 3. Reset working agreements to clean draft (preserving verified personal identity only)
+  const {
+    lastConfirmationId: _omitLastConfirmationId,
+    activatedAt: _omitActivatedAt,
+    ...freshBase
+  } = createDefaultAgreements();
+  const cleanAgreements: CommercialRequirementsAgreements = stripUndefinedDeep({
+    ...freshBase,
+    proposalStatus: 'draft',
+    approvalContext: null,
+    budgetText: '',
+    budgetMonthlyUsd: null,
+    membershipModality: draftDetail.selection.billingCycle,
+    selectedServices: draftDetail.selection,
+    availableDays: [],
+    availableTimeWindows: '',
+    teacherPreferences: '',
+    classFormatPreference: 'undecided',
+    personalizedLessonsFocus: [],
+    negotiatedBenefitsSummary: [],
+    agreedSchedules: [],
+    specialRequests: [],
+    pendingConfirmations: [],
+    pendingObjections: [],
+    introConsultation: null,
+    closingMode: 'full_sale',
+    refundPolicyAcceptedForUnconfirmed: false,
+    updatedBy: source === 'voice' ? 'voyager' : 'student',
+    updatedAt: resetAt,
+  });
+
+  let removedTemporaryCalendarTasksCount = 0;
+  let removedPendingOpportunitiesCount = 0;
+
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(AGREEMENTS_STORAGE_KEY, JSON.stringify(cleanAgreements));
+    } catch {
+      // ignore storage quota errors
+    }
+
+    // Remove ONLY temporary/unfinalized commercial schedule tasks from personal calendar
+    try {
+      const rawTasks = localStorage.getItem(PERSONAL_TASKS_STORAGE_KEY);
+      if (rawTasks) {
+        const parsedTasks = JSON.parse(rawTasks);
+        if (Array.isArray(parsedTasks)) {
+          const temporaryDraftTaskIds = new Set<string>(
+            isPreviouslyFinalized
+              ? []
+              : (previousWorking.agreedSchedules || [])
+                  .filter((slot) => slot?.id)
+                  .map((slot) => `commercial-${slot.id}`)
+          );
+          const preservedTasks = parsedTasks.filter((task: any) => {
+            if (!task || typeof task.id !== 'string') return true;
+            if (!task.id.startsWith('commercial-')) return true;
+            if (finalizedScheduleIds.has(task.id)) return true;
+            const isUnconfirmedCommercial =
+              task.commercialStatus === 'pending_confirmation' ||
+              task.commercialStatus === 'conflict_attention' ||
+              temporaryDraftTaskIds.has(task.id);
+            if (isUnconfirmedCommercial) {
+              removedTemporaryCalendarTasksCount += 1;
+              return false;
+            }
+            return true;
+          });
+          if (removedTemporaryCalendarTasksCount > 0) {
+            localStorage.setItem(PERSONAL_TASKS_STORAGE_KEY, JSON.stringify(preservedTasks));
+            window.dispatchEvent(new Event('voyager:personal-tasks-updated'));
+            window.dispatchEvent(new Event('voyager_personal_tasks_updated'));
+          }
+        }
+      }
+    } catch {
+      // ignore task storage errors
+    }
+
+    // Remove ONLY temporary/unfinalized negotiation opportunities for the active student
+    try {
+      const currentOpps = readCommercialOpportunities();
+      if (currentOpps.length > 0) {
+        const activeStudentId = cleanAgreements.studentId;
+        const activeStudentEmail = (cleanAgreements.studentEmail || '').toLowerCase();
+        const preservedOpps = currentOpps.filter((opp) => {
+          const isSameStudent =
+            opp.studentId === activeStudentId ||
+            (Boolean(activeStudentEmail) &&
+              (opp.studentEmail || '').toLowerCase() === activeStudentEmail);
+          const isPendingNegotiation =
+            opp.outcome === 'negotiating' ||
+            opp.outcome === 'intro_scheduled' ||
+            opp.outcome === 'assisted_handoff';
+          if (isSameStudent && isPendingNegotiation) {
+            removedPendingOpportunitiesCount += 1;
+            return false;
+          }
+          return true;
+        });
+        if (removedPendingOpportunitiesCount > 0) {
+          writeCommercialOpportunities(preservedOpps);
+        }
+      }
+    } catch {
+      // ignore opportunity storage errors
+    }
+
+    // Clear temporary session-level negotiation UI flags
+    try {
+      sessionStorage.removeItem('voyager_open_proposal_approval_form');
+      sessionStorage.removeItem('voyager_membership_plan_tab_created');
+    } catch {
+      // ignore sessionStorage errors
+    }
+
+    // Clear temporary calculator/negotiation chatter from cached ecosystem event
+    clearTemporaryCommercialEcosystemEvent();
+
+    // Sync clean working draft to authenticated user's Firestore doc (never deletes finalized records)
+    if (auth.currentUser) {
+      const uid = auth.currentUser.uid;
+      const path = `users/${uid}/commercialAgreements/active`;
+      const firestorePayload = stripUndefinedDeep(cleanAgreements);
+      const logSyncError = (err: unknown) => {
+        try {
+          handleFirestoreError(err, OperationType.WRITE, path);
+        } catch (logged) {
+          console.warn('Reset commercial agreements locally; Firestore sync note:', logged);
+        }
+      };
+      try {
+        void setDoc(doc(db, 'users', uid, 'commercialAgreements', 'active'), firestorePayload, {
+          merge: false,
+        }).catch(logSyncError);
+      } catch (err) {
+        logSyncError(err);
+      }
+    }
+
+    window.dispatchEvent(
+      new CustomEvent<CommercialRequirementsAgreements>(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, {
+        detail: cleanAgreements,
+      })
+    );
+  }
+
+  const detail: MembershipCalculatorResetDetail = {
+    source,
+    reason: options?.reason,
+    draftDetail,
+    agreements: cleanAgreements,
+    preservedFinalizedAgreementsCount: finalizedAgreements.length,
+    removedTemporaryCalendarTasksCount,
+    removedPendingOpportunitiesCount,
+    resetAt,
+  };
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<MembershipCalculatorResetDetail>(VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT, {
+        detail,
+      })
+    );
+  }
+
+  return detail;
 }
 
 /**
@@ -1001,8 +1327,33 @@ export async function evaluateAndRecordCommercialSchedule(
     scheduleItem,
   ];
 
+  // Sync proposed weekday into Membership "Horario disponible" (first) without writing to Calendar yet
+  const DAY_LABELS_ES_BY_DOW: Record<number, string> = {
+    0: 'Domingo',
+    1: 'Lunes',
+    2: 'Martes',
+    3: 'Miércoles',
+    4: 'Jueves',
+    5: 'Viernes',
+    6: 'Sábado',
+  };
+  const resolvedDow =
+    typeof scheduleItem.dayOfWeek === 'number' && scheduleItem.dayOfWeek >= 0 && scheduleItem.dayOfWeek <= 6
+      ? scheduleItem.dayOfWeek
+      : null;
+  const proposedDayLabel = resolvedDow !== null ? DAY_LABELS_ES_BY_DOW[resolvedDow] : null;
+  const mergedAvailableDays = proposedDayLabel
+    ? current.availableDays.some((d) => d.trim().toLowerCase() === proposedDayLabel.toLowerCase())
+      ? current.availableDays
+      : [...current.availableDays, proposedDayLabel]
+    : current.availableDays;
+  const mergedAvailableTimeWindows =
+    current.availableTimeWindows?.trim() || (startTime ? `${startTime}` : '');
+
   const agreements = saveCommercialAgreements(
     {
+      availableDays: mergedAvailableDays,
+      availableTimeWindows: mergedAvailableTimeWindows,
       agreedSchedules: nextSchedules,
       specialRequests: nextSpecialRequests,
       pendingConfirmations: nextPendingConfirmations,
@@ -1018,8 +1369,9 @@ export async function evaluateAndRecordCommercialSchedule(
     { updatedBy: 'voyager' }
   );
 
-  // Immediately reflect provisional/confirmed/conflict slot on student's calendar
-  upsertCommercialTasksToCalendar([scheduleItem]);
+  // IMPORTANT: Do NOT write proposed membership schedules to the student's Calendar during negotiation.
+  // Available hours and proposed schedules appear first in Membership ("Horario disponible" & "Acuerdos")
+  // and are recorded onto the Calendar ONLY AFTER the membership goes through.
 
   return {
     scheduleItem,
@@ -1260,6 +1612,274 @@ export function upsertCommercialTasksToCalendar(items: CommercialScheduleItem[])
   }
 }
 
+const MEMBERSHIP_DAY_NAME_TO_DOW: Record<string, number> = {
+  domingo: 0, dom: 0, sunday: 0, sun: 0,
+  lunes: 1, lun: 1, monday: 1, mon: 1,
+  martes: 2, mar: 2, tuesday: 2, tue: 2,
+  miércoles: 3, miercoles: 3, mié: 3, mie: 3, wednesday: 3, wed: 3,
+  jueves: 4, jue: 4, thursday: 4, thu: 4,
+  viernes: 5, vie: 5, friday: 5, fri: 5,
+  sábado: 6, sabado: 6, sáb: 6, sab: 6, saturday: 6, sat: 6,
+};
+
+function padTwo(n: number): string {
+  return String(Math.max(0, Math.min(59, Math.floor(n)))).padStart(2, '0');
+}
+
+function to24HourTime(rawHour: number, rawMin: number, meridiem?: string): string {
+  let h = rawHour;
+  const m = Number.isFinite(rawMin) ? rawMin : 0;
+  const mer = (meridiem || '').toLowerCase();
+  if (mer === 'pm' && h < 12) h += 12;
+  if (mer === 'am' && h === 12) h = 0;
+  h = Math.max(0, Math.min(23, h));
+  return `${padTwo(h)}:${padTwo(m)}`;
+}
+
+/**
+ * Parses a student's Membership "Horario disponible" text (presets or explicit clock ranges)
+ * into a 24-hour { startTime, endTime } pair for Calendar recording after checkout.
+ */
+export function parseMembershipTimeWindowToRange(
+  timeWindowsText: string,
+  fallbackStartTime?: string
+): { startTime: string; endTime: string } {
+  const raw = String(timeWindowsText || '').trim();
+  const lower = raw.toLowerCase();
+
+  // 1. Explicit clock range(s), e.g. "6:00 PM - 8:00 PM", "de 6 a 8 pm", "18:00 - 20:00", "Tarde (12–18), Noche (18–21)"
+  const rangeMatches = Array.from(
+    raw.matchAll(
+      /(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|to|a|hasta)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/gi
+    )
+  );
+  if (rangeMatches.length > 0) {
+    let earliestStart: string | null = null;
+    let latestEnd: string | null = null;
+    for (const rangeMatch of rangeMatches) {
+      const h1 = parseInt(rangeMatch[1], 10);
+      const m1 = rangeMatch[2] ? parseInt(rangeMatch[2], 10) : 0;
+      const mer1 = rangeMatch[3];
+      const h2 = parseInt(rangeMatch[4], 10);
+      const m2 = rangeMatch[5] ? parseInt(rangeMatch[5], 10) : 0;
+      const mer2 = rangeMatch[6];
+
+      // If only the end time specifies AM/PM (e.g. "6 to 8 pm" or "de 6 a 8 pm"), inherit meridiem when h1 <= h2
+      const effectiveMer1 = mer1 || (mer2 && h1 <= 12 && h1 <= h2 ? mer2 : undefined);
+      const start = to24HourTime(h1, m1, effectiveMer1);
+      const rawEnd = to24HourTime(h2, m2, mer2 || effectiveMer1);
+      const end =
+        rawEnd > start
+          ? rawEnd
+          : to24HourTime(Math.min(23, parseInt(start.slice(0, 2), 10) + 1), m1);
+
+      if (!earliestStart || start < earliestStart) earliestStart = start;
+      if (!latestEnd || end > latestEnd) latestEnd = end;
+    }
+    if (earliestStart && latestEnd) {
+      return { startTime: earliestStart, endTime: latestEnd };
+    }
+  }
+
+  // 2. Named preset windows (supports multiple selected windows by spanning earliest to latest)
+  const hasMorning = /mañana|manana|morning|8[–-]12/.test(lower);
+  const hasAfternoon = /tarde|afternoon|12[–-]18/.test(lower);
+  const hasEvening = /noche|evening|18[–-]21/.test(lower);
+  if (hasMorning || hasAfternoon || hasEvening) {
+    const startTime = hasMorning ? '08:00' : hasAfternoon ? '12:00' : '18:00';
+    const endTime = hasEvening ? '21:00' : hasAfternoon ? '18:00' : '12:00';
+    return { startTime, endTime };
+  }
+
+  // 3. Single explicit time (e.g. "19:00" or "7:00 PM")
+  const singleMatch = raw.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (singleMatch) {
+    const h = parseInt(singleMatch[1], 10);
+    const m = singleMatch[2] ? parseInt(singleMatch[2], 10) : 0;
+    const start = to24HourTime(h, m, singleMatch[3]);
+    const startH = parseInt(start.slice(0, 2), 10);
+    const end = `${padTwo(Math.min(23, startH + 1))}:${padTwo(m)}`;
+    return { startTime: start, endTime: end };
+  }
+
+  // 4. Fallback to first coordinated schedule time or evening default
+  if (fallbackStartTime && /^\d{2}:\d{2}$/.test(fallbackStartTime)) {
+    const startH = parseInt(fallbackStartTime.slice(0, 2), 10);
+    const startM = parseInt(fallbackStartTime.slice(3, 5), 10);
+    return {
+      startTime: fallbackStartTime,
+      endTime: `${padTwo(Math.min(23, startH + 1))}:${padTwo(startM)}`,
+    };
+  }
+
+  return { startTime: '18:00', endTime: '19:00' };
+}
+
+/**
+ * Converts Membership draft availableDays & availableTimeWindows into a VoiceAvailabilityUpdatePayload
+ * ready to be recorded onto the student's Calendar once membership checkout succeeds.
+ */
+export function parseMembershipAvailabilityToCalendarPayload(
+  agreements: Pick<CommercialRequirementsAgreements, 'availableDays' | 'availableTimeWindows' | 'agreedSchedules'>
+): VoiceAvailabilityUpdatePayload | null {
+  const dayNumbers = new Set<number>();
+  for (const rawDay of agreements.availableDays || []) {
+    const normalized = String(rawDay || '').trim().toLowerCase();
+    if (!normalized) continue;
+    if (normalized in MEMBERSHIP_DAY_NAME_TO_DOW) {
+      dayNumbers.add(MEMBERSHIP_DAY_NAME_TO_DOW[normalized]);
+      continue;
+    }
+    for (const [key, dow] of Object.entries(MEMBERSHIP_DAY_NAME_TO_DOW)) {
+      if (normalized.startsWith(key)) {
+        dayNumbers.add(dow);
+        break;
+      }
+    }
+  }
+
+  if (dayNumbers.size === 0) return null;
+
+  const fallbackStart = agreements.agreedSchedules?.[0]?.startTime;
+  const { startTime, endTime } = parseMembershipTimeWindowToRange(
+    agreements.availableTimeWindows || '',
+    fallbackStart
+  );
+
+  return {
+    replaceAllDays: false,
+    days: Array.from(dayNumbers)
+      .sort((a, b) => a - b)
+      .map((dayOfWeek) => ({
+        dayOfWeek,
+        enabled: true,
+        startTime,
+        endTime,
+        repeats: true,
+      })),
+  };
+}
+
+function upsertAvailabilityStudyBlocksToCalendar(
+  mergedWindows: StudentScheduleWindow[],
+  selectedLang: 'EN' | 'ES'
+): number {
+  if (typeof window === 'undefined' || !Array.isArray(mergedWindows)) return 0;
+  try {
+    const raw = localStorage.getItem(PERSONAL_TASKS_STORAGE_KEY);
+    const existing: any[] = raw ? JSON.parse(raw) : [];
+    const safeExisting = Array.isArray(existing) ? existing : [];
+    const account = getStoredStudentAccount();
+    const studentId = auth.currentUser?.uid || account.studentId || 'STU-001';
+
+    const byId = new Map<string, any>();
+    for (const t of safeExisting) {
+      if (t && t.id) byId.set(t.id, t);
+    }
+
+    let added = 0;
+    for (const w of mergedWindows) {
+      if (!w || !w.enabled) continue;
+      const taskId = `avail-study-dow-${w.dayOfWeek}`;
+      const dateKey = getNextDateKeyForDayOfWeek(w.dayOfWeek, 0);
+      byId.set(taskId, {
+        id: taskId,
+        studentId,
+        dateKey,
+        interval: w.repeats !== false ? 'weekly' : 'once',
+        title:
+          selectedLang === 'EN'
+            ? `Voyager Study Session (${w.startTime} - ${w.endTime})`
+            : `Sesión de estudio con Voyager (${w.startTime} - ${w.endTime})`,
+        objective:
+          selectedLang === 'EN'
+            ? 'Confirmed weekly availability recorded from your active membership.'
+            : 'Horario disponible semanal registrado tras confirmar tu membresía.',
+        category: 'study',
+        completed: false,
+        createdAt: new Date().toISOString(),
+        source: 'membership_availability',
+      });
+      added += 1;
+    }
+
+    localStorage.setItem(PERSONAL_TASKS_STORAGE_KEY, JSON.stringify(Array.from(byId.values())));
+    window.dispatchEvent(new Event('voyager:personal-tasks-updated'));
+    window.dispatchEvent(new Event('voyager_personal_tasks_updated'));
+    return added;
+  } catch {
+    return 0;
+  }
+}
+
+export interface CommitMembershipCalendarResult {
+  availabilityRecorded: boolean;
+  daysRecorded: number;
+  scheduleTasksRecorded: number;
+  agreements: CommercialRequirementsAgreements;
+}
+
+/**
+ * Records the student's Membership available hours ("Horario disponible") and agreed schedules
+ * onto the student's Calendar ONLY AFTER the membership goes through (payment/checkout confirmed).
+ */
+export function commitMembershipAvailabilityToCalendar(params: {
+  selectedLang: 'EN' | 'ES';
+  studentStorageKey?: string;
+  confirmationId?: string;
+  agreementsOverride?: CommercialRequirementsAgreements;
+  skipFinalizeSave?: boolean;
+}): CommitMembershipCalendarResult {
+  const current = params.agreementsOverride || readCommercialAgreements();
+  const payload = parseMembershipAvailabilityToCalendarPayload(current);
+  let daysRecorded = 0;
+  let availabilityTasks = 0;
+
+  if (payload && payload.days && payload.days.length > 0 && typeof window !== 'undefined') {
+    const account = getStoredStudentAccount();
+    const storageKey =
+      params.studentStorageKey ||
+      auth.currentUser?.email ||
+      account.email ||
+      account.name ||
+      'student';
+
+    const detail: VoiceAvailabilityUpdatePayload = {
+      ...payload,
+      _handledByLiveTab: false,
+    };
+    window.dispatchEvent(new CustomEvent(VOYAGER_VOICE_AVAILABILITY_EVENT, { detail }));
+    const mergedWindows =
+      detail._mergedWindows || applyVoiceAvailabilityToLocalStorage(storageKey, detail);
+    daysRecorded = payload.days.length;
+    if (mergedWindows) {
+      availabilityTasks = upsertAvailabilityStudyBlocksToCalendar(mergedWindows, params.selectedLang);
+    }
+  }
+
+  const commercialScheduleTasks = upsertCommercialTasksToCalendar(current.agreedSchedules || []);
+
+  let finalAgreements = current;
+  if (!params.skipFinalizeSave) {
+    finalAgreements = saveCommercialAgreements(
+      {
+        proposalStatus: 'accepted',
+        activatedAt: current.activatedAt || new Date().toISOString(),
+        ...(params.confirmationId ? { lastConfirmationId: params.confirmationId } : {}),
+      },
+      { updatedBy: 'student' }
+    );
+    archiveFinalizedCommercialAgreement(finalAgreements);
+  }
+
+  return {
+    availabilityRecorded: daysRecorded > 0 || commercialScheduleTasks > 0,
+    daysRecorded,
+    scheduleTasksRecorded: availabilityTasks + commercialScheduleTasks,
+    agreements: finalAgreements,
+  };
+}
+
 export async function activateCommercialProgramOnStart(params: {
   selection: CustomMembershipSelection;
   closingMode: CommercialClosingMode;
@@ -1451,9 +2071,8 @@ export async function activateCommercialProgramOnStart(params: {
   }
 
   const allSchedules = [...currentAgreements.agreedSchedules, ...newScheduleItems];
-  upsertCommercialTasksToCalendar(allSchedules);
 
-  // 6 & 7. Attach requirements & agreements to student record + notify teacher
+  // 6 & 7. Attach requirements & agreements to student record + record availability & schedules to Calendar NOW that membership went through
   const updatedAgreements = saveCommercialAgreements(
     {
       selectedServices: cleanSelection,
@@ -1463,9 +2082,17 @@ export async function activateCommercialProgramOnStart(params: {
       refundPolicyAcceptedForUnconfirmed,
       lastConfirmationId: confirmationId,
       activatedAt: new Date().toISOString(),
+      proposalStatus: 'accepted',
     },
     { updatedBy: 'student' }
   );
+  commitMembershipAvailabilityToCalendar({
+    selectedLang,
+    confirmationId,
+    agreementsOverride: updatedAgreements,
+    skipFinalizeSave: true,
+  });
+  archiveFinalizedCommercialAgreement(updatedAgreements);
 
   try {
     const rawAccount = localStorage.getItem('voyager_user_account');
@@ -1525,16 +2152,22 @@ export async function activateCommercialProgramOnStart(params: {
     notifications: [notif],
   });
 
-  // Sync to backend experimental commercial registry
-  fetch('/api/commercial/activate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      confirmationId,
-      closingMode,
-      opportunity,
-    }),
-  }).catch(() => {});
+  // Sync to backend experimental commercial registry (authenticated)
+  if (auth.currentUser) {
+    void getAuthHeaders({ 'Content-Type': 'application/json' })
+      .then((headers) =>
+        fetch('/api/commercial/activate', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            confirmationId,
+            closingMode,
+            opportunity,
+          }),
+        })
+      )
+      .catch(() => {});
+  }
 
   return {
     success: true,
@@ -1637,20 +2270,28 @@ export function upsertCommercialOpportunity(params: {
       : [record, ...existing];
   writeCommercialOpportunities(next);
 
-  // Push to backend pilot registry so teacher sessions can also fetch it
-  fetch('/api/commercial/opportunities', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(record),
-  }).catch(() => {});
+  // Push to backend pilot registry so teacher sessions can also fetch it (authenticated)
+  if (auth.currentUser) {
+    void getAuthHeaders({ 'Content-Type': 'application/json' })
+      .then((headers) =>
+        fetch('/api/commercial/opportunities', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(record),
+        })
+      )
+      .catch(() => {});
+  }
 
   return record;
 }
 
 export async function syncCommercialOpportunitiesFromBackend(): Promise<CommercialOpportunityRecord[]> {
   const local = readCommercialOpportunities();
+  if (!auth.currentUser) return local;
   try {
-    const res = await fetch('/api/commercial/opportunities');
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/commercial/opportunities', { headers });
     if (!res.ok) return local;
     const data = await res.json();
     const remote: CommercialOpportunityRecord[] = Array.isArray(data?.opportunities)

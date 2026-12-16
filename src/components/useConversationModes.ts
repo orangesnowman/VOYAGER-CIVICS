@@ -1,16 +1,18 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { ConversationMode } from './ConversationModes';
 import { ConversationEvent } from './LiveAgentTypes';
+import { loadUserPreferences, saveUserPreferences } from '../services/userPreferencesService';
 
-export function useConversationModes(initialMode: ConversationMode = 'ADAPTIVE') {
-  const [activeMode, setActiveModeState] = useState<ConversationMode>(initialMode);
+export function useConversationModes(initialMode?: ConversationMode) {
+  const [activeMode, setActiveModeState] = useState<ConversationMode>(
+    () => initialMode ?? loadUserPreferences().activeMode
+  );
   const [isTransitionLocked, setIsTransitionLocked] = useState(false);
   const modeLockTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Computed derived properties for UI compatibility
   const isBilingualMode = activeMode === 'BILINGUAL';
   const isTranslateMode = activeMode === 'LIVE_TRANSLATOR';
-  const isListenOnly = activeMode === 'LISTEN_ONLY';
   const isSpanishOnlyMode = activeMode === 'SPANISH';
   const isEnglishOnlyMode = activeMode === 'AMERICAN_ENGLISH';
   const isAdaptiveMode = activeMode === 'ADAPTIVE';
@@ -32,12 +34,10 @@ export function useConversationModes(initialMode: ConversationMode = 'ADAPTIVE')
   /**
    * Safely switches the active conversation mode.
    * Handles transition locks, mutual exclusion validation, and dispatches structured events.
-   * Returns the structured ConversationEvent if transition succeeded, or null if ignored/locked.
+   * Respects UI Language Sovereignty (Article 1 §1.7): does not autonomously mutate UI language.
    */
-  const switchMode = useCallback((newMode: ConversationMode, selectedLang: 'EN' | 'ES', onLangChange?: (lang: 'EN' | 'ES') => void): ConversationEvent | null => {
-    // 1. Transition Validation
+  const switchMode = useCallback((newMode: ConversationMode, _selectedLang: 'EN' | 'ES', _onLangChange?: (lang: 'EN' | 'ES') => void): ConversationEvent | null => {
     if (newMode === activeModeRef.current) {
-      console.log(`[Mode Switch] Already in mode: ${newMode}. Transition ignored.`);
       return null;
     }
 
@@ -48,25 +48,14 @@ export function useConversationModes(initialMode: ConversationMode = 'ADAPTIVE')
 
     const previousMode = activeModeRef.current;
 
-    // 2. Temporarily lock transitions to prevent rapid-fire clicking/switching issues
     setIsTransitionLocked(true);
     modeLockTimeoutRef.current = setTimeout(() => {
       setIsTransitionLocked(false);
-    }, 800); // 800ms cool-down period
+    }, 800);
 
-    // 3. State update
     setActiveModeState(newMode);
+    saveUserPreferences({ activeMode: newMode });
 
-    // 4. Apply Language Selection Rules
-    if (newMode === 'AMERICAN_ENGLISH' && selectedLang !== 'EN') {
-      if (onLangChange) onLangChange('EN');
-    } else if (newMode === 'SPANISH' && selectedLang !== 'ES') {
-      if (onLangChange) onLangChange('ES');
-    } else if (newMode === 'BILINGUAL' && selectedLang !== 'ES') {
-      if (onLangChange) onLangChange('ES');
-    }
-
-    // 5. Generate and dispatch a structured typed mode-change event
     const sessionId = `session_${Date.now()}`;
     const modeChangeEvent: ConversationEvent = {
       type: 'MODE_CHANGE',
@@ -80,7 +69,6 @@ export function useConversationModes(initialMode: ConversationMode = 'ADAPTIVE')
       }
     };
 
-    console.log("Dispatched Mode-Change Event:", modeChangeEvent);
     return modeChangeEvent;
   }, [isTransitionLocked]);
 
@@ -89,7 +77,7 @@ export function useConversationModes(initialMode: ConversationMode = 'ADAPTIVE')
     if (val) {
       switchMode('BILINGUAL', 'ES');
     } else if (activeModeRef.current === 'BILINGUAL') {
-      switchMode('AMERICAN_ENGLISH', 'EN'); // Fallback default
+      switchMode('ADAPTIVE', 'ES');
     }
   }, [switchMode]);
 
@@ -97,15 +85,7 @@ export function useConversationModes(initialMode: ConversationMode = 'ADAPTIVE')
     if (val) {
       switchMode('LIVE_TRANSLATOR', 'ES');
     } else if (activeModeRef.current === 'LIVE_TRANSLATOR') {
-      switchMode('AMERICAN_ENGLISH', 'EN'); // Fallback default
-    }
-  }, [switchMode]);
-
-  const setIsListenOnly = useCallback((val: boolean) => {
-    if (val) {
-      switchMode('LISTEN_ONLY', 'ES');
-    } else if (activeModeRef.current === 'LISTEN_ONLY') {
-      switchMode('AMERICAN_ENGLISH', 'EN'); // Fallback default
+      switchMode('ADAPTIVE', 'ES');
     }
   }, [switchMode]);
 
@@ -113,7 +93,7 @@ export function useConversationModes(initialMode: ConversationMode = 'ADAPTIVE')
     if (val) {
       switchMode('SPANISH', 'ES');
     } else if (activeModeRef.current === 'SPANISH') {
-      switchMode('AMERICAN_ENGLISH', 'EN'); // Fallback default
+      switchMode('ADAPTIVE', 'ES');
     }
   }, [switchMode]);
 
@@ -121,7 +101,7 @@ export function useConversationModes(initialMode: ConversationMode = 'ADAPTIVE')
     if (val) {
       switchMode('AMERICAN_ENGLISH', 'EN');
     } else if (activeModeRef.current === 'AMERICAN_ENGLISH') {
-      switchMode('BILINGUAL', 'ES'); // Fallback default
+      switchMode('ADAPTIVE', 'EN');
     }
   }, [switchMode]);
 
@@ -141,14 +121,12 @@ export function useConversationModes(initialMode: ConversationMode = 'ADAPTIVE')
     // UI/Session Compatibility Fields
     isBilingualMode,
     isTranslateMode,
-    isListenOnly,
     isSpanishOnlyMode,
     isEnglishOnlyMode,
     isAdaptiveMode,
 
     setIsBilingualMode,
     setIsTranslateMode,
-    setIsListenOnly,
     setIsSpanishOnlyMode,
     setIsEnglishOnlyMode,
     setIsAdaptiveMode

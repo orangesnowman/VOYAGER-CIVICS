@@ -13,10 +13,10 @@ export const StudentProfileGuillocheBg: React.FC = () => {
       aria-hidden="true"
       className="absolute inset-0 pointer-events-none select-none overflow-hidden z-0 bg-white"
     >
-      {/* Close-Up Vintage Steel-Plate Engraved Statue of Liberty Bust — Bleeding Off Far Right Edge (10% lighter) */}
+      {/* Close-Up Vintage Steel-Plate Engraved Statue of Liberty Bust — Reduced 10% & Aligned Flush to Bottom-Right Corner */}
       <div
         data-testid="profile-statue-watermark"
-        className="hidden lg:flex absolute right-[-54px] sm:right-[-64px] md:right-[-74px] top-1 bottom-[50px] w-[205px] sm:w-[255px] md:w-[285px] items-center justify-end pointer-events-none select-none opacity-[0.34]"
+        className="hidden lg:flex absolute right-[-49px] sm:right-[-58px] md:right-[-67px] bottom-[45px] h-[calc(90%_-_49px)] w-[185px] sm:w-[230px] md:w-[257px] items-end justify-end pointer-events-none select-none opacity-[0.34]"
         style={{
           WebkitMaskImage:
             'linear-gradient(to right, transparent 0%, black 22%, black 100%)',
@@ -29,7 +29,7 @@ export const StudentProfileGuillocheBg: React.FC = () => {
           alt=""
           referrerPolicy="no-referrer"
           draggable={false}
-          className="w-full h-full object-contain object-right mix-blend-multiply grayscale brightness-[1.06] contrast-[1.08]"
+          className="w-full h-full object-contain object-right-bottom mix-blend-multiply grayscale brightness-[1.06] contrast-[1.08]"
         />
       </div>
     </div>

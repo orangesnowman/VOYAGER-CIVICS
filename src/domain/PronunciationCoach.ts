@@ -23,13 +23,14 @@ export class PronunciationCoach {
   }
 
   /**
-   * Generates a structured PronunciationFeedbackEvent from a newly detected accent pattern suggestion.
+   * Generates a structured PronunciationFeedbackEvent from a coaching clarity observation.
+   * Article 2.4: Never equate accent differences with errors or claim acoustic scoring without supporting evidence.
    */
   static createFeedbackEvent(coachingSuggestion: string): PronunciationFeedbackEvent {
     const eventId = `pron_ev_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
     let phraseSpoken = "Practice phrase";
-    let detectedIssue = "Accent pattern";
-    let correctedPronunciation = "Corrected stress/sounds";
+    let detectedIssue = "Intelligibility / clarity focus (provisional transcript note)";
+    let correctedPronunciation = "Suggested clear articulation";
 
     // Attempt to extract quoted phrase
     const quotesMatch = coachingSuggestion.match(/['"]([^'"]+)['"]/);
@@ -38,7 +39,7 @@ export class PronunciationCoach {
     }
 
     if (coachingSuggestion.toLowerCase().includes("instead of") || coachingSuggestion.toLowerCase().includes("not")) {
-      detectedIssue = "Vowel/consonant stress or placement";
+      detectedIssue = "Vowel/consonant clarity for intelligibility (provisional)";
     }
 
     return {
@@ -47,7 +48,8 @@ export class PronunciationCoach {
       detectedIssue,
       correctedPronunciation,
       coachingSuggestion,
-      confidence: 0.95,
+      // Provisional transcript-observation confidence only; NOT an acoustic sensor score (Article 2.4)
+      confidence: 0.65,
       timestamp: Date.now(),
       sessionId: `session_${Date.now()}`
     };

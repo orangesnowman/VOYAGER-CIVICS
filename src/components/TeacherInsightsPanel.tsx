@@ -18,7 +18,7 @@ import {
   Clock,
   CheckCircle2
 } from 'lucide-react';
-import { auth, ADMIN_CREDENTIALS } from '../services/firebaseAuth';
+import { auth, getCachedServerAuthContext, subscribeServerAuthContext, ServerAuthContext } from '../services/firebaseAuth';
 import { 
   StudentSummary, 
   HomeworkItem, 
@@ -80,6 +80,7 @@ export const TeacherInsightsPanel: React.FC<TeacherInsightsPanelProps> = ({
   scores
 }) => {
   const [currentUser, setCurrentUser] = useState<any>(auth.currentUser);
+  const [serverAuth, setServerAuth] = useState<ServerAuthContext | null>(() => getCachedServerAuthContext());
   const [portalView, setPortalView] = useState<'students' | 'proposals' | 'commercial' | 'tiempo' | 'student_private'>('students');
   const [leadTeacher, setLeadTeacher] = useState<TeacherProfileConfig>(() => getTeacherProfileById(ALEJANDRA_TEACHER_ID));
   const [privateRequests, setPrivateRequests] = useState<PrivateLessonRequest[]>(() => getPrivateLessonRequests());
@@ -103,9 +104,28 @@ export const TeacherInsightsPanel: React.FC<TeacherInsightsPanelProps> = ({
     const flu = student.scores?.naturalness ?? 74;
     const conf = student.scores?.confidence ?? 68;
 
-    const reportPrompt = `[INSTRUCCIÓN DE SISTEMA MANDATORIA: INFORME ORAL PARA PROFESOR]
+    const reportPrompt = selectedLang === 'EN'
+      ? `[MANDATORY SYSTEM INSTRUCTION: TEACHER ORAL BRIEFING]
+The instructor has requested an oral briefing for student ${studentName}.
+Speak aloud in your natural Voyager voice (Puck) to deliver a clear, concise, professional briefing (20–30 seconds) in English covering the student's current standing and performance.
+
+STUDENT DATA FOR INSTRUCTOR:
+- Student: ${studentName}
+- CEFR Level: ${level}
+- Learning Goal: ${goal}
+- Pronunciation Metric: ${pron}%
+- Grammar Metric: ${gram}%
+- Fluency Metric: ${flu}%
+- Confidence Metric: ${conf}%
+
+STRICT TEACHER BRIEFING RULES:
+1. NO ENGLISH TEACHING DRILLS: This channel is strictly for briefing the instructor on student progress—do not run student exercises here.
+2. CONSTRUCTIVE SPOKEN METRICS: Verbally summarize strengths (e.g., pronunciation at ${pron}%) and areas for improvement (e.g., confidence at ${conf}% or fluency at ${flu}%).
+3. ACTIONABLE PEDAGOGICAL RECOMMENDATION: Recommend one clear focus area for the student's next lessons.
+4. HISTORICAL DATA HONESTY: If multi-month historical data is unavailable, explicitly inform the instructor that these figures represent a baseline starting point and additional sessions are needed for longitudinal trends.`
+      : `[INSTRUCCIÓN DE SISTEMA MANDATORIA: INFORME ORAL PARA PROFESOR]
 El docente ha solicitado el informe del estudiante ${studentName}.
-Habla en voz alta con tu voz natural de Voyager para darle al profesor un resumen oral muy corto, claro y profesional (de 20 a 30 segundos) en español sobre el estado y rendimiento de este estudiante.
+Habla en voz alta con tu voz natural de Voyager (Puck) para darle al profesor un resumen oral claro, conciso y profesional (de 20 a 30 segundos) en español sobre el estado y rendimiento de este estudiante.
 
 INFORMACIÓN DEL ESTUDIANTE PARA EL PROFESOR:
 - Estudiante: ${studentName}
@@ -116,10 +136,10 @@ INFORMACIÓN DEL ESTUDIANTE PARA EL PROFESOR:
 - Métrica Fluidez: ${flu}%
 - Métrica Confianza: ${conf}%
 
-REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
-1. PROHIBIDO DAR CLASES O ENSEÑAR INGLÉS: Este espacio es únicamente para explicar el progreso del estudiante según sus datos al profesor. Queda estrictamente prohibido dar lecciones o prácticas de inglés aquí.
-2. RESUMEN CLARO DE PROGRESO: Explica si el alumno está al día o si se está quedando atrás en alguna métrica concreta (por ejemplo, buena pronunciación del ${pron}%, pero área de oportunidad en confianza del ${conf}% o fluidez del ${flu}%).
-3. RECOMENDACIÓN PEDAGÓGICA SOBRE DATOS: Proporciona una recomendación pedagógica concisa sobre en qué área debería enfocarse en sus próximas lecciones.
+REGLAS ESTRICTAS DE RESUMEN PARA DOCENTES:
+1. PROHIBIDO DAR CLASES O ENSEÑAR INGLÉS: Este espacio es únicamente para explicar el progreso del estudiante según sus datos al profesor.
+2. RESUMEN CONSTRUCTIVO VERBAL: Explica fortalezas (por ejemplo, pronunciación del ${pron}%) y áreas de oportunidad concretas (como confianza del ${conf}% o fluidez del ${flu}%).
+3. RECOMENDACIÓN PEDAGÓGICA SOBRE DATOS: Proporciona una recomendación pedagógica concisa sobre en qué área enfocarse en sus próximas lecciones.
 4. HONESTIDAD TOTAL SOBRE PROGRESO HISTÓRICO: Si no hay un historial acumulado de varios meses de este estudiante, acláralo explícitamente al profesor explicando que estos datos corresponden a su punto de partida base y que requerirá más sesiones acumuladas para evaluar tendencias históricas.`;
 
     if (typeof onAskVoyager === 'function') {
@@ -167,7 +187,13 @@ REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
     const unsubscribe = auth.onAuthStateChanged((user) => {
       setCurrentUser(user);
     });
-    return () => unsubscribe();
+    const unsubServerAuth = subscribeServerAuthContext((ctx) => {
+      setServerAuth(ctx);
+    });
+    return () => {
+      unsubscribe();
+      unsubServerAuth();
+    };
   }, []);
 
   useEffect(() => {
@@ -308,7 +334,7 @@ REGLAS STRICTAS E INQUEBRANTABLES DE RESUMEN PARA DOCENTES:
     return matchesSearch && matchesLevel;
   });
 
-  const isTeacherAdmin = currentUser?.email?.toLowerCase() === ADMIN_CREDENTIALS.email;
+  const isTeacherAdmin = Boolean(currentUser && serverAuth?.authenticated && serverAuth.isAdmin);
 
   const pendingPrivateRequestsCount = privateRequests.filter(
     (r) =>

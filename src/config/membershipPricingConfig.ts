@@ -223,9 +223,10 @@ export const MEMBERSHIP_ADMIN_PRICING_CONFIG: MembershipAdminPricingConfig = {
     maxBonusElectives: 3,
   },
   limits: {
-    voyagerHours: { min: 1, max: 20, step: 1, defaultValue: 4, freeIncluded: 1 },
-    personalizedLessons: { min: 0, max: 12, step: 1, defaultValue: 3, freeIncluded: 0 },
-    groupTeacherHours: { min: 0, max: 8, step: 1, defaultValue: 1, freeIncluded: 0 },
+    // Phase 5 §5.2: Calculator MUST start at $0 (Discover Voyager baseline: 1 free Voyager hr + free diagnostic)
+    voyagerHours: { min: 1, max: 20, step: 1, defaultValue: 1, freeIncluded: 1 },
+    personalizedLessons: { min: 0, max: 12, step: 1, defaultValue: 0, freeIncluded: 0 },
+    groupTeacherHours: { min: 0, max: 8, step: 1, defaultValue: 0, freeIncluded: 0 },
     privateTeacherHours: { min: 0, max: 8, step: 1, defaultValue: 0, freeIncluded: 0 },
   },
   defaultBillingCycle: 'monthly',
@@ -248,6 +249,12 @@ export const DEFAULT_CUSTOM_MEMBERSHIP_SELECTION: CustomMembershipSelection = {
   privateTeacherHours: MEMBERSHIP_ADMIN_PRICING_CONFIG.limits.privateTeacherHours.defaultValue,
   billingCycle: MEMBERSHIP_ADMIN_PRICING_CONFIG.defaultBillingCycle,
   currency: MEMBERSHIP_ADMIN_PRICING_CONFIG.defaultCurrency,
+  authorizedBonuses: { ...EMPTY_AUTHORIZED_BONUSES, bonusElectives: [] },
+};
+
+/** Phase 5 §5.1–5.2 explicit alias for the $0 Discover Voyager starter configuration. */
+export const DISCOVER_VOYAGER_DEFAULT_SELECTION: CustomMembershipSelection = {
+  ...DEFAULT_CUSTOM_MEMBERSHIP_SELECTION,
   authorizedBonuses: { ...EMPTY_AUTHORIZED_BONUSES, bonusElectives: [] },
 };
 

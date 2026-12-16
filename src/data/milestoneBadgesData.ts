@@ -1,5 +1,6 @@
 import { getCompletedFundamentals, VOYAGER_FUNDAMENTALS_LESSONS } from './voyagerFundamentalsData';
 import { CivicsProgressTracker } from '../domain/CivicsProgressTracker';
+import { readUidScopedArrayStorage } from '../services/userIdentityService';
 
 export type BadgeCategory = 'achievement' | 'skill' | 'practice';
 export type BadgeStatus = 'locked' | 'active_goal' | 'earned';
@@ -281,9 +282,8 @@ export function calculatePersonalizedStudentBadges(
   // Weekly practice hours
   let activeWeeklyHours = 0.8;
   try {
-    const rawChats = localStorage.getItem('voyager_saved_chats');
-    if (rawChats) {
-      const parsed = JSON.parse(rawChats);
+    const parsed = readUidScopedArrayStorage('voyager_saved_chats');
+    if (parsed.length > 0) {
       // Roughly 0.25h (15 min) per substantive conversation session
       activeWeeklyHours = Math.min(10, Math.round((parsed.length * 0.3 + 0.8) * 10) / 10);
     }
@@ -292,9 +292,9 @@ export function calculatePersonalizedStudentBadges(
   // Saved conversations count
   let totalConversations = 3;
   try {
-    const rawChats = localStorage.getItem('voyager_saved_chats');
-    if (rawChats) {
-      totalConversations = Math.max(totalConversations, JSON.parse(rawChats).length);
+    const parsed = readUidScopedArrayStorage('voyager_saved_chats');
+    if (parsed.length > 0) {
+      totalConversations = Math.max(totalConversations, parsed.length);
     }
   } catch {}
 

@@ -441,14 +441,8 @@ export const ShoppingPanel: React.FC<ShoppingPanelProps> = ({
                           if (!isConnected) return;
                           if (isPaused) {
                             resume();
-                            if (window.speechSynthesis && window.speechSynthesis.paused) {
-                              window.speechSynthesis.resume();
-                            }
                           } else {
                             pause();
-                            if (window.speechSynthesis && window.speechSynthesis.speaking) {
-                              window.speechSynthesis.pause();
-                            }
                           }
                         }}
                         disabled={!isConnected}

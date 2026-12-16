@@ -47,16 +47,16 @@ const INITIAL_ADMIN_KNOWLEDGE_MESSAGES: Record<'EN' | 'ES', AdminChatMessage[]> 
     {
       id: 'admin_welcome_es',
       sender: 'assistant',
-      text: '¡Hola, Federico! Bienvenido al Canal de Consulta Ejecutiva sobre Administración de USA Voyager. Estoy listo para ayudarte con análisis de ingresos, retención de estudiantes, métricas de docentes, estado del motor Gemini Live y decisiones estratégicas de la plataforma.',
+      text: '¡Hola! Bienvenido al Canal de Consulta Ejecutiva sobre Administración de USA Voyager. Nota de transparencia: las cifras mostradas en este panel corresponden actualmente a **Datos Simulados de Desarrollo** (no a registros financieros o de producción en vivo). Puedo ayudarte a revisar la arquitectura, flujos y diagnósticos indicando siempre qué datos reales aún no están conectados.',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       category: 'general',
       dataCard: {
-        title: '📊 ESTADO GENERAL DE LA PLATAFORMA',
+        title: '📊 RESUMEN DE MÉTRICAS (DATOS SIMULADOS DE DESARROLLO)',
         metrics: [
-          { label: 'Ingresos Totales', value: '$18,440 USD', trend: '+18% este mes' },
-          { label: 'Estudiantes Activos', value: '1,248 Alumnos', trend: '73.4% Dominio Cívica' },
-          { label: 'Citas La Profe ($29)', value: '38% Conversión', trend: '2 Pendientes' },
-          { label: 'Gemini Live (Puck)', value: '99.8% Uptime', trend: '~320ms Latencia' }
+          { label: 'Ingresos (Simulado)', value: '$18,440 USD', trend: 'Demo Dev' },
+          { label: 'Estudiantes (Simulado)', value: '1,248 Alumnos', trend: 'Demo Dev' },
+          { label: 'Citas La Profe (Simulado)', value: '38% Conv.', trend: 'Demo Dev' },
+          { label: 'Gemini Live (Puck)', value: 'Activo', trend: 'Proxy Servidor' }
         ]
       }
     }
@@ -65,16 +65,16 @@ const INITIAL_ADMIN_KNOWLEDGE_MESSAGES: Record<'EN' | 'ES', AdminChatMessage[]> 
     {
       id: 'admin_welcome_en',
       sender: 'assistant',
-      text: 'Hello, Federico! Welcome to the USA Voyager Executive Admin Intelligence Chat. I am ready to assist you with revenue breakdowns, student retention, teacher analytics, Gemini Live API system status, and platform business strategy.',
+      text: 'Hello! Welcome to the USA Voyager Executive Admin Intelligence Chat. Transparency notice: the metrics displayed in this panel are currently **Development / Simulated Data** (not verified live production records). I can assist you with architecture, diagnostics, and planning while always distinguishing simulated figures from live database telemetry.',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       category: 'general',
       dataCard: {
-        title: '📊 PLATFORM EXECUTIVE METRICS SUMMARY',
+        title: '📊 PLATFORM METRICS SUMMARY (DEVELOPMENT / SIMULATED DATA)',
         metrics: [
-          { label: 'Total Revenue', value: '$18,440 USD', trend: '+18% MoM' },
-          { label: 'Active Students', value: '1,248 Learners', trend: '73.4% Civics Mastery' },
-          { label: 'La Profe Diagnostics ($29)', value: '38% Conversion', trend: '2 Pending Slots' },
-          { label: 'Gemini Live (Puck)', value: '99.8% Uptime', trend: '~320ms Latency' }
+          { label: 'Revenue (Simulated)', value: '$18,440 USD', trend: 'Dev Sample' },
+          { label: 'Students (Simulated)', value: '1,248 Learners', trend: 'Dev Sample' },
+          { label: 'La Profe (Simulated)', value: '38% Conv.', trend: 'Dev Sample' },
+          { label: 'Gemini Live (Puck)', value: 'Active', trend: 'Server Proxy' }
         ]
       }
     }
@@ -388,17 +388,17 @@ function generateAdminKnowledgeResponse(query: string, lang: 'EN' | 'ES', roleSi
       id: `admin_ans_${Date.now()}`,
       sender: 'assistant',
       text: isEn
-        ? `📈 **REVENUE & FINANCIAL ECONOMICS REPORT:**\n\nTotal Monthly Revenue currently stands at **$18,440 USD** across 1,248 active subscribers. The dominant regional contributor is the **USA Hispanic Community (42% / $7,749 USD)**, followed by **Mexico (24% / $4,428 USD)** and **Colombia (18% / $3,321 USD)**.\n\n• Average Revenue Per User (ARPU): **$14.77 USD/mo**\n• Conversion Rate from Free Visitor to Paid Tier: **22.4%**\n• Recommended Next Step: Expand local marketing campaigns targeting USCIS applicants in Florida, Texas, and California.`
-        : `📈 **INFORME DE INGRESOS Y ECONOMÍA FINANCIERA:**\n\nEl ingreso mensual total asciende actualmente a **$18,440 USD** distribuidos entre 1,248 suscriptores activos. El mercado dominante es la **Comunidad Hispana en EEUU (42% / $7,749 USD)**, seguida por **México (24% / $4,428 USD)** y **Colombia (18% / $3,321 USD)**.\n\n• Ingreso Promedio por Usuario (ARPU): **$14.77 USD/mes**\n• Tasa de Conversión de Visitante Gratuito a Plan de Pago: **22.4%**\n• Recomendación Estratégica: Intensificar campañas digitales dirigidas a aspirantes a la ciudadanía de USCIS en Florida, Texas y California.`,
+        ? `📈 **REVENUE & ECONOMICS SAMPLE (DEVELOPMENT / SIMULATED DATA):**\n\nLive billing telemetry is not connected to this panel yet. The figures below are **simulated development placeholders** for UI preview only:\n\n• Simulated Monthly Revenue: **$18,440 USD** across 1,248 sample subscribers\n• Simulated ARPU: **$14.77 USD/mo** | Simulated Conversion: **22.4%**\n• Next Operational Step: Connect live Stripe & Firestore aggregation endpoints before making financial decisions.`
+        : `📈 **MUESTRA DE INGRESOS Y ECONOMÍA (DATOS SIMULADOS DE DESARROLLO):**\n\nLa telemetría financiera en vivo aún no está conectada a este panel. Las cifras siguientes son **datos simulados de desarrollo** únicamente para vista previa:\n\n• Ingreso Mensual Simulado: **$18,440 USD** en 1,248 suscriptores de muestra\n• ARPU Simulado: **$14.77 USD/mes** | Conversión Simulada: **22.4%**\n• Siguiente Paso Operativo: Conectar agregaciones reales de Stripe y Firestore antes de tomar decisiones financieras.`,
       timestamp: nowStr,
       category: 'finance',
       dataCard: {
-        title: isEn ? 'GEOGRAPHIC REVENUE BREAKDOWN' : 'DESGLOSE DE INGRESOS REGIONALES',
+        title: isEn ? 'GEOGRAPHIC REVENUE SAMPLE (SIMULATED DATA)' : 'MUESTRA REGIONAL DE INGRESOS (DATOS SIMULADOS)',
         metrics: [
-          { label: 'EEUU (42%)', value: '$7,749 USD', trend: 'Dominante' },
-          { label: 'México (24%)', value: '$4,428 USD', trend: '+14% MoM' },
-          { label: 'Colombia (18%)', value: '$3,321 USD', trend: '+22% MoM' },
-          { label: 'Costa Rica (9%)', value: '$1,660 USD', trend: 'Estable' }
+          { label: 'EEUU (Simulado)', value: '$7,749 USD', trend: 'Demo Dev' },
+          { label: 'México (Simulado)', value: '$4,428 USD', trend: 'Demo Dev' },
+          { label: 'Colombia (Simulado)', value: '$3,321 USD', trend: 'Demo Dev' },
+          { label: 'Costa Rica (Simulado)', value: '$1,660 USD', trend: 'Demo Dev' }
         ]
       }
     };
@@ -410,17 +410,17 @@ function generateAdminKnowledgeResponse(query: string, lang: 'EN' | 'ES', roleSi
       id: `admin_ans_${Date.now()}`,
       sender: 'assistant',
       text: isEn
-        ? `🎓 **STUDENT ACADEMIC & CIVICS 128 DIAGNOSTIC:**\n\nOut of **1,248 active learners**, student mastery across the 128 USCIS Civics Questions averages **73.4% (94 questions mastered)**. The average active learning streak is **14 days**.\n\n• Top Performing Category: *System of Government* (84% correct)\n• Category Requiring Review: *American History 1800s & Recent History* (58% correct)\n• Active Study Mode Preference: 64% Audio Practice with Voyager Voice (Puck), 36% Text Cards.`
-        : `🎓 **DIAGNÓSTICO ACADÉMICO Y CÍVICA 128 DE ESTUDIANTES:**\n\nDe un total de **1,248 alumnos activos**, el dominio promedio en las 128 Preguntas Cívicas de USCIS es del **73.4% (94 preguntas dominadas)**. La racha promedio de estudio activo es de **14 días consecutivos**.\n\n• Categoría con Mayor Puntaje: *Sistema de Gobierno* (84% de aciertos)\n• Categoría que Requiere Refuerzo: *Historia Americana Siglo XIX y Reciente* (58% de aciertos)\n• Modalidad de Estudio Preferida: 64% Práctica por Voz con Voyager (Puck), 36% Tarjetas de Texto.`,
+        ? `🎓 **STUDENT & CIVICS SAMPLE (DEVELOPMENT / SIMULATED DATA):**\n\nLive cross-student Firestore aggregation is not wired to this chat widget yet. Values shown below are **simulated development placeholders**:\n\n• Simulated Cohort: **1,248 sample learners**, **73.4%** Civics mastery, **14-day** sample streak\n• Real Data Requirement: Enable live Firestore admin analytics queries (requires GCP IAM datastore access) to inspect real cohort retention.`
+        : `🎓 **MUESTRA DE ESTUDIANTES Y CÍVICA (DATOS SIMULADOS DE DESARROLLO):**\n\nLa agregación en vivo de cohortes en Firestore aún no está conectada a este chat. Los valores siguientes son **datos simulados de desarrollo**:\n\n• Cohorte Simulada: **1,248 alumnos de muestra**, **73.4%** dominio cívico, racha de **14 días**\n• Requisito de Datos Reales: Habilitar consultas analíticas reales en Firestore (requiere permiso IAM de datastore en GCP) para medir retención real.`,
       timestamp: nowStr,
       category: 'students',
       dataCard: {
-        title: isEn ? 'STUDENT RETENTION & CIVICS MASTERY' : 'RETENCIÓN Y DOMINIO DE CÍVICA 128',
+        title: isEn ? 'STUDENT RETENTION SAMPLE (SIMULATED DATA)' : 'MUESTRA DE RETENCIÓN (DATOS SIMULADOS)',
         metrics: [
-          { label: 'Alumnos Activos', value: '1,248', trend: 'Base Completa' },
-          { label: 'Dominio Cívica', value: '73.4%', trend: '94/128 Preguntas' },
-          { label: 'Racha Promedio', value: '14 Días', trend: 'Estudiantes Fieles' },
-          { label: 'Voz vs Texto', value: '64% / 36%', trend: 'Preferencia Voz' }
+          { label: 'Alumnos (Simulado)', value: '1,248', trend: 'Demo Dev' },
+          { label: 'Cívica (Simulado)', value: '73.4%', trend: 'Demo Dev' },
+          { label: 'Racha (Simulado)', value: '14 Días', trend: 'Demo Dev' },
+          { label: 'Voz vs Texto', value: '64% / 36%', trend: 'Demo Dev' }
         ]
       }
     };
@@ -432,17 +432,17 @@ function generateAdminKnowledgeResponse(query: string, lang: 'EN' | 'ES', roleSi
       id: `admin_ans_${Date.now()}`,
       sender: 'assistant',
       text: isEn
-        ? `👩‍🏫 **TEACHER MODULE & $29 DIAGNOSTIC PERFORMANCE:**\n\nThe **1-on-1 Diagnostic Booking ($29 USD)** acts as our primary high-touch conversion funnel. Current diagnostics show a **38% conversion rate** from the initial $29 diagnostic session into the **$199/mo Teacher VIP Subscription**.\n\n• Active Diagnostic Requests: 2 pending slots scheduled\n• Primary Phonetic Challenge Identifiers: /v/ vs /b/ articulation and vowel duration in USCIS interview phrases\n• Voice Persona Assignment: Puck (Gemini Live API) configured with clear American English pronunciation.`
-        : `👩‍🏫 **RENDIMIENTO DEL MÓDULO DOCENTE Y CITAS $29:**\n\nLa **Cita Diagnóstica 1-a-1 de $29 USD** funciona como nuestro embudo principal de alta conversión. Las métricas actuales muestran una **tasa de conversión del 38%** desde la cita inicial de $29 hacia la **Suscripción VIP de Profesor de $199/mes**.\n\n• Solicitudes Diagnósticas Activas: 2 citas agendadas pendientes\n• Desafíos Fonéticos Principales: Articulación /v/ vs /b/ y longitud vocálica en frases clave de la entrevista de USCIS\n• Asignación de Voz: Puck (Gemini Live API) configurado con dicción y cadencia nativa americana.`,
+        ? `👩‍🏫 **TEACHER MODULE SAMPLE (DEVELOPMENT / SIMULATED DATA):**\n\nLive CRM conversion tracking is not yet wired here. The figures below are **simulated development placeholders**:\n\n• Simulated $29 Diagnostic → VIP Conversion: **38%** (2 sample pending slots)\n• Voice Architecture: Exclusive Gemini Live **Puck** voice persona (no browser TTS).`
+        : `👩‍🏫 **MUESTRA DEL MÓDULO DOCENTE (DATOS SIMULADOS DE DESARROLLO):**\n\nEl seguimiento de conversión CRM en vivo aún no está conectado aquí. Las cifras siguientes son **datos simulados de desarrollo**:\n\n• Conversión Simulada de Cita $29 a VIP: **38%** (2 citas de muestra)\n• Arquitectura de Voz: Persona exclusiva **Puck** en Gemini Live (sin TTS de navegador).`,
       timestamp: nowStr,
       category: 'teachers',
       dataCard: {
-        title: isEn ? 'LA PROFE DIAGNOSTICS & VIP CONVERSION' : 'DIAGNÓSTICOS LA PROFE Y CONVERSIÓN VIP',
+        title: isEn ? 'TEACHER DIAGNOSTICS SAMPLE (SIMULATED DATA)' : 'MUESTRA DOCENTE (DATOS SIMULADOS)',
         metrics: [
-          { label: 'Precio Cita', value: '$29 USD', trend: 'Sesión 1-a-1' },
-          { label: 'Conversión VIP', value: '38%', trend: 'A Plan $199/mes' },
-          { label: 'Citas Pendientes', value: '2 Slots', trend: 'Pago Confirmado' },
-          { label: 'Voz Docente', value: 'Puck Live', trend: 'Acento Nativo' }
+          { label: 'Precio Ref.', value: '$29 USD', trend: 'Demo Dev' },
+          { label: 'Conv. (Simulada)', value: '38%', trend: 'Demo Dev' },
+          { label: 'Citas (Simuladas)', value: '2 Slots', trend: 'Demo Dev' },
+          { label: 'Voz Voyager', value: 'Puck Live', trend: 'Configurado' }
         ]
       }
     };
@@ -454,17 +454,17 @@ function generateAdminKnowledgeResponse(query: string, lang: 'EN' | 'ES', roleSi
       id: `admin_ans_${Date.now()}`,
       sender: 'assistant',
       text: isEn
-        ? `⚡ **AI SYSTEM ARCHITECTURE & GEMINI LIVE PARAMETERS:**\n\nUSA Voyager operates a full-stack real-time architecture utilizing the **@google/genai TypeScript SDK** with full server-side API proxy protection.\n\n• Primary Voice Persona: **Puck** (Male Gemini Live Audio Model)\n• WebSockets / Live API Latency: **~320ms average response time**\n• Database Persistence: Google Cloud Firestore (\`ai-studio-voyagervoiceagen-69901a8c-3a3c-4b6a-9ddc-8e4c40cca951\`)\n• Security Rules: Role-Based Access Control (RBAC) enforcing document isolation per user UID.`
-        : `⚡ **ARQUITECTURA DEL SISTEMA IA Y PARÁMETROS GEMINI LIVE:**\n\nUSA Voyager opera una arquitectura de pila completa en tiempo real utilizando el **SDK @google/genai en TypeScript** con protección de proxy en el servidor.\n\n• Persona de Voz Principal: **Puck** (Modelo Gemini Live de Audio Masculino)\n• Latencia de WebSockets / Live API: **~320ms promedio**\n• Base de Datos Persistente: Google Cloud Firestore (\`ai-studio-voyagervoiceagen-69901a8c-3a3c-4b6a-9ddc-8e4c40cca951\`)\n• Reglas de Seguridad: Control de Acceso Basado en Roles (RBAC) con aislamiento de documentos por UID de usuario.`,
+        ? `⚡ **AI SYSTEM ARCHITECTURE STATUS:**\n\n• SDK & Proxy: **@google/genai** via authenticated server-side WebSocket proxy (\`/api/live\`)\n• Exclusive Voice Persona: **Puck** (Gemini Live; browser TTS prohibited)\n• Constitutional Policy Engine: Centralized 6-tier Article 1 compiler (\`src/constitution/\`) enforcing server-side domain & commercial separation\n• Latency Telemetry: Live end-to-end audio latency requires real microphone/audio testing and is not fabricated here.`
+        : `⚡ **ESTADO DE ARQUITECTURA DE IA:**\n\n• SDK y Proxy: **@google/genai** mediante proxy WebSocket autenticado en servidor (\`/api/live\`)\n• Voz Exclusiva: **Puck** (Gemini Live; TTS del navegador prohibido)\n• Motor Constitucional: Compilador centralizado de 6 niveles del Artículo 1 (\`src/constitution/\`) con separación comercial verificada en servidor\n• Telemetría de Latencia: La latencia real de audio requiere pruebas empíricas con micrófono en vivo y no se inventa aquí.`,
       timestamp: nowStr,
       category: 'ai_system',
       dataCard: {
-        title: isEn ? 'VOICE ENGINE & FIRESTORE STATUS' : 'ESTADO DEL MOTOR DE VOZ Y FIRESTORE',
+        title: isEn ? 'VOICE ENGINE & CONSTITUTIONAL STATUS' : 'MOTOR DE VOZ Y ESTADO CONSTITUCIONAL',
         metrics: [
-          { label: 'Modelo de Voz', value: 'Puck (Gemini)', trend: 'Masculino Nativo' },
-          { label: 'Latencia Promedio', value: '~320ms', trend: 'Excelente Tiempo Real' },
-          { label: 'Base de Datos', value: 'Firestore DB', trend: 'Sincronizado' },
-          { label: 'Seguridad', value: 'RBAC Strict', trend: 'Doc Isolation' }
+          { label: 'Voz Exclusiva', value: 'Puck (Live)', trend: 'Sin TTS Navegador' },
+          { label: 'Constitución', value: 'Art. 1 v1.0', trend: 'Activa' },
+          { label: 'Latencia Real', value: 'Pendiente Test', trend: 'Requiere Audio' },
+          { label: 'Seguridad', value: 'Fail-Closed', trend: 'RBAC + Edad' }
         ]
       }
     };
@@ -475,8 +475,8 @@ function generateAdminKnowledgeResponse(query: string, lang: 'EN' | 'ES', roleSi
     id: `admin_ans_${Date.now()}`,
     sender: 'assistant',
     text: isEn
-      ? `🏛️ **EXECUTIVE CONSULTANT ANALYSIS FOR "${query}":**\n\nAs your USA Voyager Business Intelligence AI, I have processed your administrative query. \n\n• Current System Context: Operating in ${roleSim === 'admin' ? 'Full Super Admin Mode' : `Simulated ${roleSim.toUpperCase()} View`}\n• Key Insight: All student progress, diagnostic appointments, and financial transactions are synchronized in real-time with Firestore.\n• Actionable Recommendation: Maintain current focus on Civics 128 question completion rates while leveraging the $29 La Profe diagnostic funnel to drive high-margin VIP tier growth.`
-      : `🏛️ **ANÁLISIS DEL CONSULTOR EJECUTIVO PARA "${query}":**\n\nComo tu IA de Inteligencia de Negocios de USA Voyager, he procesado tu consulta administrativa.\n\n• Contexto del Sistema: Operando en ${roleSim === 'admin' ? 'Modo Super Administrador Completo' : `Vista Simulada de ${roleSim.toUpperCase()}`}\n• Hallazgo Clave: Todo el progreso de los alumnos, citas diagnósticas y transacciones financieras se sincronizan en tiempo real con Firestore.\n• Recomendación Ejecutiva: Mantener el enfoque en la tasa de finalización de Cívica 128 mientras se aprovecha el embudo diagnósticos de $29 con La Profe para impulsar suscripciones VIP de mayor margen.`,
+      ? `🏛️ **ADMIN BRIEFING NOTE FOR "${query}" (DEVELOPMENT / SIMULATED CONTEXT):**\n\n• Active View: ${roleSim === 'admin' ? 'Admin Mode' : `Simulated ${roleSim.toUpperCase()} View`}\n• Data Transparency: This local admin chat widget does not yet query live production Firestore tables or Stripe billing records. Ask about system architecture or connect live backend analytics endpoints to inspect real production metrics.`
+      : `🏛️ **NOTA ADMINISTRATIVA PARA "${query}" (CONTEXTO DE DESARROLLO / SIMULADO):**\n\n• Vista Activa: ${roleSim === 'admin' ? 'Modo Administrador' : `Vista Simulada de ${roleSim.toUpperCase()}`}\n• Transparencia de Datos: Este chat administrativo local aún no consulta tablas reales de Firestore ni registros reales de Stripe en producción. Conecta los endpoints analíticos en vivo para revisar métricas reales.`,
     timestamp: nowStr,
     category: 'general'
   };

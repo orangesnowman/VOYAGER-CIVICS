@@ -3,11 +3,11 @@ import { PronunciationFeedbackEvent, ConversationEvent } from './LiveAgentTypes'
 import { PronunciationCoach } from '../domain/PronunciationCoach';
 import { ConversationMode } from './ConversationModes';
 import { LearningProfile } from '../domain/LearningProfile';
-import { ConversationMemory } from '../domain/ConversationMemory';
+import { conversationMemory } from '../domain/ConversationMemory';
 
 export function useConversationLearning() {
   const [profile] = useState(() => new LearningProfile());
-  const [memory] = useState(() => new ConversationMemory());
+  const memory = conversationMemory;
 
   const [scores, setScores] = useState(() => profile.getCurrentScores());
   const [learnedWords, setLearnedWords] = useState<string[]>(() => profile.getLearnedWords());

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Volume2 } from 'lucide-react';
-import { auth } from '../services/firebaseAuth';
+import { auth, getCachedServerAuthContext } from '../services/firebaseAuth';
 import { StudentCertificatePreview } from './StudentCertificatePreview';
 import { sanitizeUserProfileNames } from './RoadmapPanel';
 import {
@@ -38,33 +38,29 @@ export const CertificatesPanel: React.FC<CertificatesPanelProps> = ({
 }) => {
   const resolveCertificateUser = useCallback((): CertificateUserSnapshot => {
     const fbUser = authUser || auth.currentUser;
-    const adminSession =
-      typeof window !== 'undefined' ? localStorage.getItem('voyager_admin_logged_in') : null;
+    const serverAuth = getCachedServerAuthContext();
     const isLoggedIn = Boolean(fbUser);
-    const isBaseAdmin =
-      fbUser?.email?.toLowerCase() === 'theorangesnowman@gmail.com' ||
-      userEmail?.toLowerCase() === 'theorangesnowman@gmail.com' ||
-      adminSession === 'true';
+    const isBaseAdmin = Boolean(isLoggedIn && serverAuth?.authenticated && serverAuth.isAdmin);
 
     const guestFallback: CertificateUserSnapshot = {
       name: selectedLang === 'EN' ? 'Guest Learner' : 'Estudiante Invitado',
       firstName: selectedLang === 'EN' ? 'Guest' : 'Invitado',
       lastName: '',
-      email: 'federico.sandoval@example.com',
+      email: 'guest@usavoyager.com',
       studentId: 'STU-001',
-      plan: 'PRO',
+      plan: 'FREE',
     };
 
     const adminFallback: CertificateUserSnapshot = {
       name: 'Federico Sandoval',
       firstName: 'Federico',
       lastName: 'Sandoval',
-      email: 'theorangesnowman@gmail.com',
+      email: serverAuth?.email || fbUser?.email || '',
       studentId: 'STU-001',
       plan: 'PRO',
     };
 
-    if (!isLoggedIn && adminSession !== 'true') {
+    if (!isLoggedIn) {
       const displayFallback =
         (visitorFullName && visitorFullName.trim()) ||
         (userName && userName.trim() && userName !== 'Estudiante' && userName !== 'Learner' ? userName.trim() : '');

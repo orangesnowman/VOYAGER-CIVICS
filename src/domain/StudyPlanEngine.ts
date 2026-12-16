@@ -7,6 +7,13 @@ import { getStoredLessonAttempts, LessonEvaluationRecord } from './LessonGrading
 import { auth, db } from '../services/firebaseAuth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { withTimeout, isFirestoreQuotaExceeded, handleFirestoreWriteError } from '../services/userProfileService';
+import {
+  adaptStudyPlanWithTeacherProtection,
+  type AdaptiveStudyPlanUpdate,
+  type StudyPlanAdaptationDecision,
+} from '../constitution/phase4EducationalIntelligence';
+import type { PersonalizedActivityItem } from '../constitution/phase3Authority';
+import type { CefrLevel } from '../constitution/types';
 
 export interface StudyPlanActivity {
   id: string;
@@ -34,6 +41,16 @@ export interface PersonalizedStudyPlan {
   recommendedActivities: StudyPlanActivity[];
   vocabularyReviewList: string[];
   phoneticFocusAreas: string[];
+  /** Article 2.2 & 2.5: True when generated before verified diagnostic scores exist. */
+  isProvisional?: boolean;
+  /** Article 2.6: Preserves student choice and self-paced ownership. */
+  preservesStudentChoice?: boolean;
+  /** Phase 4.3: Teacher-assigned activities strictly preserved across dynamic adaptations. */
+  teacherAssignedActivities?: PersonalizedActivityItem[];
+  /** Phase 4.3: Latest adaptive progression decision (ADVANCE | REINFORCE | MAINTAIN_AND_CALIBRATE). */
+  adaptationDecision?: StudyPlanAdaptationDecision;
+  /** Phase 4.3: Non-binding adjustment proposals routed to assigned human teachers. */
+  teacherPlanProposals?: string[];
   generatedAt: string;
   updatedAt: string;
 }
@@ -61,27 +78,43 @@ export class StudyPlanEngine {
     const evaluations = getStoredLessonAttempts();
     const vocabSummary = vocabularyTracker.getProgressSummary();
 
-    // 1. Determine primary focus dimension from actual assessment scores
-    const pron = currentScores?.pronunciation ?? 82;
-    const flu = currentScores?.fluency ?? 74;
-    const voc = currentScores?.vocabulary ?? 86;
-    const gram = currentScores?.grammar ?? 88;
+    // 1. Determine primary focus dimension strictly from observed assessment scores (Article 2.2, 2.5 & Phase 4.1)
+    const observedEntries: Array<{ key: 'PRONUNCIATION' | 'FLUENCY' | 'VOCABULARY' | 'GRAMMAR'; score: number }> = [];
+    if (typeof currentScores?.fluency === 'number' && Number.isFinite(currentScores.fluency)) {
+      observedEntries.push({ key: 'FLUENCY', score: currentScores.fluency });
+    }
+    if (typeof currentScores?.pronunciation === 'number' && Number.isFinite(currentScores.pronunciation)) {
+      observedEntries.push({ key: 'PRONUNCIATION', score: currentScores.pronunciation });
+    }
+    if (typeof currentScores?.vocabulary === 'number' && Number.isFinite(currentScores.vocabulary)) {
+      observedEntries.push({ key: 'VOCABULARY', score: currentScores.vocabulary });
+    }
+    if (typeof currentScores?.grammar === 'number' && Number.isFinite(currentScores.grammar)) {
+      observedEntries.push({ key: 'GRAMMAR', score: currentScores.grammar });
+    }
 
+    const hasObservedScores = observedEntries.length > 0;
     let primaryFocus: 'PRONUNCIATION' | 'FLUENCY' | 'VOCABULARY' | 'GRAMMAR' = 'FLUENCY';
-    const minScore = Math.min(pron, flu, voc, gram);
+    let minScore = 0;
 
-    if (minScore === flu) primaryFocus = 'FLUENCY';
-    else if (minScore === pron) primaryFocus = 'PRONUNCIATION';
-    else if (minScore === voc) primaryFocus = 'VOCABULARY';
-    else primaryFocus = 'GRAMMAR';
+    if (hasObservedScores) {
+      observedEntries.sort((a, b) => a.score - b.score);
+      primaryFocus = observedEntries[0].key;
+      minScore = Math.round(observedEntries[0].score);
+    }
 
-    // 2. Determine Rationale based on CEFR target and focus
+    // 2. Determine Rationale based on CEFR target and focus (clearly marking provisional status if unassessed)
     const goalText = userGoal || (lang === 'EN' ? 'General American English Fluency' : 'Fluidez General en Inglés');
     let rationale = '';
-    if (lang === 'EN') {
-      rationale = `Personalized for target level ${cefrLevel} with focus on ${primaryFocus.toLowerCase()} (${minScore}% baseline) to support your goal: "${goalText}". Self-paced with zero mandatory deadlines.`;
+    if (!hasObservedScores) {
+      rationale =
+        lang === 'EN'
+          ? `Provisional starter plan for CEFR ${cefrLevel} focused on practical ${primaryFocus.toLowerCase()} to support your goal: "${goalText}". Adjusts dynamically once diagnostic evidence is observed; self-paced with full student choice.`
+          : `Plan inicial provisional para nivel MCER ${cefrLevel} enfocado en ${primaryFocus.toLowerCase()} práctico para tu meta: "${goalText}". Se ajustará con evidencia diagnóstica observable; a tu propio ritmo y respetando tus elecciones.`;
+    } else if (lang === 'EN') {
+      rationale = `Personalized for target level ${cefrLevel} with focus on ${primaryFocus.toLowerCase()} (${minScore}% observed) to support your goal: "${goalText}". Self-paced with full student choice and zero mandatory deadlines.`;
     } else {
-      rationale = `Personalizado para el nivel objetivo ${cefrLevel} con enfoque en ${primaryFocus.toLowerCase()} (${minScore}% línea base) para apoyar tu meta: "${goalText}". A tu propio ritmo sin fechas límite forzadas.`;
+      rationale = `Personalizado para el nivel objetivo ${cefrLevel} con enfoque en ${primaryFocus.toLowerCase()} (${minScore}% observado) para apoyar tu meta: "${goalText}". A tu propio ritmo, respetando tus elecciones y sin fechas límite forzadas.`;
     }
 
     // 3. Select 3-4 recommended lessons matching CEFR and focus
@@ -163,6 +196,8 @@ export class StudyPlanEngine {
       recommendedActivities,
       vocabularyReviewList,
       phoneticFocusAreas,
+      isProvisional: !hasObservedScores,
+      preservesStudentChoice: true,
       generatedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -212,6 +247,41 @@ export class StudyPlanEngine {
       plan.updatedAt = new Date().toISOString();
       this.savePlan(plan);
     }
+  }
+
+  /**
+   * Phase 4.3: Dynamically adapts a student's study plan based on demonstrated performance
+   * while strictly protecting teacher-assigned activities and educational objectives.
+   */
+  public adaptPlanFromPerformance(params: {
+    studentId: string;
+    currentCefr: CefrLevel;
+    existingActivities: readonly PersonalizedActivityItem[];
+    recentVerifiedScores: readonly number[];
+    recurringDifficulties: readonly string[];
+    studentInterests: readonly string[];
+  }): AdaptiveStudyPlanUpdate {
+    const update = adaptStudyPlanWithTeacherProtection({
+      currentCefr: params.currentCefr,
+      existingActivities: params.existingActivities,
+      recentVerifiedScores: params.recentVerifiedScores,
+      recurringDifficulties: params.recurringDifficulties,
+      studentInterests: params.studentInterests,
+    });
+
+    const existingPlan = this.loadPlan(params.studentId);
+    if (existingPlan) {
+      existingPlan.targetCefrLevel = update.recommendedTargetCefr;
+      existingPlan.adaptationDecision = update.decision;
+      existingPlan.teacherAssignedActivities = update.preservedTeacherActivities;
+      existingPlan.teacherPlanProposals = update.teacherPlanProposals;
+      existingPlan.rationale = update.rationale;
+      existingPlan.preservesStudentChoice = true;
+      existingPlan.updatedAt = new Date().toISOString();
+      this.savePlan(existingPlan);
+    }
+
+    return update;
   }
 
   public savePlan(plan: PersonalizedStudyPlan): void {

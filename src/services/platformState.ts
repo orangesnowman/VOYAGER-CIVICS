@@ -229,8 +229,8 @@ export const SECTION_REGISTRY: Record<string, SectionMetadata> = {
       ES: 'Conversación en inglés americano y lecciones guiadas con Voyager.'
     },
     welcomeMessage: {
-      EN: "Welcome back! Let's continue practicing English.",
-      ES: '¡Bienvenido de vuelta! Sigamos practicando inglés.'
+      EN: 'Welcome back! What would you like to practice or work on today?',
+      ES: '¡Te doy la bienvenida de nuevo! ¿En qué te gustaría trabajar hoy?'
     },
     isContextualAssistantOnly: false
   },

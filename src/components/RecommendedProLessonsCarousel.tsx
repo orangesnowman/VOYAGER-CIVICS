@@ -102,6 +102,7 @@ interface RecommendedProLessonsCarouselProps {
   onStartLesson?: (lesson: any, assignment?: any) => void;
   onOpenMembershipPlans?: () => void;
   hideHeader?: boolean;
+  isBrandNewOrGuest?: boolean;
   suggestionsTabContent?: React.ReactNode;
   suggestionsCount?: number;
 }
@@ -134,6 +135,7 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
   onStartLesson,
   onOpenMembershipPlans,
   hideHeader = false,
+  isBrandNewOrGuest = false,
   suggestionsTabContent,
   suggestionsCount,
 }) => {
@@ -207,6 +209,15 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
   // LOAD TEACHER ASSIGNMENTS (Unified Data-Provider Architecture)
   // ───────────────────────────────────────────────────────────────────────────
   const loadAssignments = async () => {
+    if (isBrandNewOrGuest) {
+      setAssignmentData({
+        assignments: [],
+        source: 'empty',
+        isDemoMode: false,
+      });
+      setIsAssignmentsLoading(false);
+      return;
+    }
     setIsAssignmentsLoading(true);
     try {
       const studentId = user?.id || user?.uid || 'STU-001';
@@ -259,7 +270,7 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
       window.removeEventListener('voyager_assignments_updated', handleAssignmentsUpdated);
       window.removeEventListener(VOYAGER_ECOSYSTEM_EVENT, handleAssignmentsUpdated);
     };
-  }, [user?.id, user?.uid, user?.email]);
+  }, [isBrandNewOrGuest, user?.id, user?.uid, user?.email]);
 
   // Sync active lessons
   useEffect(() => {
@@ -809,7 +820,9 @@ ${lesson.objective}
     const baseList =
       teacherAssignedItems.length > 0
         ? teacherAssignedItems
-        : DEMO_ASSIGNMENTS.map(mapAssignmentToCatalogItem);
+        : isBrandNewOrGuest
+          ? []
+          : DEMO_ASSIGNMENTS.map(mapAssignmentToCatalogItem);
     const seenCanonical = new Set<string>();
     return baseList.filter((item) => {
       if (isDeletedLegacyDuplicateAssignment(item)) return false;
@@ -858,6 +871,7 @@ ${lesson.objective}
 
   // 3. En proceso (Only lessons that are in progress / to complete, STRICTLY excluding 100% completed)
   const toCompleteItems: CatalogItem[] = (() => {
+    if (isBrandNewOrGuest) return [];
     const list: CatalogItem[] = [];
     const seenIds = new Set<string>();
     const seenImageUrls = new Set<string>();
@@ -916,21 +930,23 @@ ${lesson.objective}
         });
       });
 
-    // 3. Interest-based lessons (strictly NOT completed)
-    interestsItems
-      .filter(item => !isItemFinished(item))
-      .forEach(item => {
-        const imgUrl = resolveCardImage(item.originalLesson?.id || item.id, item.title, item.category);
-        if (!seenIds.has(item.id) && !seenImageUrls.has(imgUrl)) {
-          seenIds.add(item.id);
-          seenImageUrls.add(imgUrl);
-          list.push({
-            ...item,
-            isCompleted: false,
-            progressPercentage: (item.progressPercentage !== undefined && item.progressPercentage < 100) ? item.progressPercentage : 0,
-          });
-        }
-      });
+    // 3. Interest-based lessons (strictly NOT completed; omitted for guests/brand-new students until real activity exists)
+    if (!isBrandNewOrGuest) {
+      interestsItems
+        .filter(item => !isItemFinished(item))
+        .forEach(item => {
+          const imgUrl = resolveCardImage(item.originalLesson?.id || item.id, item.title, item.category);
+          if (!seenIds.has(item.id) && !seenImageUrls.has(imgUrl)) {
+            seenIds.add(item.id);
+            seenImageUrls.add(imgUrl);
+            list.push({
+              ...item,
+              isCompleted: false,
+              progressPercentage: (item.progressPercentage !== undefined && item.progressPercentage < 100) ? item.progressPercentage : 0,
+            });
+          }
+        });
+    }
 
     // Strict guarantee: No item with 100% or isCompleted can ever be in En proceso
     return list.filter(item => !isItemFinished(item));
@@ -938,6 +954,7 @@ ${lesson.objective}
 
   // 4. Completadas (All completed lessons: completed assignments + completed active/interest lessons)
   const completedItems: CatalogItem[] = (() => {
+    if (isBrandNewOrGuest) return [];
     const list: CatalogItem[] = [];
     const seenIds = new Set<string>();
     const seenImageUrls = new Set<string>();
@@ -1218,19 +1235,36 @@ ${lesson.objective}
   const handleItemActionClick = (e: React.MouseEvent, item: CatalogItem) => {
     e.stopPropagation();
     handleStopIntroAudio();
+    const resolvedThumbnail = uniqueCatalogIllustrationMap[item.id] || item.imageUrl;
     if (item.sourceType === 'assignment' && item.originalAssignment) {
       if (typeof onStartLesson === 'function') {
-        onStartLesson(item.originalAssignment, item.originalAssignment);
+        onStartLesson(
+          {
+            ...item.originalAssignment,
+            imageUrl: resolvedThumbnail,
+            progressPercentage: item.progressPercentage ?? item.originalAssignment.progressPercentage,
+          },
+          item.originalAssignment
+        );
       } else {
         handleStartAssignment(item.originalAssignment);
       }
     } else if (item.originalLesson) {
       if (typeof onStartLesson === 'function') {
-        onStartLesson(item.originalLesson);
+        onStartLesson({
+          ...item.originalLesson,
+          imageUrl: resolvedThumbnail,
+          progressPercentage: item.progressPercentage,
+        });
       } else {
         setSelectedLesson(item.originalLesson);
         setSelectedLessonRelevance(item.relevance || null);
       }
+    } else if (typeof onStartLesson === 'function') {
+      onStartLesson({
+        ...item,
+        imageUrl: resolvedThumbnail,
+      });
     }
   };
 
@@ -1700,14 +1734,20 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                   <>
                     <CheckCircle2 className="w-8 h-8 text-neutral-500 mx-auto" />
                     <h4 className="text-[17px] font-bold text-[#1F1A14]">
-                      {activeTab === 'assigned'
+                      {isBrandNewOrGuest
+                        ? (selectedLang === 'EN' ? 'No lessons yet' : 'Aún no hay lecciones')
+                        : activeTab === 'assigned'
                         ? (selectedLang === 'EN' ? 'All caught up!' : '¡Al día con tus asignaciones!')
                         : activeTab === 'to_complete'
                         ? (selectedLang === 'EN' ? 'No tasks pending' : 'No tienes tareas pendientes')
                         : (selectedLang === 'EN' ? 'No completed lessons yet' : 'Aún no tienes lecciones completadas')}
                     </h4>
                     <p className="text-[11pt] font-normal not-italic text-neutral-700 font-sans leading-relaxed max-w-md mx-auto">
-                      {activeTab === 'assigned'
+                      {isBrandNewOrGuest
+                        ? (selectedLang === 'EN'
+                            ? 'Your assigned, in-progress, and completed lessons will appear here once you begin practicing with Voyager or receive teacher assignments.'
+                            : 'Tus lecciones asignadas, en proceso y completadas aparecerán aquí cuando comiences a practicar con Voyager o recibas asignaciones de tu docente.')
+                        : activeTab === 'assigned'
                         ? (selectedLang === 'EN'
                             ? 'You do not have any pending assignments from your teacher. Explore all lessons using the tabs above.'
                             : 'No tienes asignaciones pendientes de tu profesor. Explora todas las lecciones usando las pestañas de arriba.')
@@ -1736,14 +1776,16 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                 className="group flex flex-col justify-between text-left cursor-pointer"
               >
                 <div>
-                  {/* Clean Borderless Square Illustration with Rounded Corners */}
-                  <div
+                  {/* Clean Borderless Square Illustration with Rounded Corners — Click opens lesson directly in CHARLA */}
+                  <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      handlePlayItemAudio(e, item);
+                      handleItemActionClick(e, item);
                     }}
-                    title={selectedLang === 'EN' ? 'Click illustration for Voyager course explanation' : 'Haz clic en la ilustración para escuchar la explicación de Voyager'}
-                    className="relative w-full aspect-square rounded-2xl overflow-hidden cursor-pointer shrink-0"
+                    title={selectedLang === 'EN' ? `Practice ${item.title} in Chat` : `Practicar ${item.title} en Charla`}
+                    aria-label={selectedLang === 'EN' ? `Practice ${item.title} in Chat` : `Practicar ${item.title} en Charla`}
+                    className="relative block w-full aspect-square rounded-2xl overflow-hidden cursor-pointer shrink-0 border-0 p-0 bg-transparent focus:outline-none"
                   >
                     <LessonClassIcon
                       lessonId={item.originalAssignment?.lessonId || item.id}
@@ -1752,7 +1794,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       category={item.category}
                       className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
-                  </div>
+                  </button>
 
                   {/* Mini Progress Bar directly under picture (hidden in Completed section) */}
                   {activeTab !== 'completed' && (

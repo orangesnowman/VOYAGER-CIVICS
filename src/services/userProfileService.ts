@@ -1,6 +1,12 @@
 import { doc, getDoc, setDoc, disableNetwork } from 'firebase/firestore';
 import { User } from 'firebase/auth';
 import { db, auth } from './firebaseAuth';
+import {
+  clearAllUserScopedClientStorage,
+  extractVerifiedNameParts,
+  sanitizeVerifiedName,
+  writeUidScopedStorage,
+} from './userIdentityService';
 
 let isQuotaExceeded = false;
 try {
@@ -78,6 +84,7 @@ export interface UserProfileData {
   avatarUrl?: string;
   avatarType?: string;
   onboardingCompleted?: boolean;
+  welcomeQuestionnaireCompleted?: boolean;
   createdAt?: string;
   updatedAt?: string;
   [key: string]: any;
@@ -85,14 +92,94 @@ export interface UserProfileData {
 
 const LOCAL_STORAGE_KEY = 'voyager_user_account';
 
+const FORBIDDEN_PROFILE_KEYS = new Set([
+  'password',
+  'pass',
+  'isAdmin',
+  'adminId',
+  'cardNumber',
+  'cardCvc',
+  'cvc',
+  'cvv',
+  'securityCode',
+]);
+
 /**
- * Gets cached profile from localStorage
+ * Strips sensitive/privileged fields that must never be persisted client-side
+ * to localStorage or written from client profile payloads.
  */
-export function getLocalProfileCache(): UserProfileData | null {
+export function sanitizeProfileForPersistence<T extends Record<string, any>>(data: T): T {
+  const sanitized: Record<string, any> = {};
+  Object.keys(data || {}).forEach((key) => {
+    if (FORBIDDEN_PROFILE_KEYS.has(key)) return;
+    if (data[key] !== undefined) {
+      sanitized[key] = data[key];
+    }
+  });
+  return sanitized as T;
+}
+
+/**
+ * One-time localStorage hygiene pass: strips legacy plaintext passwords and
+ * untrusted client admin flags without deleting legitimate student/profile records.
+ */
+export function sanitizeLegacySensitiveLocalStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem('voyager_admin_logged_in');
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        let mutated = false;
+        for (const forbiddenKey of FORBIDDEN_PROFILE_KEYS) {
+          if (forbiddenKey in parsed) {
+            delete parsed[forbiddenKey];
+            mutated = true;
+          }
+        }
+        if (mutated) {
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(parsed));
+        }
+      }
+    }
+  } catch {
+    // ignore storage access errors
+  }
+}
+
+if (typeof window !== 'undefined') {
+  sanitizeLegacySensitiveLocalStorage();
+}
+
+/**
+ * Gets cached profile from localStorage strictly validated against the active UID.
+ * Fails closed:
+ * - When an authenticated UID is active (or explicitly expected), rejects any cached
+ *   profile that lacks a matching `uid` (prevents Account A cache leaking to Account B).
+ * - When unauthenticated (guest), rejects any cached profile belonging to a real `uid`.
+ */
+export function getLocalProfileCache(expectedUid?: string | null): UserProfileData | null {
   if (typeof window === 'undefined') return null;
   try {
     const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-    return saved ? JSON.parse(saved) : null;
+    if (!saved) return null;
+    const parsed = sanitizeProfileForPersistence(JSON.parse(saved)) as UserProfileData;
+    const targetUid = expectedUid !== undefined ? expectedUid : (auth.currentUser?.uid || null);
+    const cachedUid = typeof parsed.uid === 'string' && parsed.uid.trim().length > 0 ? parsed.uid.trim() : null;
+
+    if (targetUid) {
+      if (!cachedUid || cachedUid !== targetUid) {
+        return null;
+      }
+      return parsed;
+    }
+
+    // Guest / unauthenticated session must never read a previously authenticated user's profile
+    if (cachedUid) {
+      return null;
+    }
+    return parsed;
   } catch (e) {
     return null;
   }
@@ -104,19 +191,20 @@ export function getLocalProfileCache(): UserProfileData | null {
 export function setLocalProfileCache(profile: UserProfileData): void {
   if (typeof window === 'undefined') return;
   try {
+    const safeProfile = sanitizeProfileForPersistence(profile);
     const prevRaw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (prevRaw) {
       try {
         const parsedPrev = JSON.parse(prevRaw);
         // Compare keys excluding updatedAt timestamp to avoid infinite ping-pong loops
         const { updatedAt: _prevUp, ...restPrev } = parsedPrev;
-        const { updatedAt: _nextUp, ...restNext } = profile as any;
+        const { updatedAt: _nextUp, ...restNext } = safeProfile as any;
         if (JSON.stringify(restPrev) === JSON.stringify(restNext)) {
           return;
         }
       } catch (e) {}
     }
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(profile));
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(safeProfile));
     window.dispatchEvent(new Event('voyager_profile_updated'));
   } catch (e) {}
 }
@@ -126,23 +214,23 @@ export function setLocalProfileCache(profile: UserProfileData): void {
  */
 export async function getFirestoreProfile(uid: string): Promise<UserProfileData | null> {
   if (!uid) return null;
-  if (isQuotaExceeded) return getLocalProfileCache();
+  if (isQuotaExceeded) return getLocalProfileCache(uid);
   try {
     const docRef = doc(db, 'users', uid);
     const docSnap = await withTimeout(getDoc(docRef), 3000);
     if (docSnap.exists()) {
-      return docSnap.data() as UserProfileData;
+      return { ...(docSnap.data() as UserProfileData), uid };
     }
     return null;
   } catch (err: any) {
     handleFirestoreWriteError(err, 'fetch profile');
     const isOffline = err?.message?.includes('offline') || err?.code === 'unavailable' || err?.message?.includes('timed out');
     if (isOffline) {
-      console.warn('Firestore is offline/slow, returning local profile cache for uid:', uid);
+      console.warn('Firestore is offline/slow, returning UID-matched local profile cache for uid:', uid);
     } else if (!isQuotaExceeded) {
       console.warn('Could not fetch Firestore profile for uid:', uid, err?.message || err);
     }
-    return getLocalProfileCache();
+    return getLocalProfileCache(uid);
   }
 }
 
@@ -179,18 +267,19 @@ export async function saveUserProfile(
   dataToSave: Partial<UserProfileData>
 ): Promise<UserProfileData> {
   const now = new Date().toISOString();
-  
-  // Clean undefined keys
-  const cleanedData: Record<string, any> = {};
-  Object.keys(dataToSave).forEach(key => {
-    if (dataToSave[key] !== undefined) {
-      cleanedData[key] = dataToSave[key];
-    }
-  });
 
+  // Strip undefined and sensitive/privileged keys (never persist passwords or forged admin flags)
+  const cleanedData: Record<string, any> = sanitizeProfileForPersistence(dataToSave as Record<string, any>);
+  // Never allow client profile saves to write elevated roles directly to Firestore
+  const requestedRole = String(cleanedData.role || '').toUpperCase();
+  if (requestedRole === 'ADMIN' || requestedRole === 'SUPER_ADMIN' || requestedRole === 'TEACHER') {
+    delete cleanedData.role;
+  }
+
+  const currentUid = uid || auth.currentUser?.uid || '';
   const payload: Partial<UserProfileData> = {
     ...cleanedData,
-    uid,
+    ...(currentUid ? { uid: currentUid } : {}),
     updatedAt: now
   };
 
@@ -198,11 +287,10 @@ export async function saveUserProfile(
     payload.createdAt = now;
   }
 
-  const localCache = getLocalProfileCache() || {};
-  const mergedWithCache = mergeProfiles(localCache, payload);
+  const localCache = currentUid ? (getLocalProfileCache(currentUid) || {}) : (getLocalProfileCache(null) || {});
+  const mergedWithCache = sanitizeProfileForPersistence(mergeProfiles(localCache, payload));
 
   // Save to Firestore if uid is available or current authenticated user exists
-  const currentUid = uid || auth.currentUser?.uid;
   if (currentUid && !isQuotaExceeded) {
     try {
       const docRef = doc(db, 'users', currentUid);
@@ -253,17 +341,36 @@ export async function saveOnboardingToFirestore(
 export async function syncOrMigrateUserOnAuth(firebaseUser: User): Promise<UserProfileData> {
   const uid = firebaseUser.uid;
   const now = new Date().toISOString();
-  const localCache = getLocalProfileCache() || {};
 
-  // Try fetching Firestore profile
+  // Fail-closed cross-user boundary check: if localStorage holds a profile from a DIFFERENT UID,
+  // purge all user-scoped client storage immediately before reading or writing anything.
+  if (typeof window !== 'undefined') {
+    try {
+      const rawStored = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (rawStored) {
+        const parsedRaw = JSON.parse(rawStored);
+        if (parsedRaw && typeof parsedRaw.uid === 'string' && parsedRaw.uid && parsedRaw.uid !== uid) {
+          clearAllUserScopedClientStorage();
+        }
+      }
+    } catch {
+      // ignore malformed cache
+    }
+  }
+
+  // Only ever consult a local cache strictly bound to THIS exact UID.
+  const localCache = getLocalProfileCache(uid) || {};
+  const authNameParts = extractVerifiedNameParts(firebaseUser.displayName);
+
+  // Try fetching authoritative Firestore profile for this UID
   let firestoreProfile = await getFirestoreProfile(uid);
 
   if (firestoreProfile) {
-    // Firestore document EXISTS
+    // Firestore document EXISTS for this UID
     let needsUpdate = false;
     const updatePayload: Partial<UserProfileData> = {};
 
-    // Preserve photoURL if available
+    // Preserve photoURL from Firebase Auth if available
     if (firebaseUser?.photoURL && firestoreProfile?.photoURL !== firebaseUser.photoURL) {
       updatePayload.photoURL = firebaseUser.photoURL;
       if (!firestoreProfile?.avatarUrl || firestoreProfile?.avatarType === 'user') {
@@ -273,7 +380,7 @@ export async function syncOrMigrateUserOnAuth(firebaseUser: User): Promise<UserP
       needsUpdate = true;
     }
 
-    if (!firestoreProfile?.uid) {
+    if (firestoreProfile?.uid !== uid) {
       updatePayload.uid = uid;
       needsUpdate = true;
     }
@@ -283,73 +390,63 @@ export async function syncOrMigrateUserOnAuth(firebaseUser: User): Promise<UserP
       needsUpdate = true;
     }
 
-    // Merge any updated non-empty fields from localCache into Firestore
-    const checkFields: (keyof UserProfileData)[] = [
-      'role', 'name', 'firstName', 'lastName', 'age', 'country', 'usState', 'state', 'category', 'education', 
-      'goal', 'levelEstimate', 'timePerWeek', 'interests', 'avatarType', 'avatarUrl', 'onboardingCompleted', 'onboardingResponses'
-    ];
+    // Merge non-empty non-privileged fields ONLY from a UID-matched localCache when Firestore is missing them
+    if (localCache.uid === uid) {
+      const checkFields: (keyof UserProfileData)[] = [
+        'name', 'firstName', 'lastName', 'age', 'country', 'usState', 'state', 'category', 'education',
+        'goal', 'levelEstimate', 'timePerWeek', 'interests', 'avatarType', 'avatarUrl', 'onboardingCompleted', 'onboardingResponses'
+      ];
 
-    checkFields.forEach(field => {
-      const localVal = localCache?.[field];
-      const firestoreVal = firestoreProfile?.[field];
-      // Only copy from localCache if Firestore is MISSING the field value
-      if ((firestoreVal === undefined || firestoreVal === null || firestoreVal === '') && 
-          localVal !== undefined && localVal !== null && localVal !== '') {
-        updatePayload[field] = localVal;
-        needsUpdate = true;
-      }
-    });
-
-    // Special safeguard for Federico / theorangesnowman@gmail.com or missing defaults:
-    const isBaseAdmin = firebaseUser.email?.toLowerCase() === 'theorangesnowman@gmail.com' ||
-                        firestoreProfile.email?.toLowerCase() === 'theorangesnowman@gmail.com' ||
-                        localCache.email?.toLowerCase() === 'theorangesnowman@gmail.com';
-
-    if (isBaseAdmin) {
-      if (!firestoreProfile.country || firestoreProfile.country === 'Costa Rica' || firestoreProfile.country === 'No especificado' || firestoreProfile.country === 'Not specified') {
-        updatePayload.country = 'Guatemala';
-        needsUpdate = true;
-      }
-      if (!firestoreProfile.age || firestoreProfile.age === 21) {
-        updatePayload.age = 63;
-        needsUpdate = true;
-      }
-      if (!firestoreProfile.name || firestoreProfile.name === 'Estudiante' || firestoreProfile.name === 'Invitado' || firestoreProfile.name === 'Guest') {
-        updatePayload.name = 'Federico Sandoval';
-        updatePayload.firstName = 'Federico';
-        updatePayload.lastName = 'Sandoval';
-        needsUpdate = true;
-      }
-      if (!firestoreProfile.firstName || firestoreProfile.firstName === 'Invitado' || firestoreProfile.firstName === 'Guest' || firestoreProfile.firstName === 'Estudiante') {
-        updatePayload.firstName = 'Federico';
-        updatePayload.lastName = 'Sandoval';
-        needsUpdate = true;
-      }
-      const hasExplicitPlanV2 = typeof window !== 'undefined' && localStorage.getItem('voyager_plan_explicitly_set') === 'v2';
-      if (!hasExplicitPlanV2 && firestoreProfile.plan !== 'PRO') {
-        updatePayload.plan = 'PRO';
-        needsUpdate = true;
-      }
-    } else {
-      // General user name splitting if firstName is missing or guest placeholder
-      const currentFirst = firestoreProfile.firstName || '';
-      const isPlaceholderFirst = !currentFirst || currentFirst === 'Invitado' || currentFirst === 'Guest' || currentFirst === 'Estudiante';
-      const effectiveFullName = firestoreProfile.name || firebaseUser.displayName || '';
-      if (isPlaceholderFirst && effectiveFullName && !effectiveFullName.toLowerCase().includes('invitado') && !effectiveFullName.toLowerCase().includes('guest')) {
-        const parts = effectiveFullName.trim().split(/\s+/).filter(Boolean);
-        if (parts.length > 0) {
-          updatePayload.firstName = parts[0];
-          updatePayload.lastName = parts.slice(1).join(' ');
-          needsUpdate = true;
+      checkFields.forEach(field => {
+        const localVal = localCache?.[field];
+        const firestoreVal = firestoreProfile?.[field];
+        if (
+          (firestoreVal === undefined || firestoreVal === null || firestoreVal === '') &&
+          localVal !== undefined && localVal !== null && localVal !== ''
+        ) {
+          if (field === 'name' || field === 'firstName' || field === 'lastName') {
+            const safeVal = sanitizeVerifiedName(String(localVal));
+            if (safeVal) {
+              updatePayload[field] = safeVal;
+              needsUpdate = true;
+            }
+          } else {
+            updatePayload[field] = localVal;
+            needsUpdate = true;
+          }
         }
-      }
-      if (firestoreProfile.country === 'No especificado' || firestoreProfile.country === 'Not specified' || !firestoreProfile.country) {
-        updatePayload.country = 'Guatemala';
+      });
+    }
+
+    // Backfill missing/placeholder name fields strictly from verified Firestore name or Firebase Auth displayName
+    // (NEVER hardcode any individual's name).
+    const existingSafeFull = sanitizeVerifiedName(firestoreProfile.name);
+    const existingSafeFirst = sanitizeVerifiedName(firestoreProfile.firstName);
+    const existingSafeLast = sanitizeVerifiedName(firestoreProfile.lastName);
+
+    if (!existingSafeFull) {
+      const candidateFull =
+        existingSafeFirst && existingSafeLast
+          ? `${existingSafeFirst} ${existingSafeLast}`
+          : (existingSafeFirst || authNameParts.fullName);
+      if (candidateFull) {
+        updatePayload.name = candidateFull;
         needsUpdate = true;
       }
     }
 
-    if (!firestoreProfile?.onboardingCompleted) {
+    if (!existingSafeFirst) {
+      const derivedParts = extractVerifiedNameParts(existingSafeFull || authNameParts.fullName);
+      if (derivedParts.firstName) {
+        updatePayload.firstName = derivedParts.firstName;
+        if (!existingSafeLast && derivedParts.lastName) {
+          updatePayload.lastName = derivedParts.lastName;
+        }
+        needsUpdate = true;
+      }
+    }
+
+    if (firestoreProfile?.onboardingCompleted === undefined) {
       updatePayload.onboardingCompleted = true;
       needsUpdate = true;
     }
@@ -364,51 +461,40 @@ export async function syncOrMigrateUserOnAuth(firebaseUser: User): Promise<UserP
           handleFirestoreWriteError(err, 'sync profile');
         }
       }
-      firestoreProfile = { ...firestoreProfile, ...updatePayload };
+      firestoreProfile = { ...firestoreProfile, ...updatePayload, uid };
+    } else {
+      firestoreProfile = { ...firestoreProfile, uid };
     }
 
     setLocalProfileCache(firestoreProfile);
     return firestoreProfile;
   } else {
-    // Firestore document DOES NOT EXIST -> Migrate local profile or create new
-    const name = firebaseUser?.displayName || localCache?.name || (firebaseUser?.email ? firebaseUser.email.split('@')[0] : 'Federico Sandoval');
-    const photoURL = firebaseUser?.photoURL || localCache?.avatarUrl || localCache?.photoURL || '';
+    // Firestore document DOES NOT EXIST -> Initialize clean new profile strictly from verified Auth fields.
+    // Never copy another user's localStorage cache and never hardcode any personal name/age/plan.
+    const verifiedFullName = authNameParts.fullName || '';
+    const verifiedFirstName = authNameParts.firstName || '';
+    const verifiedLastName = authNameParts.lastName || '';
+    const photoURL = firebaseUser?.photoURL || '';
+    const derivedRole = 'STUDENT';
 
-    const hasOnboardingData = Boolean(localCache?.goal || localCache?.country || localCache?.category || localCache?.age);
-
-    const userEmailVal = firebaseUser?.email || localCache?.email || '';
-    const derivedRole = (userEmailVal.toLowerCase() === 'theorangesnowman@gmail.com' || localCache.isAdmin)
-      ? 'ADMIN'
-      : (localCache.role || (localCache.category === 'Docente' || localCache.category === 'Teacher' || localCache.goal?.includes('Teachers') ? 'TEACHER' : 'STUDENT'));
-
-    const initialProfile: UserProfileData = {
+    const initialProfile: UserProfileData = sanitizeProfileForPersistence({
       uid,
-      studentId: localCache.studentId || 'STU-001',
       role: derivedRole,
-      name,
-      firstName: localCache.firstName || (firebaseUser.displayName ? firebaseUser.displayName.split(' ')[0] : name),
-      lastName: localCache.lastName || (firebaseUser.displayName ? firebaseUser.displayName.split(' ').slice(1).join(' ') : ''),
-      email: firebaseUser.email || localCache.email || 'learner@usavoyager.com',
+      name: verifiedFullName,
+      firstName: verifiedFirstName,
+      lastName: verifiedLastName,
+      email: firebaseUser.email || '',
       photoURL,
-      provider: firebaseUser.providerData?.[0]?.providerId === 'google.com' ? 'Google' : (localCache.provider || 'Email'),
-      category: localCache.category || 'Estudiante',
-      education: localCache.education || 'Universidad',
-      goal: localCache.goal || 'Éxito académico',
-      levelEstimate: localCache.levelEstimate || 'Intermediate',
-      timePerWeek: localCache.timePerWeek || '5 hr/wk',
-      interests: localCache.interests || 'Viajes, tecnología, música',
-      country: localCache.country || 'Guatemala',
-      usState: localCache.usState || localCache.state || 'Florida',
-      state: localCache.state || localCache.usState || 'Florida',
-      age: localCache.age ?? 63,
-      completedDays: localCache.completedDays || [1],
-      plan: localCache.plan || 'PRO',
-      avatarUrl: photoURL || localCache.avatarUrl || '',
-      avatarType: localCache.avatarType || (photoURL ? 'custom' : 'user'),
-      onboardingCompleted: true,
-      createdAt: localCache.createdAt || now,
+      provider: firebaseUser.providerData?.[0]?.providerId === 'google.com' ? 'Google' : 'Email',
+      completedDays: [],
+      plan: 'FREE',
+      avatarUrl: photoURL,
+      avatarType: photoURL ? 'custom' : 'user',
+      onboardingCompleted: false,
+      welcomeQuestionnaireCompleted: false,
+      createdAt: now,
       updatedAt: now
-    };
+    });
 
     if (!isQuotaExceeded) {
       try {
@@ -450,7 +536,7 @@ export async function getSavedChatsFromFirestore(uid: string): Promise<any[] | n
     const snap = await withTimeout(getDoc(docRef), 3000);
     if (snap.exists()) {
       const data = snap.data();
-      return data.chats || [];
+      return Array.isArray(data.chats) ? data.chats : [];
     }
   } catch (e) {
     handleFirestoreWriteError(e, 'fetch saved chats');
@@ -515,10 +601,8 @@ let chatHistoryTimer: ReturnType<typeof setTimeout> | null = null;
 export async function saveChatHistoryToFirestore(uid: string, messages: any[]): Promise<void> {
   if (!uid || !messages || messages.length === 0) return;
   
-  // Local storage cache updated immediately
-  try {
-    localStorage.setItem('voyager_chat_history', JSON.stringify(messages.slice(-50)));
-  } catch (e) {}
+  // UID-scoped local storage cache updated immediately (never readable by another UID)
+  writeUidScopedStorage('voyager_chat_history', uid, messages.slice(-50));
 
   if (isQuotaExceeded) return;
 
@@ -556,13 +640,12 @@ export async function getChatHistoryFromFirestore(uid: string): Promise<any[] | 
 }
 
 /**
- * Clears local profile cache and triggers sync event
+ * Clears all user-scoped local caches across account boundaries and triggers sync event
  */
 export function clearLocalProfileCache(): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.removeItem(LOCAL_STORAGE_KEY);
-    localStorage.removeItem('voyager_admin_photo_url');
+    clearAllUserScopedClientStorage();
     window.dispatchEvent(new Event('voyager_profile_updated'));
   } catch (e) {}
 }

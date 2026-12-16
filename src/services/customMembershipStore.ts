@@ -10,10 +10,18 @@ import {
   CustomMembershipPriceBreakdown,
   CustomMembershipSelection,
   DEFAULT_CUSTOM_MEMBERSHIP_SELECTION,
+  DISCOVER_VOYAGER_DEFAULT_SELECTION,
+  EMPTY_AUTHORIZED_BONUSES,
   MEMBERSHIP_ADMIN_PRICING_CONFIG,
   sanitizeCustomMembershipSelection,
 } from '../config/membershipPricingConfig';
+import {
+  resolveServiceBasedEntitlements,
+  type ServiceBasedEntitlements,
+  type StandaloneServicePurchase,
+} from '../constitution/phase5CommercialPolicy';
 import { emitVoyagerEcosystemEvent, NormalizedPlanId } from './voyagerSystemContext';
+import { getAuthHeaders } from './firebaseAuth';
 
 export const VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT = 'voyager:custom-membership-updated';
 const DRAFT_STORAGE_KEY = 'voyager_custom_membership_draft';
@@ -128,6 +136,79 @@ export function saveCustomMembershipDraft(
     rationale: options?.rationale,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Phase 5 §5.2: Resets the Personalized Membership Calculator draft back to
+ * the $0 Discover Voyager baseline (1 free monthly Voyager hour + free diagnostic, 0 paid add-ons)
+ * while preserving the user's preferred display currency.
+ */
+export function resetCustomMembershipDraft(options?: {
+  source?: MembershipUpdateSource;
+  preserveCurrency?: boolean;
+}): CustomMembershipUpdateDetail {
+  const current = readCustomMembershipDraft();
+  const resetSelection: CustomMembershipSelection = {
+    ...DISCOVER_VOYAGER_DEFAULT_SELECTION,
+    currency: options?.preserveCurrency === false ? 'USD' : current.currency,
+    authorizedBonuses: { ...EMPTY_AUTHORIZED_BONUSES, bonusElectives: [] },
+  };
+  const breakdown = calculateCustomMembershipPrice(resetSelection, MEMBERSHIP_ADMIN_PRICING_CONFIG);
+  const source: MembershipUpdateSource = options?.source || 'user';
+  const updatedAt = new Date().toISOString();
+
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(resetSelection));
+      if (options?.preserveCurrency === false) {
+        localStorage.setItem('voyager_membership_currency', resetSelection.currency);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+
+    const detail: CustomMembershipUpdateDetail = {
+      selection: resetSelection,
+      breakdown,
+      source,
+      rationale: 'Reset membership draft to Discover Voyager ($0 baseline).',
+      updatedAt,
+    };
+    window.dispatchEvent(
+      new CustomEvent<CustomMembershipUpdateDetail>(VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT, {
+        detail,
+      })
+    );
+    return detail;
+  }
+
+  return {
+    selection: resetSelection,
+    breakdown,
+    source,
+    rationale: 'Reset membership draft to Discover Voyager ($0 baseline).',
+    updatedAt,
+  };
+}
+
+/**
+ * Phase 5 §5.2: Resolves active service-based entitlements from the confirmed custom
+ * membership + standalone purchases while preserving legacy customer metadata without
+ * relying on obsolete Free/Basic/Pro access gates.
+ */
+export function getActiveServiceEntitlements(params?: {
+  standalonePurchases?: StandaloneServicePurchase[];
+  preservedLegacyPlanMetadata?: string | null;
+  preservedLegacyBenefits?: string[];
+}): ServiceBasedEntitlements {
+  const confirmed = readConfirmedDemoMembership();
+  const activeSelection = confirmed?.selection ?? DISCOVER_VOYAGER_DEFAULT_SELECTION;
+  return resolveServiceBasedEntitlements({
+    activeSelection,
+    standalonePurchases: params?.standalonePurchases,
+    preservedLegacyPlanMetadata: params?.preservedLegacyPlanMetadata,
+    preservedLegacyBenefits: params?.preservedLegacyBenefits,
+  });
 }
 
 /**
@@ -247,9 +328,10 @@ export async function saveDemoMembershipOnBackend(
     return { success: false, error: 'Explicit user confirmation is required.' };
   }
   try {
+    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch('/api/membership/save-demo-selection', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ ...selection, confirmedByUser: true }),
     });
     const data = await res.json().catch(() => ({}));

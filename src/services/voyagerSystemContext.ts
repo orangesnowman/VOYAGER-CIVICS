@@ -10,6 +10,8 @@ import {
   DEFAULT_CUSTOM_MEMBERSHIP_SELECTION,
   sanitizeCustomMembershipSelection,
 } from '../config/membershipPricingConfig';
+import { getLocalProfileCache } from './userProfileService';
+import { sanitizeVerifiedName } from './userIdentityService';
 
 export type NormalizedPlanId = 'FREE' | 'BASIC' | 'PRO';
 
@@ -83,16 +85,7 @@ export function getMembershipPlanSpec(rawPlan?: string | null): MembershipPlanSp
 
 export function getStoredStudentAccount(): Record<string, any> {
   if (typeof window === 'undefined') return {};
-  try {
-    const raw = localStorage.getItem('voyager_user_account');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return {};
+  return getLocalProfileCache() || {};
 }
 
 export type VoyagerEcosystemEventKind =
@@ -135,6 +128,28 @@ export function emitVoyagerEcosystemEvent(
     // ignore quota errors
   }
   window.dispatchEvent(new CustomEvent<VoyagerEcosystemEventDetail>(VOYAGER_ECOSYSTEM_EVENT, { detail }));
+}
+
+/**
+ * Clears temporary calculator/negotiation chatter from the cached last ecosystem event
+ * while preserving finalized plan activations (`plan_changed`) and non-commercial events.
+ */
+export function clearTemporaryCommercialEcosystemEvent(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(ECOSYSTEM_LAST_EVENT_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Partial<VoyagerEcosystemEventDetail> | null;
+    if (
+      parsed &&
+      (parsed.sourceCard === 'custom_membership' || parsed.sourceCard === 'commercial_negotiation') &&
+      parsed.kind !== 'plan_changed'
+    ) {
+      localStorage.removeItem(ECOSYSTEM_LAST_EVENT_KEY);
+    }
+  } catch {
+    // ignore storage access issues
+  }
 }
 
 export interface LiveScoresInput {
@@ -287,7 +302,13 @@ export function buildVoyagerLiveSystemSnapshot(params?: {
   selectedLang?: 'EN' | 'ES';
   scores?: LiveScoresInput;
   activeTab?: string;
+  includeCommercialContext?: boolean;
 }): string {
+  const commercialTabs = new Set(['membership', 'payments', 'shopping']);
+  const allowCommercialSnapshot =
+    typeof params?.includeCommercialContext === 'boolean'
+      ? params.includeCommercialContext
+      : Boolean(params?.activeTab && commercialTabs.has(params.activeTab));
   const account = getStoredStudentAccount();
   const planSpec = getMembershipPlanSpec(account.plan);
   const usage = getMonthlyAccessUsage();
@@ -296,13 +317,18 @@ export function buildVoyagerLiveSystemSnapshot(params?: {
 
   let activeLessonsCount = 0;
   let completedLessonsCount = 0;
+  let preservedInProgressTitles: string[] = [];
   try {
     const rawActive = localStorage.getItem('voyager_active_lessons');
     if (rawActive) {
       const list = JSON.parse(rawActive);
       if (Array.isArray(list)) {
-        activeLessonsCount = list.filter((l: any) => l.status !== 'completed' && (l.progressPercentage ?? 0) < 100).length;
-        completedLessonsCount = list.filter((l: any) => l.status === 'completed' || (l.progressPercentage ?? 0) >= 100).length;
+        const inProgress = list.filter((l: any) => l && l.status !== 'completed' && (l.progressPercentage ?? 0) < 100);
+        activeLessonsCount = inProgress.length;
+        completedLessonsCount = list.filter((l: any) => l && (l.status === 'completed' || (l.progressPercentage ?? 0) >= 100)).length;
+        preservedInProgressTitles = inProgress
+          .slice(0, 3)
+          .map((l: any) => `${l.title || l.lessonId || 'Lesson'} (${Math.round(Number(l.progressPercentage) || 0)}%)`);
       }
     }
   } catch {
@@ -328,13 +354,25 @@ export function buildVoyagerLiveSystemSnapshot(params?: {
     ? `${latestPrivate.teacherName} (${PRIVATE_REQUEST_STATUS_LABELS[latestPrivate.status].ES})`
     : 'Ninguna solicitud activa';
 
-  const pron = normalizeScorePct(params?.scores?.pronunciation, 82);
-  const flu = normalizeScorePct(params?.scores?.fluency ?? params?.scores?.naturalness, 74);
-  const vocab = normalizeScorePct(params?.scores?.vocabulary ?? params?.scores?.grammar, 88);
-  const conf = normalizeScorePct(params?.scores?.confidence, 68);
+  const hasObservedScores = Boolean(
+    params?.scores &&
+      (typeof params.scores.pronunciation === 'number' ||
+        typeof params.scores.fluency === 'number' ||
+        typeof params.scores.naturalness === 'number' ||
+        typeof params.scores.vocabulary === 'number' ||
+        typeof params.scores.grammar === 'number' ||
+        typeof params.scores.confidence === 'number')
+  );
+  const pron = hasObservedScores ? normalizeScorePct(params?.scores?.pronunciation, 0) : null;
+  const flu = hasObservedScores ? normalizeScorePct(params?.scores?.fluency ?? params?.scores?.naturalness, 0) : null;
+  const vocab = hasObservedScores ? normalizeScorePct(params?.scores?.vocabulary ?? params?.scores?.grammar, 0) : null;
+  const conf = hasObservedScores ? normalizeScorePct(params?.scores?.confidence, 0) : null;
+  const scoresSummaryText = hasObservedScores
+    ? `Pronunciation ${pron ?? 'Unassessed'}%, Fluency ${flu ?? 'Unassessed'}%, Vocabulary ${vocab ?? 'Unassessed'}%, Confidence ${conf ?? 'Unassessed'}% (observable practice/assessment evidence; no raw acoustic sensor attached)`
+    : 'Unassessed / Provisional (no verified diagnostic scores recorded yet — NEVER invent scores or infer mastery from time alone)';
 
-  const studentName = account.name || account.firstName || 'Estudiante';
-  const cefrLevel = account.cefrLevel || account.englishLevel || account.levelEstimate || 'B1–B2';
+  const studentName = sanitizeVerifiedName(account.name || account.firstName) || 'Not verified (use neutral greeting)';
+  const cefrLevel = account.cefrLevel || account.englishLevel || account.levelEstimate || 'Unassessed';
   const interests = account.interests || 'No especificados';
   const goal = account.goal || account.learningGoal || 'Conversación práctica';
 
@@ -386,7 +424,7 @@ export function buildVoyagerLiveSystemSnapshot(params?: {
     // ignore storage errors
   }
 
-  let customMembershipSummary = 'Default draft: 4h Voyager, 3 personalized lessons, 1h group teacher, 0h private teacher (monthly, $25.00 demo)';
+  let customMembershipSummary = 'Default draft: 1h Voyager (1h free included), 0 personalized lessons, 0h group teacher, 0h private teacher (monthly, $0 demo)';
   try {
     if (typeof window !== 'undefined') {
       const rawDraft = localStorage.getItem('voyager_custom_membership_draft');
@@ -428,16 +466,29 @@ export function buildVoyagerLiveSystemSnapshot(params?: {
     // ignore
   }
 
-  return `[LIVE_VOYAGER_ECOSYSTEM_STATE — SYNCHRONIZED ACROSS ALL INDEX CARDS:
+  if (allowCommercialSnapshot) {
+    return `[LIVE_VOYAGER_ECOSYSTEM_STATE — SYNCHRONIZED COMMERCIAL CONTEXT:
 - Student: ${studentName} | CEFR/Level: ${cefrLevel} | Goal: ${goal} | Interests: ${interests}
 - Weekly Study Goal & Availability: ${weeklyAvailabilitySummary}
 - Custom Membership Calculator (Live Provisional Demo — Monthly / Semiannual 10% / Annual 20%): ${customMembershipSummary}
 - Requirements & Agreements Bubble: ${commercialAgreementsSummary}
 - Active Membership Record: ${planSpec.labelEs} (${planSpec.id})
 - Monthly Voyager Access: ${usedMinutes}/${planSpec.monthlyVoyagerMinutes} min used (${remainingMinutes} min remaining out of ${planSpec.monthlyVoyagerHours}h plan total)
-- Lesson Analysis Scores: Pronunciation ${pron}%, Fluency ${flu}%, Vocabulary ${vocab}%, Confidence ${conf}%
-- Lessons & Calendar State: ${activeLessonsCount} in-progress lessons, ${completedLessonsCount} completed lessons, ${pendingCalendarTasks} pending calendar tasks
+- Current UI Section: ${params?.activeTab || 'membership'}
+COMMERCIAL AWARENESS RULE: Server-side adult eligibility governs commercial tool execution. Be transparent when teacher availability is Demo simulation vs live Google Calendar, never pressure a client who declines, and never engage minors in commercial sales or commitments.]`;
+  }
+
+  const passiveInProgressLine =
+    preservedInProgressTitles.length > 0
+      ? `\n- Preserved In-Progress Lessons (PASSIVE MEMORY ONLY — NEVER mention unprompted or auto-resume; retrieve ONLY if the user explicitly selects or asks to resume one): ${preservedInProgressTitles.join(', ')}`
+      : '';
+
+  return `[LIVE_VOYAGER_ECOSYSTEM_STATE — EDUCATIONAL CONTEXT:
+- Student: ${studentName} | CEFR/Level: ${cefrLevel} (provisional until verified by diagnostic evidence) | Goal: ${goal} | Interests: ${interests}
+- Weekly Study Goal & Availability: ${weeklyAvailabilitySummary}
+- Lesson Analysis Scores: ${scoresSummaryText}
+- Lessons & Calendar State: ${activeLessonsCount} in-progress lessons, ${completedLessonsCount} completed lessons, ${pendingCalendarTasks} pending calendar tasks${passiveInProgressLine}
 - Private Teacher Lessons: ${privateStatusText}
-- Current UI Section: ${params?.activeTab || 'profile'}
-MANDATORY AWARENESS RULE: All Index Cards (Personal Info, Availability, Membership Calculator, Certificates, Lesson Analysis/Suggestions, Lessons, Calendar, Requirements & Agreements Bubble, Messaging, Teachers) are connected in real time. You have live voice tools: \`configure_custom_membership\`, \`update_commercial_agreements\`, \`coordinate_commercial_schedule\`, \`schedule_intro_consultation_or_handoff\`, \`update_student_profile\`, \`create_custom_lesson\`, \`create_calendar_task\`, and \`navigate_app_section\`. Always be transparent when teacher availability is Demo simulation vs live Google Calendar, never pressure a client who declines, and always let the student click Empieza/Start to confirm.]`;
+- Current UI Section: ${params?.activeTab || 'home'}
+EDUCATIONAL & CONTEXTUAL FOCUS RULE: Stay strictly focused on learning, assessments, study guidance, and platform navigation. Match the user's current UI section and expressed intention—NEVER assume they want to resume a previous lesson when entering the main landing page or another section. Do not initiate sales pitches, pricing negotiations, or commercial offers during educational sessions. Never invent scores, equate accent differences with errors, or claim mastery from time spent alone.]`;
 }

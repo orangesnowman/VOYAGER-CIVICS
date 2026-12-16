@@ -25,6 +25,7 @@ import {
   getApproverRoleLabel,
   getTeacherWeeklySlotPreview,
   hasActiveProposalCondition,
+  MembershipCalculatorResetDetail,
   ProposalApproverRole,
   readCommercialAgreements,
   saveProposalPendingApproval,
@@ -32,6 +33,7 @@ import {
   syncSelectionIntoCommercialAgreements,
   TeacherWeeklySlotPreview,
   VOYAGER_COMMERCIAL_AGREEMENTS_EVENT,
+  VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT,
 } from '../services/commercialNegotiationService';
 import { GRADE_SKILL_COLORS } from './GradeBreakdownDonutChart';
 
@@ -217,12 +219,24 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
       }
     };
 
+    const handleCalculatorReset = (evt: Event) => {
+      const detail = (evt as CustomEvent<MembershipCalculatorResetDetail>).detail;
+      setAgreements(detail?.agreements || readCommercialAgreements());
+      setCalendarFeedback(null);
+      setLastScheduleOutcome(null);
+      setIsApprovalFormOpen(false);
+      setProposalSavedBanner('');
+      setApproverNote('');
+    };
+
     window.addEventListener(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, handleAgreementsUpdated);
     window.addEventListener(VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT, handleMembershipUpdated);
+    window.addEventListener(VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT, handleCalculatorReset);
     window.addEventListener('storage', handleStorage);
     return () => {
       window.removeEventListener(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, handleAgreementsUpdated);
       window.removeEventListener(VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT, handleMembershipUpdated);
+      window.removeEventListener(VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT, handleCalculatorReset);
       window.removeEventListener('storage', handleStorage);
     };
   }, []);
@@ -322,14 +336,14 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
     return activeSegments[activeSegments.length - 1]?.id ?? 'voyager';
   }, [activeSegments, activeSliceId]);
 
-  // Expanded Full-Width Top Hero Donut Chart dimensions (Item 4)
-  const viewWidth = 540;
-  const viewHeight = 230;
+  // Expanded Full-Width Top Hero Donut Chart dimensions (+50% scale)
+  const viewWidth = 580;
+  const viewHeight = 316;
   const cx = viewWidth / 2;
   const cy = viewHeight / 2;
-  const outerR = 86;
-  const innerR = 52;
-  const explodeOffset = 7.5;
+  const outerR = 129;
+  const innerR = 78;
+  const explodeOffset = 10;
 
   const computedSlices = useMemo(() => {
     if (activeSegments.length === 0) return [];
@@ -398,9 +412,9 @@ export const RequirementsAgreementsBubble: React.FC<RequirementsAgreementsBubble
     });
 
     const adjustSide = (side: typeof baseSlices) => {
-      const minGap = 40;
-      const minY = 26;
-      const maxY = viewHeight - 26;
+      const minGap = 44;
+      const minY = 24;
+      const maxY = viewHeight - 24;
       side.sort((a, b) => a.textY - b.textY);
       for (let i = 1; i < side.length; i++) {
         if (side[i].textY - side[i - 1].textY < minGap) {
@@ -833,13 +847,7 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                 </div>
                 <div
                   data-testid="proposal-status-text"
-                  className={`text-[11.5px] font-semibold ${
-                    isSavedPendingApproval
-                      ? 'text-[#B45309]'
-                      : !isProposal
-                        ? 'text-[#059669]'
-                        : 'text-[#0D224A]'
-                  }`}
+                  className="text-[11.5px] font-bold text-[#DC2626]"
                 >
                   {isSavedPendingApproval
                     ? isEn
@@ -896,7 +904,7 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
           >
             <h4
               data-testid="agreements-chart-heading"
-              className="mb-1 text-[12.5px] sm:text-[13px] font-bold uppercase tracking-[0.08em] text-[#0D224A] text-center"
+              className="mb-1.5 text-[19px] sm:text-[19.5px] font-bold uppercase tracking-[0.08em] text-[#0D224A] text-center"
             >
               {isEn ? 'LESSON ALLOCATION' : 'ASIGNACIÓN DE LECCIONES'}
             </h4>
@@ -913,7 +921,7 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                     ? `${totalStudyHours} study hours and services breakdown`
                     : `Desglose de ${totalStudyHours} horas de estudio y servicios`
                 }
-                className="w-full max-w-[540px] h-auto overflow-visible"
+                className="w-full max-w-[580px] h-auto overflow-visible"
               >
                 {activeSegments.length === 0 ? (
                   <circle
@@ -948,6 +956,9 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                         <path
                           d={slice.pathD}
                           fill={slice.color}
+                          stroke="#FFFFFF"
+                          strokeWidth="3.5"
+                          strokeLinejoin="round"
                           className="transition-all duration-300 ease-out hover:brightness-105"
                         />
                       ) : (
@@ -969,7 +980,7 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                         textAnchor="middle"
                         dominantBaseline="central"
                         fill="#FFFFFF"
-                        fontSize="13.5"
+                        fontSize="16"
                         fontWeight="700"
                         className="font-sans pointer-events-none select-none"
                         style={{ fontVariantNumeric: 'lining-nums tabular-nums' }}
@@ -996,7 +1007,7 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                         textAnchor={slice.isRightSide ? 'start' : 'end'}
                         dominantBaseline="central"
                         fill="#374151"
-                        fontSize="12.5"
+                        fontSize="13"
                         fontWeight="600"
                         className="font-sans"
                       >
@@ -1006,15 +1017,15 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                   ))
                 )}
 
-                {/* Center Total Study Hours (Number Only — "Horas de estudio" sits below) */}
+                {/* Center Total Study Hours (Number Only — "Horas de estudio" sits below in demibold) */}
                 <text
                   x={cx}
-                  y={cy - 11}
+                  y={cy - 16}
                   textAnchor="middle"
                   dominantBaseline="central"
                   fill="#0D1E4A"
                   data-testid="agreements-donut-total-hours"
-                  fontSize="26"
+                  fontSize="36"
                   fontWeight="700"
                   className="font-sans select-none"
                   style={{ fontVariantNumeric: 'lining-nums' }}
@@ -1022,25 +1033,27 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
                   {totalStudyHours}
                 </text>
                 <text
+                  data-testid="agreements-donut-center-label-line1"
                   x={cx}
-                  y={cy + 10}
+                  y={cy + 14}
                   textAnchor="middle"
                   dominantBaseline="central"
                   fill="#4B5563"
-                  fontSize="11.5"
-                  fontWeight="500"
+                  fontSize="14"
+                  fontWeight="600"
                   className="font-sans select-none"
                 >
                   {isEn ? 'Study' : 'Horas de'}
                 </text>
                 <text
+                  data-testid="agreements-donut-center-label-line2"
                   x={cx}
-                  y={cy + 24}
+                  y={cy + 31}
                   textAnchor="middle"
                   dominantBaseline="central"
                   fill="#4B5563"
-                  fontSize="11.5"
-                  fontWeight="500"
+                  fontSize="14"
+                  fontWeight="600"
                   className="font-sans select-none"
                 >
                   {isEn ? 'hours' : 'estudio'}
@@ -1177,9 +1190,9 @@ El cliente hizo clic en su Propuesta de Membresía. Resume brevemente en 2 o 3 o
               ) : (
                 <div
                   data-testid="agreements-ready-callout"
-                  className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#059669]"
+                  className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#DC2626]"
                 >
-                  <Check className="w-4 h-4 shrink-0" strokeWidth={2.8} aria-hidden="true" />
+                  <Check className="w-4 h-4 shrink-0 text-[#DC2626]" strokeWidth={2.8} aria-hidden="true" />
                   <span>
                     {isEn
                       ? 'All details confirmed and ready for payment.'

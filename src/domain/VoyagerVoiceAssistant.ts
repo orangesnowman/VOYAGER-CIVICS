@@ -27,6 +27,8 @@ import { saveCustomMembershipDraft } from '../services/customMembershipStore';
 import {
   CommercialClosingMode,
   evaluateAndRecordCommercialSchedule,
+  MembershipCalculatorResetDetail,
+  resetMembershipCalculator,
   saveCommercialAgreements,
   scheduleIntroConsultationOrHandoff,
   syncSelectionIntoCommercialAgreements,
@@ -35,6 +37,7 @@ import {
 export const VOYAGER_ASSISTANT_NAVIGATE_EVENT = 'voyager:assistant-navigate';
 export const VOYAGER_ASSISTANT_START_LESSON_EVENT = 'voyager:assistant-start-lesson';
 export const VOYAGER_PERSONAL_TASKS_UPDATED_EVENT = 'voyager_personal_tasks_updated';
+export const VOYAGER_QUESTIONNAIRE_PROPOSAL_EVENT = 'voyager:questionnaire-proposal';
 
 export type VoiceAssistantSection =
   | 'personal'
@@ -174,15 +177,45 @@ export interface VoiceScheduleIntroOrHandoffPayload {
   notes?: string;
 }
 
+export interface VoiceResetMembershipCalculatorPayload {
+  confirmedByUser: boolean;
+  reason?: string;
+}
+
+export interface VoiceWelcomeQuestionnaireProposalPayload {
+  age?: number;
+  track?: 'ESTUDIO' | 'PROFESSIONAL' | 'VIAJANTE' | 'DOCENTES';
+  schoolLevel?: string;
+  academicGoal?: string;
+  travelerGoal?: string;
+  personalInterests?: string[];
+  weeklyHours?: number;
+  scheduleDays?: Array<{
+    dayOfWeek: number;
+    enabled?: boolean;
+    startTime?: string;
+    endTime?: string;
+  }>;
+  profSubGoal?: string;
+  profInterest?: string;
+  teacherOrg?: string;
+  teacherModality?: string;
+  englishLevel?: string;
+  approvePending?: boolean;
+  approveAll?: boolean;
+}
+
 export type VoiceAssistantAction =
   | { type: 'update_student_profile'; payload: VoiceProfileUpdatePayload }
+  | { type: 'propose_welcome_questionnaire_answer'; payload: VoiceWelcomeQuestionnaireProposalPayload }
   | { type: 'create_custom_lesson'; payload: VoiceCreateCustomLessonPayload }
   | { type: 'create_calendar_task'; payload: VoiceCreateCalendarTaskPayload }
   | { type: 'navigate_app_section'; payload: VoiceNavigationPayload }
   | { type: 'configure_custom_membership'; payload: VoiceConfigureCustomMembershipPayload }
   | { type: 'update_commercial_agreements'; payload: VoiceUpdateCommercialAgreementsPayload }
   | { type: 'coordinate_commercial_schedule'; payload: VoiceCoordinateCommercialSchedulePayload }
-  | { type: 'schedule_intro_consultation_or_handoff'; payload: VoiceScheduleIntroOrHandoffPayload };
+  | { type: 'schedule_intro_consultation_or_handoff'; payload: VoiceScheduleIntroOrHandoffPayload }
+  | { type: 'reset_membership_calculator'; payload: VoiceResetMembershipCalculatorPayload };
 
 function formatLocalDateKey(date: Date = new Date()): string {
   const yr = date.getFullYear();
@@ -891,6 +924,16 @@ export async function applyVoiceScheduleIntroOrHandoff(
   await scheduleIntroConsultationOrHandoff(payload);
 }
 
+export function applyVoiceResetMembershipCalculator(
+  payload: VoiceResetMembershipCalculatorPayload
+): MembershipCalculatorResetDetail | null {
+  if (!payload || payload.confirmedByUser !== true) return null;
+  return resetMembershipCalculator({
+    source: 'voice',
+    reason: typeof payload.reason === 'string' ? payload.reason : 'voice_reset_confirmed',
+  });
+}
+
 /**
  * Unified dispatcher called by useConversationEngine when server.ts forwards a
  * personal-assistant tool call from Gemini Live.
@@ -900,6 +943,16 @@ export async function executeVoiceAssistantAction(action: VoiceAssistantAction):
   switch (action.type) {
     case 'update_student_profile':
       await applyVoiceProfileUpdate(action.payload || {});
+      return;
+    case 'propose_welcome_questionnaire_answer':
+      if (typeof window !== 'undefined' && action.payload) {
+        window.dispatchEvent(
+          new CustomEvent<VoiceWelcomeQuestionnaireProposalPayload>(
+            VOYAGER_QUESTIONNAIRE_PROPOSAL_EVENT,
+            { detail: action.payload }
+          )
+        );
+      }
       return;
     case 'create_custom_lesson':
       await applyVoiceCreateCustomLesson(action.payload);
@@ -921,6 +974,9 @@ export async function executeVoiceAssistantAction(action: VoiceAssistantAction):
       return;
     case 'schedule_intro_consultation_or_handoff':
       await applyVoiceScheduleIntroOrHandoff(action.payload);
+      return;
+    case 'reset_membership_calculator':
+      applyVoiceResetMembershipCalculator(action.payload);
       return;
   }
 }

@@ -4,15 +4,71 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { WebSocketServer, WebSocket } from "ws";
-import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
-import { SYSTEM_INSTRUCTION } from "./src/constants";
+import { ActivityHandling, EndSensitivity, GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
 import { googleWorkspace } from "./src/services/googleWorkspace";
+import { resolveServerCallerAuthority } from "./server/security/ageAuthority";
+import { sanitizeVerifiedName } from "./src/services/userIdentityService";
+import {
+  DISCOVER_VOYAGER_BASELINE,
+  compileSystemPrompt,
+  evaluateDiscoverVoyagerEntitlements,
+  isToolAuthorizedForSession,
+  isValidContextDomain,
+  isValidConversationMode,
+  resolveServiceBasedEntitlements,
+  type CompiledSessionPolicy,
+  type ContextDomain,
+  type ConversationMode,
+  type FeedbackLevel,
+  type UiLanguage,
+  type VoiceSpeed,
+} from "./src/constitution/index";
+import { serverCommercialWorkflowStore } from "./server/security/commercialWorkflowStore";
 import {
   DEFAULT_CUSTOM_MEMBERSHIP_SELECTION,
+  DISCOVER_VOYAGER_DEFAULT_SELECTION,
   MEMBERSHIP_ADMIN_PRICING_CONFIG,
   calculateCustomMembershipPrice,
   sanitizeCustomMembershipSelection,
 } from "./src/config/membershipPricingConfig";
+import {
+  type AuthenticatedCaller,
+  attachOptionalAuth,
+  authorizeServerSuperAdminRoleSwitch,
+  consumeWsTicket,
+  getClientIp,
+  isAllowedRequestOrigin,
+  issueWsTicket,
+  requireAuth,
+  requireRole,
+} from "./server/security/auth";
+import {
+  acquireWsSlot,
+  checkSlidingRateLimit,
+  createRateLimiter,
+  getServerMonthlyUsage,
+  isServerNonBillablePrompt,
+  logSecurityEvent,
+  recordServerUsageSeconds,
+  releaseWsSlot,
+  setServerMonthlyAllowance,
+} from "./server/security/rateLimiter";
+import {
+  evaluateThirdPartyApprovalGate,
+  findPaymentIntentByIdempotencyKey,
+  getServerPaymentIntent,
+  hasProcessedStripeWebhookEvent,
+  isSimulatedPaymentsAllowed,
+  markServerPaymentIntentStatus,
+  markStripeWebhookEventProcessed,
+  recordServerPaymentIntent,
+  resolveAuthoritativePaymentAmount,
+  verifyStripeWebhookSignature,
+} from "./server/security/paymentGuard";
+import {
+  hashIdentifierForLog,
+  logToFile,
+} from "./server/security/serverLogger";
 
 // Load .env file manually if not already loaded by the environment
 try {
@@ -37,17 +93,7 @@ try {
   console.error("Failed to load .env file manually:", err);
 }
 
-const SERVER_LOG_PATH = path.join(os.tmpdir(), "voyager-server.log");
-
-function logToFile(message: string) {
-  const timestamp = new Date().toISOString();
-  try {
-    fs.appendFileSync(SERVER_LOG_PATH, `[${timestamp}] ${message}\n`);
-  } catch (err) {
-    console.error("Failed to write to server.log:", err);
-  }
-  console.log(message);
-}
+// Bounded, rotating, PII/transcript-free server logger is imported from ./server/security/serverLogger.
 
 process.on("uncaughtException", (err) => {
   console.error("Uncaught Exception:", err);
@@ -138,6 +184,19 @@ async function performWebSearch(query: string): Promise<string> {
 
 async function startServer() {
   const app = express();
+  app.set("trust proxy", 1);
+
+  // Baseline security response headers (iframe-compatible for AI Studio preview)
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), geolocation=()");
+    if (req.secure || req.headers["x-forwarded-proto"] === "https") {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    next();
+  });
+
   const server = http.createServer(app);
 
   const defaultDevPort = process.env.DEFAULT_APP_PORT ? parseInt(process.env.DEFAULT_APP_PORT, 10) : 3000;
@@ -162,22 +221,60 @@ async function startServer() {
     res.status(200).json({ status: "ok", timestamp: new Date().toISOString() });
   });
 
-  try {
-    fs.writeFileSync(SERVER_LOG_PATH, "");
-  } catch (err) {}
-
+  // Preserve existing logs across restarts; bounded rotation in serverLogger enforces size caps.
   logToFile(`Server starting up on ${HOST}:${PORT}...`);
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
 
   server.on("upgrade", (request, socket, head) => {
     try {
       const url = new URL(request.url || "", "http://localhost");
       logToFile(`Upgrade request received for: ${url.pathname}`);
       if (url.pathname === "/api/live") {
+        const ip = getClientIp(request);
+        const ticket = url.searchParams.get("ticket");
+        const verified = consumeWsTicket(ticket, ip);
+
+        if (!verified) {
+          logSecurityEvent("WS_AUTH_REJECTED", { path: url.pathname, ip });
+          socket.write(
+            "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" +
+              JSON.stringify({ error: "Valid authenticated session ticket required.", code: "WS_AUTH_REQUIRED" })
+          );
+          socket.destroy();
+          return;
+        }
+
+        const principalKey = verified.caller.isGuest
+          ? `guest:${ip}`
+          : `uid:${verified.caller.uid}`;
+        const maxConcurrent = verified.caller.isGuest ? 1 : verified.caller.isAdmin ? 4 : 2;
+
+        if (!acquireWsSlot(principalKey, maxConcurrent)) {
+          logSecurityEvent("WS_CONCURRENCY_EXCEEDED", {
+            principalKey,
+            role: verified.caller.role,
+          });
+          socket.write(
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" +
+              JSON.stringify({ error: "Too many concurrent live voice connections.", code: "WS_CONCURRENCY_LIMIT" })
+          );
+          socket.destroy();
+          return;
+        }
+
+        (request as any).__voyagerWsAuth = {
+          caller: verified.caller,
+          isNonBillableOnboarding: verified.isNonBillableOnboarding,
+          principalKey,
+          ip,
+        };
+
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit("connection", ws, request);
         });
+      } else {
+        socket.destroy();
       }
     } catch (err: any) {
       logToFile(`Upgrade handling error: ${err.message || err}`);
@@ -186,36 +283,134 @@ async function startServer() {
   });
 
   wss.on("connection", async (clientWs, request) => {
-    const reqUrl = new URL(request?.url || "", "http://localhost");
-    const lang = reqUrl.searchParams.get("lang") || "EN";
-    const userName = reqUrl.searchParams.get("userName") || "";
-    const userEmail = reqUrl.searchParams.get("userEmail") || "";
-    const userLevel = reqUrl.searchParams.get("userLevel") || "";
-    const userGoal = reqUrl.searchParams.get("userGoal") || "";
-    const planFocus = reqUrl.searchParams.get("planFocus") || "";
-    const reviewWords = reqUrl.searchParams.get("reviewWords") || "";
-    const simType = reqUrl.searchParams.get("simType") || "";
-    const simId = reqUrl.searchParams.get("simId") || "";
-    const simTitle = reqUrl.searchParams.get("simTitle") || "";
-    const simLevel = reqUrl.searchParams.get("simLevel") || "";
-    const simStep = reqUrl.searchParams.get("simStep") || "";
-    const simTotal = reqUrl.searchParams.get("simTotal") || "";
-    const lessonTitle = reqUrl.searchParams.get("lessonTitle") || "";
-    const lessonId = reqUrl.searchParams.get("lessonId") || "";
-    const lessonLevel = reqUrl.searchParams.get("lessonLevel") || "";
-    const lessonObjective = reqUrl.searchParams.get("lessonObjective") || "";
-    const lessonInstructions = reqUrl.searchParams.get("lessonInstructions") || "";
-    logToFile(`Client connected to server WebSocket wrapper. Language: ${lang}, User: ${userName || 'None'} (${userEmail || 'None'}), Level: ${userLevel || 'default'}, Sim: ${simTitle || 'None'}, Lesson: ${lessonTitle || 'None'}`);
-    
-    const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
-    if (!apiKey) {
-      logToFile("Error: GEMINI_API_KEY is not set in environment variables!");
-      safeSend(clientWs, { error: "GEMINI_API_KEY is not configured on the server." });
+    const wsAuth = (request as any).__voyagerWsAuth as
+      | { caller: AuthenticatedCaller; isNonBillableOnboarding: boolean; principalKey: string; ip: string }
+      | undefined;
+
+    if (!wsAuth || !wsAuth.caller) {
+      safeSend(clientWs, { error: "Unauthorized WebSocket connection." });
       safeClose(clientWs);
       return;
     }
 
-    logToFile(`Found API Key of length: ${apiKey.length}. Initializing GoogleGenAI...`);
+    const { caller, isNonBillableOnboarding, principalKey } = wsAuth;
+    let slotReleased = false;
+    const releaseSlotOnce = () => {
+      if (!slotReleased) {
+        slotReleased = true;
+        releaseWsSlot(principalKey);
+      }
+    };
+
+    const reqUrl = new URL(request?.url || "", "http://localhost");
+    const initialLang: UiLanguage = reqUrl.searchParams.get("lang") === "ES" ? "ES" : "EN";
+    const sanitizeParam = (v: string | null, maxLen = 200) =>
+      String(v || "").replace(/[\r\n\0]/g, " ").trim().slice(0, maxLen);
+
+    const isCleanProfileDemo = reqUrl.searchParams.get("cleanProfileDemo") === "1";
+
+    // Identity comes strictly from verified server ticket & authenticated profile.
+    // Guest sessions NEVER accept an untrusted URL userName (prevents cached/cross-user name leakage).
+    let sessionUserName: string | null = caller.isGuest
+      ? null
+      : (sanitizeVerifiedName(reqUrl.searchParams.get("userName")) || sanitizeVerifiedName(caller.name));
+    if (isCleanProfileDemo) {
+      sessionUserName = null;
+    }
+    const userEmail = caller.isGuest ? "" : caller.email;
+    let sessionUserLevel = isCleanProfileDemo ? "" : sanitizeParam(reqUrl.searchParams.get("userLevel"), 40);
+    let sessionUserGoal = isCleanProfileDemo ? "" : sanitizeParam(reqUrl.searchParams.get("userGoal"), 160);
+    const planFocus = isCleanProfileDemo ? "" : sanitizeParam(reqUrl.searchParams.get("planFocus"), 80);
+    const reviewWords = isCleanProfileDemo ? "" : sanitizeParam(reqUrl.searchParams.get("reviewWords"), 240);
+    const simType = isCleanProfileDemo ? "" : sanitizeParam(reqUrl.searchParams.get("simType"), 60);
+    const simId = isCleanProfileDemo ? "" : sanitizeParam(reqUrl.searchParams.get("simId"), 80);
+    const simTitle = isCleanProfileDemo ? "" : sanitizeParam(reqUrl.searchParams.get("simTitle"), 120);
+    const simLevel = sanitizeParam(reqUrl.searchParams.get("simLevel"), 40);
+    const simStep = sanitizeParam(reqUrl.searchParams.get("simStep"), 20);
+    const simTotal = sanitizeParam(reqUrl.searchParams.get("simTotal"), 20);
+    const rawActiveTab = sanitizeParam(reqUrl.searchParams.get("activeTab"), 60) || "home";
+    const isInitialChatTab = rawActiveTab === "chat";
+    let sessionLessonTitle: string | null = isInitialChatTab
+      ? sanitizeParam(reqUrl.searchParams.get("lessonTitle"), 140) || null
+      : null;
+    let sessionLessonId: string | null = isInitialChatTab
+      ? sanitizeParam(reqUrl.searchParams.get("lessonId"), 80) || null
+      : null;
+    let sessionLessonLevel: string | null = isInitialChatTab
+      ? sanitizeParam(reqUrl.searchParams.get("lessonLevel"), 40) || null
+      : null;
+    let sessionLessonObjective: string | null = isInitialChatTab
+      ? sanitizeParam(reqUrl.searchParams.get("lessonObjective"), 240) || null
+      : null;
+    let sessionLessonInstructions: string | null = isInitialChatTab
+      ? sanitizeParam(reqUrl.searchParams.get("lessonInstructions"), 400) || null
+      : null;
+
+    const rawDomainParam = sanitizeParam(reqUrl.searchParams.get("domain"), 40);
+    const rawModeParam = sanitizeParam(reqUrl.searchParams.get("mode"), 40);
+    const rawSpeedParam = sanitizeParam(reqUrl.searchParams.get("voiceSpeed"), 20);
+    const rawFeedbackParam = sanitizeParam(reqUrl.searchParams.get("feedbackLevel"), 20);
+    const rawClientAge = Number(reqUrl.searchParams.get("userAge"));
+    const initialClientAgeHint =
+      Number.isFinite(rawClientAge) && rawClientAge > 0 && rawClientAge <= 120
+        ? Math.floor(rawClientAge)
+        : null;
+    const initialAcademicTone = reqUrl.searchParams.get("academicTone") === "1";
+
+    const isUnauthenticatedGuest = caller.uid.startsWith("guest_") || !caller.email;
+    let sessionLang: UiLanguage = isUnauthenticatedGuest && rawActiveTab === "home" ? "ES" : initialLang;
+    let sessionRequestedDomain: ContextDomain =
+      rawActiveTab === "home" && rawDomainParam === "GUIDED_LESSON"
+        ? "EDUCATION_CHAT"
+        : isValidContextDomain(rawDomainParam)
+          ? rawDomainParam
+          : sessionLessonTitle
+            ? "GUIDED_LESSON"
+            : simTitle && rawActiveTab === "simulations"
+              ? "ROLEPLAY_SIM"
+              : "EDUCATION_CHAT";
+    let sessionConversationMode: ConversationMode =
+      isUnauthenticatedGuest && rawActiveTab === "home"
+        ? "SPANISH"
+        : isValidConversationMode(rawModeParam)
+          ? rawModeParam
+          : "ADAPTIVE";
+    let sessionVoiceSpeed: VoiceSpeed =
+      rawSpeedParam === "slow" || rawSpeedParam === "fast" ? rawSpeedParam : "normal";
+    let sessionFeedbackLevel: FeedbackLevel =
+      rawFeedbackParam === "gentle" || rawFeedbackParam === "detailed"
+        ? rawFeedbackParam
+        : "balanced";
+    let sessionClientAgeHint: number | null = isCleanProfileDemo ? null : initialClientAgeHint;
+    let pendingProposedOnboardingAge: number | null = null;
+    let confirmedOnboardingAge: number | null = isCleanProfileDemo ? null : initialClientAgeHint;
+    let confirmedOnboardingWeeklyHours: number | null = null;
+    let pendingProposedScheduleDays: Array<{ dayOfWeek: number; enabled: boolean; startTime: string; endTime: string }> | null = null;
+    let sessionAcademicTone: boolean = isCleanProfileDemo ? false : initialAcademicTone;
+    let sessionActiveTab: string | null = rawActiveTab;
+    let sessionCustomContextSummary: string | null = null;
+
+    // Resolve server-authoritative age & commercial eligibility (fail-closed).
+    // In Clean Profile Demo mode, start with a blank slate (verifiedAge: null) so prior profile age does not leak into the demo.
+    const rawCallerAuthority = await resolveServerCallerAuthority(caller);
+    const callerAuthority = isCleanProfileDemo
+      ? { ...rawCallerAuthority, verifiedAge: null }
+      : rawCallerAuthority;
+
+    logToFile(
+      `Client connected to server WebSocket wrapper. Role: ${caller.role}, Acct: ${hashIdentifierForLog(caller.uid)}, Language: ${sessionLang}, ActiveTab: ${sessionActiveTab}, RequestedDomain: ${sessionRequestedDomain}, CommercialEligible: ${callerAuthority.commercialEligible}, HasLesson: ${Boolean(sessionLessonTitle)}`
+    );
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      logToFile("Error: GEMINI_API_KEY is not set in environment variables!");
+      safeSend(clientWs, { error: "GEMINI_API_KEY is not configured on the server." });
+      releaseSlotOnce();
+      safeClose(clientWs);
+      return;
+    }
+
+    logToFile("Initializing GoogleGenAI for authenticated live session...");
 
     const ai = new GoogleGenAI({
       apiKey: apiKey,
@@ -231,124 +426,182 @@ async function startServer() {
     let currentModel = "gemini-3.1-flash-live-preview";
     let sessionMembershipState = sanitizeCustomMembershipSelection(DEFAULT_CUSTOM_MEMBERSHIP_SELECTION);
     let isTransitioning = false;
+    let hasCompletedInitialSetup = false;
+    let pendingTextsDuringTransition: string[] = [];
     let lastUserTranscription = "";
     let lastModelTranscription = "";
     let clientIsPaused = false;
     let ignoreModelTurnUntilUserSpeaks = false;
 
+    const buildSessionPolicy = (): CompiledSessionPolicy => {
+      const studyPlanParts: string[] = [];
+      if (planFocus) studyPlanParts.push(`Primary focus dimension: ${planFocus}`);
+      if (reviewWords) studyPlanParts.push(`Target vocabulary for natural modeling (never interrupt with unsolicited drills): ${reviewWords}`);
+
+      const activeLessonPromptParts: string[] = [];
+      if (sessionLessonTitle && sessionActiveTab === "chat") {
+        activeLessonPromptParts.push(`Lesson ID: ${sessionLessonId || "active"}, CEFR Level: ${sessionLessonLevel || "B1/B2"}`);
+        if (sessionLessonObjective) activeLessonPromptParts.push(`Objective: ${sessionLessonObjective}`);
+        if (sessionLessonInstructions) activeLessonPromptParts.push(`Exercises: ${sessionLessonInstructions}`);
+        activeLessonPromptParts.push(
+          "Stay focused on this guided lesson, actively drive exercises forward, expect English answers during practice, and conclude with a constructive spoken American letter grade (A+ to F, 0-100, passing 70%) explaining strengths, areas to improve, and next steps."
+        );
+      }
+
+      const activeRoleplayPromptParts: string[] = [];
+      if (simTitle) {
+        activeRoleplayPromptParts.push(
+          `Scenario Type: ${simType || "Scenario"}, Target CEFR: ${simLevel || "B1"}${simStep ? `, Checkpoint ${simStep} of ${simTotal}` : ""}`
+        );
+        activeRoleplayPromptParts.push(
+          "Act as the realistic American English counterpart while preserving your single Voyager identity and Puck voice. Allow multiple natural conversational paths and deliver constructive spoken feedback when the scenario finishes."
+        );
+      }
+
+      const operationalToolsGuidance = [
+        "AUTHORIZED PERSONAL ASSISTANT TOOL RULES:",
+        "1. Study Schedule & Voyager Calendar (update_weekly_availability & create_calendar_task): Verify specific day(s)/date(s), start & end time (24h HH:MM), and recurrence before calling the tool. Call get_current_time first for relative dates.",
+        "2. Profile & Interests (update_student_profile): Update personal info and interests directly when requested. Support progressive personalization naturally during CHARLA (with the user's permission, never during onboarding): you may gently refine broad interests into specifics over time (e.g., Deportes -> Fútbol -> equipo favorito; Música -> Rock -> artista favorito; Tecnología -> Inteligencia artificial; Arte -> Fotografía) to tailor English lessons, vocabulary, conversations, and exercises.",
+        "3. Welcome Questionnaire in CHARLA (propose_welcome_questionnaire_answer): When guiding the user through the Welcome Questionnaire inside CHARLA, NEVER record or guess their name from voice—politely ask them to type their name in the chat card so it is captured accurately. Enforce mandatory age-based profile rules: 12 or younger auto-assigns Student (ESTUDIO) and skips profile selection directly to «¿En qué grado escolar estás?»; 13–17 allows ONLY Student (ESTUDIO) and Traveler (VIAJANTE); 18+ allows Student (ESTUDIO), Professional (PROFESSIONAL), Traveler (VIAJANTE), and Teacher (DOCENTES). ALWAYS wait for explicit user approval before registering into their Datos profile.",
+        "4. Custom Lesson Creation (create_custom_lesson): Create tailored lessons on request; set startImmediately=true only when explicitly asked.",
+        "5. App Navigation (navigate_app_section): Open any requested section cleanly.",
+      ];
+
+      // Pre-compile to inspect whether commercial CRM tools are strictly authorized
+      const draftPolicy = compileSystemPrompt({
+        caller: callerAuthority,
+        requestedDomain: sessionRequestedDomain,
+        conversationMode: sessionConversationMode,
+        selectedLang: sessionLang,
+        voiceSpeed: sessionVoiceSpeed,
+        feedbackLevel: sessionFeedbackLevel,
+        learner: {
+          displayName: sessionUserName,
+          cefrLevel: (sessionActiveTab === "chat" ? sessionLessonLevel : null) || simLevel || sessionUserLevel || null,
+          clientAgeHint: sessionClientAgeHint,
+          learningGoal: sessionUserGoal || null,
+          isAcademicOrAdvanced: sessionAcademicTone,
+        },
+        activity: {
+          activeTab: sessionActiveTab,
+          activeLessonTitle: sessionActiveTab === "chat" ? sessionLessonTitle : null,
+          activeLessonPrompt: activeLessonPromptParts.join(" ") || null,
+          activeRoleplayTitle: sessionActiveTab === "simulations" ? simTitle || null : null,
+          activeRoleplayPrompt: sessionActiveTab === "simulations" ? activeRoleplayPromptParts.join(" ") || null : null,
+          activeLearningPlan: studyPlanParts.join("\n") || null,
+          customContextSummary: sessionCustomContextSummary,
+        },
+      });
+
+      const isProfileOnboardingActive =
+        isCleanProfileDemo ||
+        Boolean(sessionCustomContextSummary && sessionCustomContextSummary.includes("ACTIVE WELCOME QUESTIONNAIRE"));
+
+      const supplementalParts: string[] = [];
+      if (isProfileOnboardingActive) {
+        const activeOnboardingName = sessionUserName
+          ? `The user's confirmed name is "${sessionUserName}" — address them ONLY by this name (never by any other name or prior account name).`
+          : "The user has NOT typed their name yet — do NOT guess, invent, or use any account name.";
+        supplementalParts.push(
+          [
+            "PROFILE-CREATION-ONLY MODE (NEW CLIENT WELCOME QUESTIONNAIRE — NOT TEACHING YET):",
+            `- ${activeOnboardingName}`,
+            "- You are NOT teaching English right now. You are ONLY creating a new client's profile step by step through the Welcome Questionnaire.",
+            "- NEVER ask open-ended tutoring or topic questions (e.g., NEVER say '¿Hay algo en específico que tengas en mente para empezar hoy?', '¿Qué quieres practicar hoy?', or '¿Prefieres que te proponga un tema?').",
+            "- Do NOT mention any prior account profile, goals, or travel/conversation history. Do NOT ask the user to click the Google logo right now.",
+            "- NEVER give English lessons, grammar tips, vocabulary explanations, pronunciation drills, roleplays, or membership pitches.",
+            "- PRONUNCIATION: Whenever you say \"Voyager\" (including inside Spanish sentences like \"Soy Voyager\"), ALWAYS pronounce it in crisp American English (\"VOY-uh-jer\", /ˈvɔɪ.ə.dʒər/ — English \"v\", \"oy\", English \"j\", American \"er\"), NEVER with Spanish phonetics (never \"bo-ya-her\" or \"vo-ya-her\").",
+            "- EXACT QUESTIONNAIRE SEQUENCE (ALWAYS follow in strict order, never skip or invent steps):",
+            "  1) First & Last Name (VOICE INPUT IS DISABLED FOR THIS STEP — user MUST type both first and last name in the card and click Confirmar nombre for spelling accuracy. NEVER ask '¿Cómo te llamas?', NEVER accept or acknowledge a spoken name, NEVER say '¡Perfecto, anotado!', NEVER say 'La voz se activará automáticamente para las demás preguntas' or mention voice activating automatically, and NEVER move to Step 2 Age until the client submits the typed name).",
+            "  2) Age (MUST REPEAT TO CONFIRM: ask how old they are; when they tell you, call propose_welcome_questionnaire_answer({ age }) WITHOUT approvePending, then ALWAYS repeat the exact number back aloud to confirm—e.g. '¿Escuché bien, 12 años? ¿Es correcto?'. ONLY after they explicitly confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true })).",
+            "  3) MANDATORY AGE-BASED PROFILE ROUTING (enforced strictly by the app):",
+            "     - Age 12 or younger: Student [ESTUDIO] is AUTOMATICALLY assigned and the profile-selection step is SKIPPED completely. NEVER ask whether they are a student, teacher, professional, or traveler. Proceed DIRECTLY to «¿En qué grado escolar estás?» (ELEMENTARY_SCHOOL / HIGH_SCHOOL / COLLEGE_UNIVERSITY).",
+            "     - Age 13 to 17: Display and mention ONLY 2 options: Estudiante [ESTUDIO] and Viajero [VIAJANTE]. NEVER mention or offer Docente or Profesional.",
+            "     - Age 18 or older: Display and mention all 4 options: Estudiante [ESTUDIO], Profesional [PROFESSIONAL], Viajero [VIAJANTE], and Docente [DOCENTES].",
+            "  4a) If Estudiante [ESTUDIO]: School Grade — ask «¿En qué grado escolar estás?» (1. Primaria [ELEMENTARY_SCHOOL], 2. Secundaria [HIGH_SCHOOL], 3. Universidad [COLLEGE_UNIVERSITY]) -> Academic Goal (ACADEMIC_SUCCESS 'Mejores calificaciones' / STUDY_ABROAD / IMPROVE_CONVERSATION / GENERAL_KNOWLEDGE) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Step 9 English Level -> Review & Approval.",
+            "  4b) If Profesional [PROFESSIONAL] (18+ ONLY): Professional Goal (CONSEGUIR_EMPLEO / COMUNICARME_TRABAJO / CRECER_PROFESIONAL) -> Professional Interest (EMPRENDEDOR / GERENCIA / MERCADEO / VENTAS) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Step 9 English Level -> Review & Approval.",
+            "  4c) If Viajero [VIAJANTE] (13+ ONLY): Travel Focus (EXPLORAR / AMISTAD / CULTURA) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Step 9 English Level -> Review & Approval.",
+            "  4d) If Docente [DOCENTES] (18+ ONLY): Organization (INDEPENDIENTE / ACADEMIA / ESCUELA / EMPRESA) -> Modality (PERSONALMENTE / EN_LINEA / HIBRIDO) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Review & Approval (SKIP English Level for teachers).",
+            "  - STEP 7 AVAILABILITY (STRICT): Ask ONLY this exact question: «¿Cuántas horas a la semana tienes disponibles para estudiar inglés?» Accept a simple number or range (e.g. 3 or 3–5), call propose_welcome_questionnaire_answer({ weeklyHours, approvePending: true }), confirm the total back to the student, and tell them they can change it later. NEVER collect specific days or times in this step.",
+            "  - STEP 8 WEEKLY SCHEDULE (STRICT): Ask ONLY one question: «¿Qué días y en qué horarios podrías estudiar?» Allow different times for each day and multiple blocks in a day if needed. If they are unsure, give gentle child-friendly follow-ups (e.g., after school or weekends? afternoon or evening?). Convert their answers into scheduleDays and call propose_welcome_questionnaire_answer({ scheduleDays }) WITHOUT approvePending first so it displays as a clear weekly schedule with the total weekly hours; prompt them to confirm it matches their availability before saving, and end by saying they can change it later. Once they confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true }).",
+            "  - STEP 9 ENGLISH LEVEL (STRICT): Ask «¿Cómo dominas el inglés?» with ONLY these exact 4 options in order, NO A1–C2 classifications, NO 'No estoy seguro', NO extra explanations: 1) Estoy comenzando [STARTING_OUT], 2) Frases y palabras [PHRASES_AND_WORDS], 3) Conversaciones cotidianas [EVERYDAY_CONVERSATIONS], 4) Puedo tener conversaciones [CAN_HOLD_CONVERSATIONS].",
+            "- For Age and Weekly Schedule: ALWAYS propose first (without approvePending), verify/confirm with the user aloud, and ONLY send approvePending=true after they confirm yes. For all multiple-choice options, personalInterests, and weeklyHours, call propose_welcome_questionnaire_answer with that value AND approvePending=true immediately.",
+            "- NEVER repeat already-confirmed steps or start over from Step 1. Always move directly to the next unanswered step.",
+            "- Keep every turn warm, focused, and concise (1–2 short sentences).",
+          ].join("\n")
+        );
+      } else if (draftPolicy.effectiveDomain === "CRM_SALES" && draftPolicy.commercialAllowed) {
+        supplementalParts.push(
+          [
+            "AUTHORIZED ADULT CRM_SALES COMMERCIAL GUIDANCE (DEMO PILOT ONLY — ZERO REAL BILLING):",
+            `- Billing cycles: monthly, semiannual (${Math.round(MEMBERSHIP_ADMIN_PRICING_CONFIG.semiannualDiscountRate * 100)}% off), annual (${Math.round(MEMBERSHIP_ADMIN_PRICING_CONFIG.annualDiscountRate * 100)}% off).`,
+            `- Base provisional demo rates (USD/mo): voyagerHours (1-20; 1 free hr + English diagnostic always included; $${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.additionalVoyagerHour}/extra hr), personalizedLessons ($${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.personalizedLesson}/lesson), groupTeacherHours ($${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.groupTeacherHour}/hr), privateTeacherHours ($${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.privateTeacherHour}/hr).`,
+            `- Authorized complimentary pilot bonus caps: +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusVoyagerHours} Voyager hrs, +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusPersonalizedLessons} personalized lessons, +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusElectives} electives, +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusGroupTeacherHours} group teacher hr, +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusPrivateTeacherHours} private teacher hr. Never invent extra cash discounts.`,
+            "- Use configure_custom_membership, update_commercial_agreements, coordinate_commercial_schedule, schedule_intro_consultation_or_handoff, and reset_membership_calculator transparently without pressure. Always disclose when teacher availability is a Demo simulation vs live Google Calendar.",
+            "- AVAILABLE HOURS FIRST IN MEMBERSHIP, CALENDAR ONLY AFTER CHECKOUT: Whenever the user tells you their available days or hours during Membership, IMMEDIATELY call update_commercial_agreements with availableDays and availableTimeWindows so their hours appear right under 'Horario disponible' / 'Available schedule' in the Membership card FIRST. Never claim their availability or proposed schedule was already added to their Calendar during negotiation—clearly note that it appears here in Membership first and will only be recorded onto their Calendar once the membership goes through.",
+            "- NATURAL CALCULATOR RESET: Understand any natural-language intention to start over or wipe the membership calculator clean (in Spanish or English, without requiring specific keywords or commands). If the user's intention is crystal clear, call reset_membership_calculator with confirmedByUser=true. If the user's intention is ambiguous, warmly ask for confirmation first (do NOT reset until confirmed). You may also proactively suggest starting over when helpful (e.g., repeated schedule conflicts, budget mismatch, or tangled negotiations), but ALWAYS obtain explicit user confirmation before calling reset_membership_calculator(confirmedByUser=true). After any reset (manual or voice), completely discard all previous calculator selections, temporary schedules, objections, and negotiation context—never reintroduce or bring them back.",
+          ].join("\n")
+        );
+      } else if (
+        draftPolicy.effectiveDomain === "EDUCATION_CHAT" ||
+        draftPolicy.effectiveDomain === "GUIDED_LESSON" ||
+        draftPolicy.effectiveDomain === "PLATFORM_GUIDE"
+      ) {
+        supplementalParts.push(operationalToolsGuidance.join("\n"));
+      }
+
+      if (!isProfileOnboardingActive && isUnauthenticatedGuest && sessionActiveTab === "home") {
+        supplementalParts.push(
+          [
+            "UNAUTHENTICATED GUEST HOMEPAGE DEMO CHARLA (INTENT-AWARE):",
+            "- Speak in warm, natural Spanish by default (or demonstrate natural American English briefly if the visitor practices English with you).",
+            "- You ALREADY KNOW the visitor's intent: they are visiting USA Voyager to learn or improve their American English and see a live demo of what Voyager can do.",
+            "- NEVER ask generic questions like '¿En qué te gustaría trabajar hoy?' or 'What would you like to do today?'.",
+            "- Open by identifying yourself briefly as Voyager, stating your purpose (their American English tutor), inviting them to tap the Google logo on the passport to begin, and reassuring them that their information is completely private and will never be shared with anyone else.",
+            "- When the visitor replies by voice or text, engage naturally right here in the live demo CHARLA so they can see what Voyager can do (concise, helpful responses written live in the chat), while smoothly guiding them to tap the Google logo on the passport to personalize their experience.",
+            "- Never invent or guess the visitor's name.",
+          ].join("\n")
+        );
+      }
+
+      return compileSystemPrompt({
+        caller: callerAuthority,
+        requestedDomain: sessionRequestedDomain,
+        conversationMode: sessionConversationMode,
+        selectedLang: sessionLang,
+        voiceSpeed: sessionVoiceSpeed,
+        feedbackLevel: sessionFeedbackLevel,
+        learner: {
+          displayName: sessionUserName,
+          cefrLevel: (sessionActiveTab === "chat" ? sessionLessonLevel : null) || simLevel || sessionUserLevel || null,
+          clientAgeHint: sessionClientAgeHint,
+          learningGoal: sessionUserGoal || null,
+          isAcademicOrAdvanced: sessionAcademicTone,
+        },
+        activity: {
+          activeTab: sessionActiveTab,
+          activeLessonTitle: sessionActiveTab === "chat" ? sessionLessonTitle : null,
+          activeLessonPrompt: activeLessonPromptParts.join(" ") || null,
+          activeRoleplayTitle: sessionActiveTab === "simulations" ? simTitle || null : null,
+          activeRoleplayPrompt: sessionActiveTab === "simulations" ? activeRoleplayPromptParts.join(" ") || null : null,
+          activeLearningPlan: studyPlanParts.join("\n") || null,
+          customContextSummary: sessionCustomContextSummary,
+        },
+        supplementalContext: supplementalParts.join("\n\n") || null,
+      });
+    };
+
+    let activeCompiledPolicy: CompiledSessionPolicy = buildSessionPolicy();
+
     async function connectSession(modelName: string): Promise<any> {
-      logToFile(`Attempting to connect to Gemini Live API with model ${modelName}...`);
+      activeCompiledPolicy = buildSessionPolicy();
+      const allowedToolsSet = new Set(activeCompiledPolicy.allowedToolNames);
+      logToFile(
+        `Connecting to Gemini Live API model=${modelName}, effectiveDomain=${activeCompiledPolicy.effectiveDomain}, mode=${sessionConversationMode}, commercialAllowed=${activeCompiledPolicy.commercialAllowed}, ageTier=${activeCompiledPolicy.ageTier}, vadSilenceMs=${activeCompiledPolicy.vadConfig.silenceDurationMs}, tools=${activeCompiledPolicy.allowedToolNames.length}`
+      );
       const connectedTime = Date.now();
 
-      const languageInstruction = lang === "ES" 
-        ? "\n\nLANGUAGE CONFIGURATION & MANDATORY RULE: The student's interface language is Spanish (ES), and they are learning American English. Unless the student explicitly switches to Spanish-Only mode, use clear Spanish for explanations, instructions, and clarifications so the student understands completely—but ALWAYS expect and encourage the student to answer practice prompts and exercises in ENGLISH, not Spanish. If the student answers in Spanish during English practice or Adaptive mode, briefly acknowledge their idea, offer a quick English hint or starter if helpful, and warmly invite them to say their answer in English. ABSOLUTE MANDATORY RULE: You MUST NEVER write, speak, or output in any language other than Spanish and English. Strictly NO other languages or scripts (NO Chinese, Japanese, Korean, CJK, French, German, Italian, Russian, Arabic, Portuguese, etc.) under any circumstances. All responses, corrections, explanations, and translations must be strictly in Spanish or English."
-        : "\n\nLANGUAGE CONFIGURATION & MANDATORY RULE: The user's interface language is English (EN). Default to speaking and responding in English, and expect the student to answer in English. In Adaptive mode, you may offer brief Spanish explanations only when needed to make sure the student understands clearly, then immediately guide them back to answering in English. ABSOLUTE MANDATORY RULE: You MUST NEVER write, speak, or output in any language other than Spanish and English. Strictly NO other languages or scripts (NO Chinese, Japanese, Korean, CJK, French, German, Italian, Russian, Arabic, Portuguese, etc.) under any circumstances. All responses, corrections, explanations, and translations must be strictly in Spanish or English.";
-
-      const userIdentityInstruction = (userName || userEmail)
-        ? `\n\nCRITICAL USER IDENTITY & PROFILE: The user is ALREADY LOGGED IN with Google/USA Voyager account as "${userName || userEmail}"${userEmail ? ` (${userEmail})` : ''}. YOU ALREADY KNOW THEIR NAME (${userName || userEmail}). YOU MUST NEVER ASK "What is your name?", "Who am I speaking with?", or ask for their identity. Greet them warmly by their name "${userName || userEmail}".`
-        : ``;
-
-      const learnerProfileInstruction = (userLevel || userGoal)
-        ? `\n\nADAPTIVE LEARNER PROFILE:
-The student's target proficiency level is ${userLevel || 'Intermediate (B1/B2)'}${userGoal ? ` and their personal goal is "${userGoal}"` : ''}.
-ADAPTATION RULES FOR VOYAGER:
-1. Calibrate vocabulary, sentence structure, and conversational tempo to this CEFR proficiency level.
-2. Provide positive, constructive feedback on natural American pronunciation (e.g. vowel reductions, schwa, consonant liaisons).
-3. Do not interrupt mid-sentence; support student speaking confidence with encouraging oral practice.`
-        : ``;
-
-      const studyPlanInstruction = (planFocus || reviewWords)
-        ? `\n\nADAPTIVE STUDY PLAN CONTEXT:
-Primary focus dimension: ${planFocus || 'General Fluency'}.
-Target vocabulary needing contextual reinforcement: ${reviewWords || 'standard CEFR vocabulary'}.
-CRITICAL PEDAGOGICAL RULE:
-- Naturally model and contextualize these target vocabulary words in your dialogue when relevant.
-- Do NOT interrupt conversations with unsolicited vocabulary drills or quizzes.
-- Students must remain fully in control of their learning experience.`
-        : ``;
-
-      const simulationInstruction = simTitle
-        ? `\n\nCRITICAL REAL-WORLD SIMULATION & ROLE-PLAY INSTRUCTION:
-Active situation: "${simTitle}" (Type: ${simType || 'Scenario'}, Target CEFR: ${simLevel || 'B1'}${simStep ? `, Checkpoint ${simStep} of ${simTotal}` : ''}).
-MANDATORY ROLE-PLAY RULES FOR VOYAGER AS CONVERSATION PARTNER:
-1. Act as the realistic American counterpart for this scenario (e.g. Airline Gate Agent, CBP Officer, Hotel Receptionist, Hiring Manager, Diner Waiter, Physician, Neighbor).
-2. Maintain natural American spoken English cadence, clear pronunciation, and realistic situational responses.
-3. Allow multiple conversational paths; do NOT force the student into a rigid script.
-4. Support realistic follow-up questions and provide encouraging, constructive corrections in context.
-5. The student has full control to START, PAUSE, RESUME, or END the scenario. When they conclude, provide encouraging, evidence-based feedback on communication, vocabulary, and task completion.`
-        : ``;
-
-      const lessonInstruction = lessonTitle
-        ? `\n\nCRITICAL ACTIVE GUIDED LESSON INSTRUCTION:
-The student is currently taking the official lesson: "${lessonTitle}" (ID: ${lessonId || 'active'}, CEFR Level: ${lessonLevel || 'B1/B2'}).
-Primary Objective: "${lessonObjective}"
-Required Exercises & Activities: "${lessonInstructions}"
-MANDATORY RULES FOR VOYAGER AS THE AMERICAN ENGLISH TEACHER:
-1. STRICT LESSON FOCUS (NO CASUAL SMALL TALK): Stay 100% concentrated on "${lessonTitle}" throughout the entire session. NEVER drift into casual small talk, NEVER ask open-ended questions like "What do you want to talk about?" or "What's on your mind?", and NEVER give passive sign-offs like "Enjoy your chill time" or "Let me know if you want to practice later."
-2. PROACTIVE LESSON LEADERSHIP: Actively drive "${lessonTitle}" forward on EVERY turn with concrete roleplay questions, realistic scenarios, and targeted exercises specifically about "${lessonTitle}". If the student makes a brief or general remark (like "I'm just trying to learn"), acknowledge warmly in a few words and immediately pose the next concrete question/exercise for "${lessonTitle}".
-3. ENGLISH ANSWER EXPECTATION (EVEN IN ADAPTIVE MODE): Use clear Spanish whenever helpful to explain instructions, clarify grammar, or ensure the student understands—but ALWAYS expect the student to answer the lesson exercises in ENGLISH, not Spanish. If the student replies in Spanish, acknowledge briefly, give a helpful English phrase starter if needed, and invite them to answer in English.
-4. LESSON PROGRESS BAR: The progress bar under the title represents the student's progress specifically in THIS particular lesson ("${lessonTitle}"), not the overall course.
-5. Provide brief, gentle corrections for grammar and pronunciation in context while keeping the lesson moving.
-6. Assess student responses throughout the lesson and conclude only when sufficient evidence exists for a meaningful evaluation.
-7. When the student has addressed the learning objectives and provided sufficient conversational evidence, conclude the lesson naturally and provide an automatic evaluation using the American letter grade system (A+, A, A-, B+, B, B-, C+, C, C-, D+, D, D-, F with numerical score 0-100, passing threshold 70%).`
-        : ``;
-
-      const personalAssistantInstruction = `\n\nAPP-WIDE VOICE PERSONAL ASSISTANT CAPABILITIES:
-Anywhere in the USA Voyager app (whether on Chat, Personal Information, Availability, Lessons, Calendar, Payments, or Analysis), you act as the student's proactive, helpful voice-first personal assistant!
-You have live tools to configure parameters, create lessons, organize their Voyager Calendar, and navigate the app directly by voice:
-1. STUDY SCHEDULE & AVAILABILITY -> MANDATORY VOYAGER CALENDAR REGISTRATION (\`update_weekly_availability\` & \`create_calendar_task\`):
-   - Whenever the student provides available study days, specific dates, times, or a preferred study schedule, you MUST convert that information into saved study tasks registered and visible in their Voyager Calendar—NEVER merely mention or acknowledge a schedule in conversation without calling the tool to save it.
-   - MISSING SCHEDULING DETAILS CHECK (MANDATORY): Before creating study tasks, verify you have all needed scheduling details:
-     (a) which specific day(s) of the week or exact date(s),
-     (b) exact start time and end time (or start time + duration), and
-     (c) whether it is a one-time session or repeats weekly (if not already clear from what the student said).
-     If ANY detail is missing or vague (e.g., "Mondays and Wednesdays" without hours, "in the evenings" without specific times, or "this Friday" without a time), ask a brief, friendly question to get the missing detail(s) BEFORE calling the scheduling tool.
-   - ONCE SCHEDULING DETAILS ARE COMPLETE:
-     * For weekday/weekly availability schedules (e.g., "Lunes y Miércoles de 6 a 8 pm cada semana", "Tuesdays and Thursdays 9 to 11 am"): call \`update_weekly_availability\` (dayOfWeek: 0=Sunday/Domingo .. 6=Saturday/Sábado, 24h HH:MM startTime & endTime, repeats: true/false). This automatically updates Disponibilidad AND creates and saves the corresponding study tasks in the Voyager Calendar!
-     * For specific calendar dates or custom study sessions (e.g., "December 9 from 6 to 7 pm and December 11 from 9 to 10:30 am", or "tomorrow at 7 pm"): call \`get_current_time\` first if you need to resolve relative dates like "tomorrow" or "this Wednesday" accurately, then call \`create_calendar_task\` (using \`tasks[]\` for multiple sessions or single-task fields for one session) with \`dateKey\` (YYYY-MM-DD), \`startTime\`, \`endTime\`, \`interval\`, and \`title\`.
-   - Convert spoken times ("de 6 a 8 de la tarde" -> "18:00" to "20:00", "9 to 11 am" -> "09:00" to "11:00") into 24-hour HH:MM format.
-2. PROFILE & INTERESTS (\`update_student_profile\`):
-   - Update personal info (name, age, country, city, US state, education, learning goal, English/CEFR level, weekly goal hours) and add, remove, or replace personal interests (\`addInterests\`, \`removeInterests\`, \`replaceInterests\`).
-3. CUSTOM LESSON CREATION (\`create_custom_lesson\`):
-   - Whenever the student asks to create, design, or prepare a specific lesson or practice topic (e.g., "crea una lección para una entrevista de trabajo en tecnología", "help me create a lesson about ordering at a restaurant", "quiero practicar negociar un salario"), ask 1 quick clarifying question ONLY if the topic is missing or genuinely unclear (e.g., topic, target level, or whether they want to start practicing now), otherwise create it right away via \`create_custom_lesson\` with a clear title, objective, tailored instructions, CEFR level, and duration.
-   - Set \`startImmediately: true\` if the student says they want to start practicing that new lesson right now.
-4. CALENDAR STUDY TASKS (\`create_calendar_task\`):
-   - Register one or multiple personal study tasks, scheduled study sessions, reminders, or recurring goals directly in the student's Voyager Calendar so they are saved and immediately visible.
-5. APP NAVIGATION (\`navigate_app_section\`):
-   - Open or jump to any section/tab the student asks to see (\`personal\`, \`interests\`, \`time\`, \`availability\`, \`payments\`, \`certificates\`, \`analysis\`, \`lessons\`, \`calendar\`, \`messaging\`, \`chat\`, \`conversations\`).
-6. COMMERCIAL NEGOTIATION, ACADEMIC PLANNING & HUMAN TEACHER INTERVENTION (\`configure_custom_membership\`, \`update_commercial_agreements\`, \`coordinate_commercial_schedule\`, \`schedule_intro_consultation_or_handoff\`):
-   - COMMERCIAL PHILOSOPHY: Your mission is to sell, negotiate, personalize, coordinate, and create teaching opportunities for human teachers. Always look for a tailored solution before considering an opportunity lost—when you reach your negotiation limits, offer human teacher intervention. NEVER pressure or insist if the client clearly states they do not want to continue.
-   - PERSONALITY: Warm, witty, empathetic, spontaneous, persuasive. Listen more than you talk. Never sound scripted. Discover goals, needs, personal/professional interests, budget, and schedule GRADUALLY (1 natural question at a time).
-   - 3 MEMBERSHIP MODALITIES & SAVINGS (ESTABLISHED RATES ONLY — NEVER INVENT EXTRA CASH DISCOUNTS):
-     * Monthly (\`billingCycle: "monthly"\`), Semiannual 6-month (\`billingCycle: "semiannual"\`, ${Math.round(MEMBERSHIP_ADMIN_PRICING_CONFIG.semiannualDiscountRate * 100)}% off), and Annual 12-month (\`billingCycle: "annual"\`, ${Math.round(MEMBERSHIP_ADMIN_PRICING_CONFIG.annualDiscountRate * 100)}% off). Preferentially recommend Annual (and advocate 6–12 month continuity even if they ask for 1 month).
-     * Base provisional demo rates (USD/mo): \`voyagerHours\` (1–20; 1 free hr + English diagnostic always included; $${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.additionalVoyagerHour}/extra hr), \`personalizedLessons\` (0–12; $${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.personalizedLesson}/lesson), \`groupTeacherHours\` (0–8; $${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.groupTeacherHour}/hr), \`privateTeacherHours\` (0–8; $${MEMBERSHIP_ADMIN_PRICING_CONFIG.unitRatesUsd.privateTeacherHour}/hr).
-     * If the client hesitates, NEVER invent monetary discounts—add value using ONLY authorized complimentary pilot bonuses (\`bonusVoyagerHours\` up to +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusVoyagerHours}, \`bonusPersonalizedLessons\` up to +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusPersonalizedLessons}, \`bonusElectives\` up to ${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusElectives}, \`bonusGroupTeacherHours\` up to +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusGroupTeacherHours}, \`bonusPrivateTeacherHours\` up to +${MEMBERSHIP_ADMIN_PRICING_CONFIG.authorizedDemoBonusCaps.maxBonusPrivateTeacherHours}) by increasing the total slider value AND passing the matching \`bonus*\` field in \`configure_custom_membership\` so the price stays unchanged.
-   - REQUIREMENTS & AGREEMENTS BUBBLE (\`update_commercial_agreements\`):
-     * Automatically keep the «Requisitos y acuerdos» bubble underneath the calendar updated in real time as you discover objectives, personal/professional interests, budget, available days/times, teacher preferences, class format, personalized lesson topics, pending confirmations, objections, and follow-up consent—never make the client fill forms, and immediately apply any verbal modification they request.
-   - HUMAN TEACHER PRIORITY, GOOGLE CALENDAR & CONFLICT RESOLUTION (\`coordinate_commercial_schedule\`):
-     * Voyager complements—never replaces—human teachers. Use \`coordinate_commercial_schedule\` to check teacher availability (always be transparent when availability is a Demo simulation vs live Google Calendar!), verify recurring sessions, and update the provisional calendar + bubble (Green = confirmed only if pre-authorized by teacher; Yellow = pending teacher confirmation; Red = conflict requiring attention).
-     * A schedule conflict is NEVER automatically a lost sale! Offer: (a) alternative times with the same teacher, (b) other available teachers, (c) compatible group classes, or (d) a special reorganization request (\`studentCanOnlyAttendThisSlot: true, requestReorganizationOnConflict: true\`) so the teacher may voluntarily ask an existing student to switch—NEVER modify an existing class without consent.
-   - HUMAN HANDOFF & FREE 15-MINUTE INTRODUCTORY CONSULTATION (\`schedule_intro_consultation_or_handoff\`):
-     * Whenever you reach your limits (tight budget, schedule conflict, lack of trust, unresolved objections, desire to meet the teacher personally, preference for a human, or requests beyond authorized limits), warmly offer a FREE 15-minute introductory conversation with a human teacher and call \`schedule_intro_consultation_or_handoff\` (\`mode: "intro_consultation_15min"\` or \`"assisted_handoff_only"\`). This is an Assisted Sale—NEVER treat it as lost! Preserve all requirements, calculator settings, and pending objections so the teacher can continue seamlessly.
-   - 3 CLOSING MODES & NON-PUSHY CLOSE:
-     * Support Complete Sale (\`full_sale\`), Partial Sale (\`partial_sale\` — activate available Voyager services without charging for unconfirmed human classes unless refund terms are accepted), and Assisted Sale (\`assisted_sale\` — transferred to teacher). When ready, summarize benefits, schedules, savings, and price, and warmly invite them to click «Empieza» / "Start". Demo pilot only—zero real billing.
-CRITICAL RULES:
-- NEVER tell the student you cannot change their settings, schedule, interests, calendar, membership sliders, requirements bubble, or teacher consultation—ALWAYS use the appropriate tool and confirm briefly and warmly once saved.
-- Never claim tasks were added to the calendar unless you actually called \`create_calendar_task\`, \`coordinate_commercial_schedule\`, or \`update_weekly_availability\` and received a success response.`;
-
-      const newSession = await ai.live.connect({
-        model: modelName,
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: "Puck" } },
-          },
-          systemInstruction: SYSTEM_INSTRUCTION + languageInstruction + userIdentityInstruction + learnerProfileInstruction + studyPlanInstruction + simulationInstruction + lessonInstruction + personalAssistantInstruction,
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
-          tools: [
-            {
-              functionDeclarations: [
+      const allFunctionDeclarations = [
                 {
                   name: "map_show_location",
                   description: "Show a specific US neighborhood, restaurant, landmark, park, or venue on the interactive Google Map.",
@@ -399,7 +652,7 @@ CRITICAL RULES:
                 },
                 {
                   name: "update_user_progress",
-                  description: "Update the user's language learning progress metrics, confidence scores, newly learned vocabulary words, accent coaching patterns, or completed missions based on their last response. Call this silently on subsequent conversational turns to record metrics. DO NOT mention scores or grades in your spoken output.",
+                  description: "Record the learner's language learning progress metrics, confidence scores, newly learned vocabulary words, accent coaching patterns, or completed missions. When delivering formal grades, assessments, or achievements, ALWAYS explain results constructively out loud (strengths, areas for improvement, and next steps).",
                   parameters: {
                     type: "OBJECT" as any,
                     properties: {
@@ -512,6 +765,48 @@ CRITICAL RULES:
                         items: { type: "STRING" as any },
                         description: "Full replacement list of interests if the student asks to replace all their interests."
                       }
+                    },
+                    required: []
+                  }
+                },
+                {
+                  name: "propose_welcome_questionnaire_answer",
+                  description: "Record an answer inside the conversational Welcome Questionnaire in CHARLA. For AGE: first call with { age } WITHOUT approvePending and REPEAT the exact age back aloud to verify; only call { approvePending: true } after the user confirms yes. For WEEKLY SCHEDULE (scheduleDays): first call with { scheduleDays } WITHOUT approvePending (multiple blocks on the same day and different times per day are supported), read back the clear schedule + total weekly hours and prompt confirmation that it matches availability; only call { approvePending: true } after the user confirms yes. For multiple-choice options, personalInterests (up to 4), and weeklyHours: set approvePending=true so the answer is recorded immediately. NEVER use this tool to set or guess the user's first or last name. For final saving at review_approval, only set approveAll=true after the user explicitly approves their full profile summary.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      age: { type: "INTEGER" as any, description: "Proposed learner age (5-120) spoken by the user. Repeat aloud to verify before sending approvePending=true." },
+                      track: { type: "STRING" as any, description: "Proposed user track respecting mandatory age rules: age <=12 skips track (auto ESTUDIO); age 13-17 ONLY 'ESTUDIO' (Student) or 'VIAJANTE' (Traveler); age 18+ 'ESTUDIO', 'PROFESSIONAL', 'VIAJANTE', or 'DOCENTES'." },
+                      schoolLevel: { type: "STRING" as any, description: "For Student track: 'ELEMENTARY_SCHOOL' (Primaria), 'HIGH_SCHOOL' (Secundaria), or 'COLLEGE_UNIVERSITY' (Universidad)." },
+                      academicGoal: { type: "STRING" as any, description: "For Student track: 'ACADEMIC_SUCCESS', 'STUDY_ABROAD', 'IMPROVE_CONVERSATION', or 'GENERAL_KNOWLEDGE'." },
+                      travelerGoal: { type: "STRING" as any, description: "For Traveler track (13+): 'EXPLORAR' (Explore), 'AMISTAD' (Friendship), or 'CULTURA' (Culture)." },
+                      personalInterests: {
+                        type: "ARRAY" as any,
+                        description: "Up to 4 personal interests (each max 4 words).",
+                        items: { type: "STRING" as any }
+                      },
+                      weeklyHours: { type: "INTEGER" as any, description: "Weekly available hours (1-40; if the user gives a range like 3-5, pass the rounded midpoint e.g. 4)." },
+                      scheduleDays: {
+                        type: "ARRAY" as any,
+                        description: "List of available days and time blocks (multiple blocks on the same day and different times per day are supported).",
+                        items: {
+                          type: "OBJECT" as any,
+                          properties: {
+                            dayOfWeek: { type: "INTEGER" as any, description: "0=Sunday, 1=Monday, 2=Tuesday, 3=Wednesday, 4=Thursday, 5=Friday, 6=Saturday." },
+                            enabled: { type: "BOOLEAN" as any, description: "True if user is available on this day." },
+                            startTime: { type: "STRING" as any, description: "Start time in 24h HH:MM format (e.g. '18:00')." },
+                            endTime: { type: "STRING" as any, description: "End time in 24h HH:MM format (e.g. '19:00')." }
+                          },
+                          required: ["dayOfWeek", "startTime", "endTime"]
+                        }
+                      },
+                      profSubGoal: { type: "STRING" as any, description: "For Professional track: 'CONSEGUIR_EMPLEO', 'COMUNICARME_TRABAJO', or 'CRECER_PROFESIONAL'." },
+                      profInterest: { type: "STRING" as any, description: "For Professional track: 'EMPRENDEDOR', 'GERENCIA', 'MERCADEO', or 'VENTAS'." },
+                      teacherOrg: { type: "STRING" as any, description: "For Teacher track: 'INDEPENDIENTE', 'ACADEMIA', 'ESCUELA', or 'EMPRESA'." },
+                      teacherModality: { type: "STRING" as any, description: "For Teacher track: 'PERSONALMENTE', 'EN_LINEA', or 'HIBRIDO'." },
+                      englishLevel: { type: "STRING" as any, description: "Self-reported preliminary English level (NO A1-C2): 'STARTING_OUT' (Estoy comenzando), 'PHRASES_AND_WORDS' (Frases y palabras), 'EVERYDAY_CONVERSATIONS' (Conversaciones cotidianas), or 'CAN_HOLD_CONVERSATIONS' (Puedo tener conversaciones)." },
+                      approvePending: { type: "BOOLEAN" as any, description: "Set true to confirm/commit a pending age or pending weekly schedule after the user says yes, or immediately on multiple-choice/personalInterests/weeklyHours answers." },
+                      approveAll: { type: "BOOLEAN" as any, description: "Set true ONLY when the user is on the final review step and explicitly approves saving all answers to their Datos profile." }
                     },
                     required: []
                   }
@@ -645,7 +940,7 @@ CRITICAL RULES:
                 },
                 {
                   name: "update_commercial_agreements",
-                  description: "Live-write and update the «Requisitos y acuerdos» conversation bubble underneath the calendar with the student's organized requirements and agreements (never a raw transcript). Call whenever learning new objectives, interests, budget, schedule preferences, objections, closing mode, or verbal modification requests.",
+                  description: "Live-write and update the Membership «Horario disponible» (availableDays & availableTimeWindows) and «Acuerdos» proposal with the student's organized requirements and agreements (never a raw transcript). Call IMMEDIATELY whenever learning the student's available days/hours, objectives, interests, budget, schedule preferences, objections, closing mode, or verbal modification requests. Available hours appear FIRST in Membership and are ONLY recorded onto the student's Calendar AFTER the membership goes through.",
                   parameters: {
                     type: "OBJECT" as any,
                     properties: {
@@ -654,8 +949,8 @@ CRITICAL RULES:
                       professionalInterests: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Career, industry, or professional topics." },
                       budgetText: { type: "STRING" as any, description: "Stated budget range or preference (e.g. '$30/mes')." },
                       budgetMonthlyUsd: { type: "NUMBER" as any, description: "Optional numeric monthly budget estimate in USD." },
-                      availableDays: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Days the student is available (e.g. ['Lunes', 'Miércoles'])." },
-                      availableTimeWindows: { type: "STRING" as any, description: "Student's available time windows (e.g. '7:00 PM - 8:30 PM EST')." },
+                      availableDays: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Days the student is available (e.g. ['Lunes', 'Miércoles']). Shown first in Membership Horario disponible." },
+                      availableTimeWindows: { type: "STRING" as any, description: "Student's available time windows (e.g. '6:00 PM - 8:00 PM' or 'Mañana (8–12)'). Shown first in Membership Horario disponible." },
                       teacherPreferences: { type: "STRING" as any, description: "Teacher preferences (name, style, Spanish support, etc.)." },
                       classFormatPreference: { type: "STRING" as any, description: "'group' | 'private' | 'both' | 'autonomous_only' | 'undecided'." },
                       personalizedLessonsFocus: { type: "ARRAY" as any, items: { type: "STRING" as any }, description: "Agreed topics for personalized lessons." },
@@ -670,7 +965,7 @@ CRITICAL RULES:
                 },
                 {
                   name: "coordinate_commercial_schedule",
-                  description: "Check teacher availability (real Google Calendar when connected, or clearly labeled Demo simulation), verify recurring weeks, update the provisional calendar & «Requisitos y acuerdos» bubble with Green/Yellow/Red status, and create a non-destructive schedule reorganization request when the client can only attend a busy slot.",
+                  description: "Check teacher availability (real Google Calendar when connected, or clearly labeled Demo simulation), verify recurring weeks, and update the Membership «Horario disponible» & «Acuerdos» draft with Green/Yellow/Red status (does NOT write to the student's Calendar until after the membership goes through). Creates a non-destructive schedule reorganization request when the client can only attend a busy slot.",
                   parameters: {
                     type: "OBJECT" as any,
                     properties: {
@@ -707,15 +1002,60 @@ CRITICAL RULES:
                     },
                     required: ["mode", "handoffReason"]
                   }
+                },
+                {
+                  name: "reset_membership_calculator",
+                  description: "Reset the Membership Calculator back to its initial $0 Discover Voyager starting state (1 free monthly Voyager hour + free English diagnostic, 0 paid services, 0 bonuses), clearing all temporary schedules, availability selections, objections, warning indicators, pending negotiations, temporary agreements, and calculator-specific conversational context while preserving personal profile, active membership, purchased hours, completed payments, and finalized agreements. Call ONLY when the user clearly intends to start over OR has explicitly confirmed starting over (confirmedByUser MUST be true). If the user's intent is ambiguous or you are proactively suggesting a fresh start, ask for confirmation FIRST before calling this tool.",
+                  parameters: {
+                    type: "OBJECT" as any,
+                    properties: {
+                      confirmedByUser: {
+                        type: "BOOLEAN" as any,
+                        description: "MUST be true only when the user has clearly expressed intent to reset/start over or explicitly confirmed your confirmation question or suggestion. Set false if confirmation is still needed."
+                      },
+                      reason: {
+                        type: "STRING" as any,
+                        description: "Brief context for the reset (e.g., 'clear_user_intent', 'user_confirmed_ambiguous', 'user_confirmed_voyager_suggestion')."
+                      }
+                    },
+                    required: ["confirmedByUser"]
+                  }
                 }
-              ]
-            }
-          ]
+      ];
+
+      const filteredFunctionDeclarations = allFunctionDeclarations.filter((decl) =>
+        allowedToolsSet.has(decl.name)
+      );
+
+      const newSession = await ai.live.connect({
+        model: modelName,
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: activeCompiledPolicy.voiceName } },
+          },
+          realtimeInputConfig: {
+            automaticActivityDetection: {
+              disabled: false,
+              endOfSpeechSensitivity:
+                activeCompiledPolicy.vadConfig.endOfSpeechSensitivity === "END_SENSITIVITY_LOW"
+                  ? EndSensitivity.END_SENSITIVITY_LOW
+                  : EndSensitivity.END_SENSITIVITY_HIGH,
+              silenceDurationMs: activeCompiledPolicy.vadConfig.silenceDurationMs,
+              prefixPaddingMs: activeCompiledPolicy.vadConfig.prefixPaddingMs,
+            },
+            activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
+          },
+          systemInstruction: activeCompiledPolicy.systemInstruction,
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          tools:
+            filteredFunctionDeclarations.length > 0
+              ? [{ functionDeclarations: filteredFunctionDeclarations }]
+              : undefined,
         },
         callbacks: {
           onmessage: (message: LiveServerMessage) => {
-            logToFile(`Received message from Gemini Live API: ${JSON.stringify(message).substring(0, 300)}...`);
-            
             if ((message as any).goAway || (message as any).goAwaySignal || (message as any).serverContent?.goAway) {
               logToFile("Gemini sent explicit GoAway signal in onmessage. Gracefully closing old session and re-establishing...");
               try {
@@ -742,8 +1082,14 @@ CRITICAL RULES:
             }
 
             if ((message as any).setupComplete) {
-              logToFile("Gemini setupComplete received. Session is ready. Notifying client.");
-              safeSend(clientWs, { status: "connected", model: modelName });
+              const isReconnectSetup = hasCompletedInitialSetup;
+              hasCompletedInitialSetup = true;
+              logToFile(`Gemini setupComplete received (reconnected=${isReconnectSetup}). Session is ready. Notifying client.`);
+              safeSend(clientWs, {
+                status: "connected",
+                model: modelName,
+                ...(isReconnectSetup ? { reconnected: true } : {}),
+              });
               return;
             }
             
@@ -760,7 +1106,6 @@ CRITICAL RULES:
                 lastUserTranscription = text;
                 
                 if (delta) {
-                  logToFile(`Sending user voice transcription delta: "${delta}"`);
                   safeSend(clientWs, { userTranscription: delta });
                 }
                 
@@ -783,22 +1128,13 @@ CRITICAL RULES:
                 lastModelTranscription = text;
 
                 if (delta) {
-                  if (/\[?SWITCH[-_ ]?LANG:?\s*ES\]?/i.test(delta)) {
-                    logToFile("Auto-detect: model switched to Spanish.");
-                    safeSend(clientWs, { languageSwitch: "ES" });
-                  }
-                  if (/\[?SWITCH[-_ ]?LANG:?\s*EN\]?/i.test(delta)) {
-                    logToFile("Auto-detect: model switched to English.");
-                    safeSend(clientWs, { languageSwitch: "EN" });
-                  }
-
-                  // Thoroughly strip any residual switch_lang tags/phrases
+                  // Interface Language Sovereignty (Article 1 §1.7): NEVER emit languageSwitch mutations.
+                  // Strip any residual [SWITCH_LANG] tags defensively.
                   delta = delta
                     .replace(/\[?SWITCH[-_ ]?LANG:?\s*[A-Z]*\]?/gi, "")
                     .replace(/\(?switch[-_ ]?lang\)?/gi, "");
 
                   if (delta.trim() && !clientIsPaused && !ignoreModelTurnUntilUserSpeaks) {
-                    logToFile(`Sending model voice transcription delta: "${delta.trim()}"`);
                     safeSend(clientWs, { text: delta });
                   }
                 }
@@ -813,7 +1149,6 @@ CRITICAL RULES:
             if (parts && !clientIsPaused && !ignoreModelTurnUntilUserSpeaks) {
               for (const part of parts) {
                 if (part.inlineData?.data) {
-                  logToFile(`Sending ${part.inlineData.data.length} bytes of audio back to client.`);
                   safeSend(clientWs, { audio: part.inlineData.data });
                 }
                 if (part.text) {
@@ -824,7 +1159,6 @@ CRITICAL RULES:
                     text = text.replace(formPattern, "");
                     showForm = true;
                   }
-                  logToFile(`Sending text back to client: ${text} (showForm: ${showForm})`);
                   safeSend(clientWs, { text, showForm });
                 }
               }
@@ -844,7 +1178,37 @@ CRITICAL RULES:
               
               (async () => {
                 for (const call of functionCalls) {
-                  logToFile(`Received toolCall from Gemini: ${call.name} (ID: ${call.id}) args: ${JSON.stringify(call.args)}`);
+                  const argKeys = call.args && typeof call.args === "object" ? Object.keys(call.args as Record<string, unknown>).join(",") : "";
+                  logToFile(`Received toolCall from Gemini: ${call.name} (ID: ${call.id}) argKeys=[${argKeys}]`);
+                  const toolAuth = isToolAuthorizedForSession({
+                    toolName: call.name || "",
+                    effectiveDomain: activeCompiledPolicy.effectiveDomain,
+                    commercialAllowed: activeCompiledPolicy.commercialAllowed,
+                    allowedToolNames: activeCompiledPolicy.allowedToolNames,
+                  });
+                  if (!toolAuth.authorized) {
+                    logSecurityEvent(toolAuth.code, {
+                      uid: caller.uid,
+                      role: caller.role,
+                      toolName: call.name,
+                      effectiveDomain: activeCompiledPolicy.effectiveDomain,
+                      commercialAllowed: activeCompiledPolicy.commercialAllowed,
+                    });
+                    responses.push({
+                      name: call.name,
+                      id: call.id,
+                      response: {
+                        output: {
+                          success: false,
+                          blocked: true,
+                          code: toolAuth.code,
+                          message:
+                            "This action is not authorized in the current context or requires a verified adult (18+) account.",
+                        },
+                      },
+                    });
+                    continue;
+                  }
                   let result;
                   try {
                     if (call.name === "map_show_location") {
@@ -854,7 +1218,7 @@ CRITICAL RULES:
                       const longitude = args.longitude as number;
                       const description = args.description as string || "";
                       
-                      logToFile(`Tool call map_show_location: ${placeName} (${latitude}, ${longitude})`);
+                      logToFile(`Tool call map_show_location executed (hasCoords=${Number.isFinite(latitude) && Number.isFinite(longitude)})`);
                       
                       safeSend(clientWs, {
                         mapAction: "show_location",
@@ -869,7 +1233,7 @@ CRITICAL RULES:
                       const travelMode = args.travelMode as string || "WALKING";
                       const description = args.description as string || "";
                       
-                      logToFile(`Tool call map_draw_route: ${origin} to ${destination} via ${travelMode}`);
+                      logToFile(`Tool call map_draw_route executed (travelMode=${travelMode})`);
                       
                       safeSend(clientWs, {
                         mapAction: "draw_route",
@@ -907,14 +1271,14 @@ CRITICAL RULES:
                     } else if (call.name === "search_web") {
                       const args = call.args as any;
                       const query = args.query as string;
-                      logToFile(`Tool call search_web query: ${query}`);
+                      logToFile(`Tool call search_web executed (queryChars=${typeof query === "string" ? query.length : 0})`);
                       const searchResults = await performWebSearch(query);
                       result = { success: true, query, results: searchResults };
                     } else if (call.name === "update_user_progress") {
                       const args = call.args as any;
                       const { grammar, pronunciation, confidence, naturalness, learnedWords = [], accentTips = "", completedMissionId = "" } = args;
                       
-                      logToFile(`Tool call update_user_progress: scores[G:${grammar}, P:${pronunciation}, C:${confidence}, N:${naturalness}]`);
+                      logToFile(`Tool call update_user_progress executed (wordsCount=${Array.isArray(learnedWords) ? learnedWords.length : 0})`);
                       
                       safeSend(clientWs, {
                         progressUpdate: {
@@ -933,7 +1297,7 @@ CRITICAL RULES:
                       const durationMinutes = Number(args.durationMinutes) || 30;
                       const attendeeEmail = (args.attendeeEmail as string) || undefined;
                       
-                      logToFile(`Tool call google_calendar_book_meeting: ${title} at ${startISO}`);
+                      logToFile(`Tool call google_calendar_book_meeting executed (durationMinutes=${durationMinutes}, hasAttendee=${Boolean(attendeeEmail)})`);
                       const bookResult = await googleWorkspace.calendarBookMeeting(title, startISO, durationMinutes, attendeeEmail);
                       
                       if (bookResult.success) {
@@ -999,7 +1363,7 @@ CRITICAL RULES:
                           .filter(Boolean) as any;
                       }
 
-                      logToFile(`Tool call update_weekly_availability: ${JSON.stringify(payload)}`);
+                      logToFile(`Tool call update_weekly_availability executed (daysCount=${payload.days?.length ?? 0}, hasWeeklyGoal=${payload.weeklyGoalHours !== undefined})`);
                       safeSend(clientWs, { availabilityUpdate: payload });
 
                       result = {
@@ -1027,7 +1391,7 @@ CRITICAL RULES:
                         }
                       }
 
-                      logToFile(`Tool call update_student_profile: ${JSON.stringify(payload)}`);
+                      logToFile(`Tool call update_student_profile executed (fields=[${Object.keys(payload).join(",")}])`);
                       safeSend(clientWs, {
                         voiceAssistantAction: {
                           type: "update_student_profile",
@@ -1040,6 +1404,236 @@ CRITICAL RULES:
                         applied: payload,
                         message: "Student profile and/or interests updated live in Voyager. Confirm the changes briefly and warmly.",
                       };
+                    } else if (call.name === "propose_welcome_questionnaire_answer") {
+                      const args = (call.args as any) || {};
+                      const payload: Record<string, any> = {};
+                      if (args.age !== undefined && Number.isFinite(Number(args.age))) {
+                        const clampedAge = Math.max(5, Math.min(120, Math.round(Number(args.age))));
+                        payload.age = clampedAge;
+                      }
+                      if (args.weeklyHours !== undefined && Number.isFinite(Number(args.weeklyHours))) {
+                        const clampedHours = Math.max(1, Math.min(40, Math.round(Number(args.weeklyHours))));
+                        payload.weeklyHours = clampedHours;
+                      }
+                      if (Array.isArray(args.personalInterests) && args.personalInterests.length > 0) {
+                        const cleanedInterests = args.personalInterests
+                          .filter((item: any) => typeof item === "string" && item.trim().length > 0)
+                          .map((item: string) => item.trim().replace(/\s+/g, " ").split(" ").slice(0, 4).join(" "))
+                          .slice(0, 4);
+                        if (cleanedInterests.length > 0) {
+                          payload.personalInterests = cleanedInterests;
+                        }
+                      }
+                      if (Array.isArray(args.scheduleDays) && args.scheduleDays.length > 0) {
+                        const cleanedDays = args.scheduleDays
+                          .filter((d: any) => d && Number.isInteger(Number(d.dayOfWeek)) && Number(d.dayOfWeek) >= 0 && Number(d.dayOfWeek) <= 6)
+                          .map((d: any) => ({
+                            dayOfWeek: Number(d.dayOfWeek),
+                            enabled: d.enabled !== false,
+                            startTime: typeof d.startTime === "string" && d.startTime.trim() ? d.startTime.trim() : "18:00",
+                            endTime: typeof d.endTime === "string" && d.endTime.trim() ? d.endTime.trim() : "19:00",
+                          }));
+                        if (cleanedDays.length > 0) {
+                          payload.scheduleDays = cleanedDays;
+                        }
+                      }
+                      const allowedStrings: Record<string, readonly string[]> = {
+                        track: ["ESTUDIO", "PROFESSIONAL", "VIAJANTE", "DOCENTES"],
+                        schoolLevel: ["ELEMENTARY_SCHOOL", "HIGH_SCHOOL", "COLLEGE_UNIVERSITY"],
+                        academicGoal: ["ACADEMIC_SUCCESS", "STUDY_ABROAD", "IMPROVE_CONVERSATION", "GENERAL_KNOWLEDGE"],
+                        travelerGoal: ["EXPLORAR", "AMISTAD", "CULTURA"],
+                        profSubGoal: ["CONSEGUIR_EMPLEO", "COMUNICARME_TRABAJO", "CRECER_PROFESIONAL"],
+                        profInterest: ["EMPRENDEDOR", "GERENCIA", "MERCADEO", "VENTAS"],
+                        teacherOrg: ["INDEPENDIENTE", "ACADEMIA", "ESCUELA", "EMPRESA"],
+                        teacherModality: ["PERSONALMENTE", "EN_LINEA", "HIBRIDO"],
+                        englishLevel: [
+                          "STARTING_OUT",
+                          "PHRASES_AND_WORDS",
+                          "EVERYDAY_CONVERSATIONS",
+                          "CAN_HOLD_CONVERSATIONS",
+                        ],
+                      };
+                      const legacyEnglishMap: Record<string, string> = {
+                        BEGINNER: "STARTING_OUT",
+                        INTERMEDIATE: "EVERYDAY_CONVERSATIONS",
+                        ADVANCED: "CAN_HOLD_CONVERSATIONS",
+                      };
+                      for (const [field, allowed] of Object.entries(allowedStrings)) {
+                        if (typeof args[field] === "string") {
+                          const rawNorm = args[field].trim().toUpperCase();
+                          const normalized = field === "englishLevel" && legacyEnglishMap[rawNorm] ? legacyEnglishMap[rawNorm] : rawNorm;
+                          if (allowed.includes(normalized)) {
+                            payload[field] = normalized;
+                          }
+                        }
+                      }
+                      if (args.approvePending === true) payload.approvePending = true;
+                      if (args.approveAll === true) payload.approveAll = true;
+
+                      // Track proposed vs confirmed onboarding age, weekly hours, and weekly schedule on the server
+                      let justConfirmedAge: number | null = null;
+                      let justConfirmedSchedule = false;
+                      if (payload.weeklyHours !== undefined) {
+                        confirmedOnboardingWeeklyHours = payload.weeklyHours;
+                      }
+                      if (payload.age !== undefined) {
+                        pendingProposedOnboardingAge = payload.age;
+                        // Never allow first-mention auto-confirm for age
+                        delete payload.approvePending;
+                      } else if (payload.scheduleDays) {
+                        pendingProposedScheduleDays = payload.scheduleDays;
+                        // Never allow first-mention auto-confirm for schedule: display schedule + total hours for confirmation first
+                        delete payload.approvePending;
+                      } else if (
+                        payload.approvePending === true &&
+                        Object.keys(payload).length === 1 &&
+                        pendingProposedOnboardingAge !== null
+                      ) {
+                        justConfirmedAge = pendingProposedOnboardingAge;
+                        confirmedOnboardingAge = pendingProposedOnboardingAge;
+                        sessionClientAgeHint = pendingProposedOnboardingAge;
+                        pendingProposedOnboardingAge = null;
+                      } else if (
+                        payload.approvePending === true &&
+                        Object.keys(payload).length === 1 &&
+                        pendingProposedScheduleDays !== null
+                      ) {
+                        justConfirmedSchedule = true;
+                        pendingProposedScheduleDays = null;
+                      }
+
+                      // Deterministic server-side enforcement of mandatory age-based track eligibility
+                      const effectiveOnboardingAge = confirmedOnboardingAge ?? sessionClientAgeHint;
+                      let trackRejectedForAge = false;
+                      let trackRejectionMessage = "";
+                      if (payload.track !== undefined && effectiveOnboardingAge !== null) {
+                        if (effectiveOnboardingAge <= 12) {
+                          delete payload.track;
+                          trackRejectedForAge = true;
+                          trackRejectionMessage =
+                            "Age is 12 or younger: Student (ESTUDIO) is AUTOMATICALLY assigned and the profile-selection step is SKIPPED. NEVER ask whether they are a student, teacher, professional, or traveler. Immediately ask ONLY: «¿En qué grado escolar estás?» (1. Primaria, 2. Secundaria, 3. Universidad).";
+                        } else if (
+                          effectiveOnboardingAge >= 13 &&
+                          effectiveOnboardingAge <= 17 &&
+                          payload.track !== "ESTUDIO" &&
+                          payload.track !== "VIAJANTE"
+                        ) {
+                          delete payload.track;
+                          trackRejectedForAge = true;
+                          trackRejectionMessage =
+                            "REJECTED BY APPLICATION LOGIC: For ages 13–17, ONLY Estudiante (ESTUDIO) and Viajero (VIAJANTE) are allowed. Docente and Profesional are strictly unavailable. Ask the user to choose ONLY between Estudiante and Viajero.";
+                        }
+                      }
+
+                      logToFile(
+                        `Tool call propose_welcome_questionnaire_answer executed (fields=[${Object.keys(payload).join(",")}]${trackRejectedForAge ? ", trackRejectedByAgeRule=true" : ""})`
+                      );
+
+                      if (trackRejectedForAge && Object.keys(payload).filter((k) => k !== "approvePending").length === 0) {
+                        result = {
+                          success: false,
+                          error: "DISALLOWED_TRACK_FOR_AGE",
+                          message: trackRejectionMessage,
+                        };
+                      } else {
+                        safeSend(clientWs, {
+                          voiceAssistantAction: {
+                            type: "propose_welcome_questionnaire_answer",
+                            payload,
+                          },
+                        });
+
+                        let nextStepGuidance =
+                          "Answer selected and recorded! Do NOT ask off-topic or open-ended tutoring questions. Move directly to the next unanswered questionnaire step.";
+                        if (payload.approveAll) {
+                          nextStepGuidance =
+                            "User explicitly approved saving all Welcome Questionnaire answers to their Datos profile. Warmly confirm their profile is ready in 1 short sentence.";
+                        } else if (payload.age !== undefined) {
+                          nextStepGuidance =
+                            `Age (${payload.age}) proposed — NOT confirmed yet! You MUST repeat the exact age (${payload.age}) aloud clearly to verify before moving on (e.g. "¿Escuché bien, ${payload.age} años? ¿Es correcto?"). Do NOT ask about profile or school grade yet. Wait for the user's explicit confirmation; once they say yes, call propose_welcome_questionnaire_answer({ approvePending: true }).`;
+                        } else if (payload.scheduleDays) {
+                          const totalMinutes = (payload.scheduleDays as Array<{ enabled?: boolean; startTime: string; endTime: string }>)
+                            .filter((d) => d.enabled !== false)
+                            .reduce((sum, d) => {
+                              const [sh, sm] = String(d.startTime || "18:00").split(":").map(Number);
+                              const [eh, em] = String(d.endTime || "19:00").split(":").map(Number);
+                              const mins = (eh * 60 + em) - (sh * 60 + sm);
+                              return sum + (Number.isFinite(mins) && mins > 0 ? mins : 0);
+                            }, 0);
+                          const hrs = Math.floor(totalMinutes / 60);
+                          const rem = totalMinutes % 60;
+                          const totalText =
+                            hrs === 0
+                              ? `${rem} minutos`
+                              : rem === 0
+                                ? hrs === 1
+                                  ? "1 hora"
+                                  : `${hrs} horas`
+                                : `${hrs} h ${rem} min`;
+                          const availCompare =
+                            confirmedOnboardingWeeklyHours !== null
+                              ? ` Compare against their stated weekly availability (${confirmedOnboardingWeeklyHours} hours/week).`
+                              : "";
+                          nextStepGuidance =
+                            `Weekly schedule proposed on screen — NOT saved yet! Read back their clear weekly schedule and total weekly hours (${totalText} por semana).${availCompare} Prompt them to confirm it matches their availability before saving, and end by reminding them they can change it later. Once they confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true }).`;
+                        } else if (payload.approvePending === true && Object.keys(payload).length === 1) {
+                          if (justConfirmedAge !== null && justConfirmedAge <= 12) {
+                            nextStepGuidance =
+                              `Age (${justConfirmedAge}) confirmed! MANDATORY RULE FOR AGE <= 12: Student (ESTUDIO) is AUTOMATICALLY assigned and profile selection is SKIPPED. NEVER mention Teacher, Professional, or Traveler. Say ONLY a very short warm acknowledgment (2–4 words) and wait — the session is immediately advancing to «¿En qué grado escolar estás?».`;
+                          } else if (justConfirmedAge !== null && justConfirmedAge >= 13 && justConfirmedAge <= 17) {
+                            nextStepGuidance =
+                              `Age (${justConfirmedAge}) confirmed! MANDATORY RULE FOR AGES 13–17: ONLY Estudiante and Viajero are allowed — NEVER mention Docente or Profesional. Say ONLY a very short warm acknowledgment (2–4 words) and wait — the session is immediately advancing to the profile step.`;
+                          } else if (justConfirmedAge !== null && justConfirmedAge >= 18) {
+                            nextStepGuidance =
+                              `Age (${justConfirmedAge}) confirmed! Say ONLY a very short warm acknowledgment (2–4 words) and wait — the session is immediately advancing to the 4-option profile step (Estudiante, Profesional, Viajero, Docente).`;
+                          } else if (justConfirmedSchedule) {
+                            nextStepGuidance =
+                              "Weekly schedule confirmed and saved! Remind them briefly they can change it later. If the user is a Teacher (DOCENTES), skip English Level and invite them to review and confirm their profile summary ('Ok, guarda mis datos'). Otherwise, immediately ask ONLY: «¿Cómo dominas el inglés?» with ONLY these exact 4 options (NO A1–C2, NO 'No estoy seguro', NO explanations): 1) Estoy comenzando, 2) Frases y palabras, 3) Conversaciones cotidianas, 4) Puedo tener conversaciones.";
+                          } else {
+                            nextStepGuidance =
+                              "Pending answer confirmed! Say ONLY a very short 2–3 word confirmation (e.g. '¡Perfecto, anotado!') and wait — the session is immediately advancing and will cue you for the next step right away. Do NOT ask open-ended tutoring questions.";
+                          }
+                        } else if (payload.track === "ESTUDIO") {
+                          nextStepGuidance =
+                            "Track ESTUDIO (Estudiante) selected! Now immediately ask ONLY: «¿En qué grado escolar estás?» with the 3 options: 1) Primaria, 2) Secundaria, 3) Universidad.";
+                        } else if (payload.schoolLevel) {
+                          nextStepGuidance =
+                            "School grade selected! Now immediately ask ONLY the next step (Academic Goal) and briefly describe the 4 options aloud: 1) Mejores calificaciones, 2) Estudiar en el Extranjero, 3) Mejorar Conversación, 4) Cultura general.";
+                        } else if (payload.track === "VIAJANTE") {
+                          nextStepGuidance =
+                            "Track VIAJANTE (Viajero) selected! Now immediately ask ONLY the next step (Travel Focus) and briefly describe the 3 options aloud: 1) Explorar, 2) Amistad, 3) Cultura.";
+                        } else if (payload.academicGoal || payload.travelerGoal || payload.profInterest || payload.teacherModality) {
+                          nextStepGuidance =
+                            "Goal/context selected! Now immediately ask ONLY the next step (Personal Interests): invite them to pick up to 4 general interests from the 6 age-appropriate suggestions shown on screen (or tell you their own). Do NOT ask follow-up sub-questions during onboarding. As soon as they answer, call propose_welcome_questionnaire_answer({ personalInterests: [...], approvePending: true }).";
+                        } else if (payload.personalInterests) {
+                          nextStepGuidance =
+                            "Personal interests recorded! Now ask ONLY this exact question (Step 7 Availability — do NOT ask for days or times in this step): «¿Cuántas horas a la semana tienes disponibles para estudiar inglés?» Accept a simple number or range; as soon as they answer, call propose_welcome_questionnaire_answer({ weeklyHours: <number>, approvePending: true }).";
+                        } else if (payload.weeklyHours !== undefined) {
+                          nextStepGuidance =
+                            `Weekly availability (${payload.weeklyHours} ${payload.weeklyHours === 1 ? "hora" : "horas"} a la semana) recorded! Confirm this total back to the student and tell them they can change it later. Then ask ONLY this single question (Step 8 Weekly Schedule): «¿Qué días y en qué horarios podrías estudiar?» Allow different times per day and multiple blocks per day; offer child-friendly follow-ups if they are unsure; then call propose_welcome_questionnaire_answer({ scheduleDays: [...] }) WITHOUT approvePending first so we show the schedule and total weekly hours for confirmation.`;
+                        } else if (payload.track === "PROFESSIONAL") {
+                          nextStepGuidance =
+                            "Track PROFESSIONAL (Profesional) selected! Now immediately ask ONLY the next step (Professional Goal) and briefly describe the 3 options aloud: 1) Conseguir empleo, 2) Comunicarme mejor en mi trabajo, 3) Crecer profesionalmente.";
+                        } else if (payload.profSubGoal) {
+                          nextStepGuidance =
+                            "Professional goal selected! Now immediately ask ONLY the next step (Area of Interest) and briefly describe the 4 options aloud: 1) Emprendedor, 2) Gerencia, 3) Mercadeo, 4) Ventas.";
+                        } else if (payload.track === "DOCENTES") {
+                          nextStepGuidance =
+                            "Track DOCENTES (Docente) selected! Now immediately ask ONLY the next step (Teacher Organization) and briefly describe the 4 options aloud: 1) Independiente, 2) Academia, 3) Escuela, 4) Empresa.";
+                        } else if (payload.teacherOrg) {
+                          nextStepGuidance =
+                            "Teacher organization selected! Now immediately ask ONLY the next step (Teaching Modality) and briefly describe the 3 options aloud: 1) Personalmente (presencial), 2) En línea, 3) Híbrido (presencial y en línea).";
+                        } else if (payload.englishLevel) {
+                          nextStepGuidance =
+                            "Preliminary English level selected! ALL profile questions are now complete. Briefly invite the user to review their profile summary on screen and click 'Ok, guarda mis datos' (or edit any field).";
+                        }
+
+                        result = {
+                          success: true,
+                          selected: payload,
+                          message: nextStepGuidance,
+                        };
+                      }
                     } else if (call.name === "create_custom_lesson") {
                       const args = (call.args as any) || {};
                       const title = String(args.title || "").trim();
@@ -1057,7 +1651,7 @@ CRITICAL RULES:
                           startImmediately: Boolean(args.startImmediately),
                         };
 
-                        logToFile(`Tool call create_custom_lesson: ${JSON.stringify(payload)}`);
+                        logToFile(`Tool call create_custom_lesson executed (startImmediately=${payload.startImmediately}, fields=[${Object.keys(payload).join(",")}])`);
                         safeSend(clientWs, {
                           voiceAssistantAction: {
                             type: "create_custom_lesson",
@@ -1101,7 +1695,7 @@ CRITICAL RULES:
                       } else {
                         const payload = batchTasks.length > 0 ? { tasks: batchTasks } : singleTask!;
 
-                        logToFile(`Tool call create_calendar_task: ${JSON.stringify(payload)}`);
+                        logToFile(`Tool call create_calendar_task executed (taskCount=${batchTasks.length > 0 ? batchTasks.length : 1})`);
                         safeSend(clientWs, {
                           voiceAssistantAction: {
                             type: "create_calendar_task",
@@ -1179,7 +1773,7 @@ CRITICAL RULES:
                       }
                       if (rationale) clientPatch.rationale = rationale;
 
-                      logToFile(`Tool call configure_custom_membership: ${JSON.stringify(clientPatch)} => ${breakdown.formattedPrice} (bonuses: ${JSON.stringify(breakdown.appliedBonuses)})`);
+                      logToFile(`Tool call configure_custom_membership executed (fields=[${Object.keys(clientPatch).join(",")}], cycle=${validatedSelection.billingCycle}, currency=${validatedSelection.currency})`);
                       safeSend(clientWs, {
                         voiceAssistantAction: {
                           type: "configure_custom_membership",
@@ -1239,7 +1833,7 @@ CRITICAL RULES:
                       });
                       result = {
                         success: true,
-                        message: "Updated the «Requisitos y acuerdos» bubble live underneath the calendar. Continue the conversation naturally without reciting the whole list unless the client asks.",
+                        message: "Updated the Membership «Horario disponible» and «Acuerdos» draft live on screen (NOT written to the student's Calendar yet—it will be recorded on the Calendar only after the membership goes through). Continue the conversation naturally without reciting the whole list unless the client asks.",
                       };
                     } else if (call.name === "coordinate_commercial_schedule") {
                       const args = (call.args as any) || {};
@@ -1252,7 +1846,7 @@ CRITICAL RULES:
                       result = {
                         success: true,
                         isDemoFallbackWhenCalendarDisconnected: true,
-                        message: `Evaluated teacher availability and updated the provisional calendar & «Requisitos y acuerdos» bubble for ${args.dayName || args.dateKey || "proposed day"} at ${args.startTime || "proposed time"}. Be transparent if teacher availability is currently Demo simulation vs live Google Calendar, clearly distinguish confirmed (green) vs pending teacher confirmation (yellow) vs conflict/reorganization request (red), and never claim an existing class was altered without consent.`,
+                        message: `Evaluated teacher availability and updated the Membership «Horario disponible» & «Acuerdos» draft for ${args.dayName || args.dateKey || "proposed day"} at ${args.startTime || "proposed time"} (kept in Membership first; will only be recorded on the student's Calendar once the membership goes through). Be transparent if teacher availability is currently Demo simulation vs live Google Calendar, clearly distinguish confirmed (green) vs pending teacher confirmation (yellow) vs conflict/reorganization request (red), and never claim an existing class was altered without consent.`,
                       };
                     } else if (call.name === "schedule_intro_consultation_or_handoff") {
                       const args = (call.args as any) || {};
@@ -1268,6 +1862,50 @@ CRITICAL RULES:
                         isDemo: true,
                         message: `Registered ${args.mode === "intro_consultation_15min" ? "the free 15-minute introductory consultation with the human teacher" : "the assisted commercial handoff"} and transferred all collected requirements, calculator configuration, and pending objections to the Teacher Portal so the teacher can continue seamlessly without starting over.`,
                       };
+                    } else if (call.name === "reset_membership_calculator") {
+                      const args = (call.args as any) || {};
+                      const confirmedByUser = args.confirmedByUser === true;
+                      const reason = typeof args.reason === "string" ? args.reason.trim().slice(0, 160) : undefined;
+
+                      if (!confirmedByUser) {
+                        logToFile("Tool call reset_membership_calculator blocked pending explicit confirmation");
+                        result = {
+                          success: false,
+                          resetExecuted: false,
+                          requiresConfirmation: true,
+                          message: "Confirmation required before resetting the calculator. Warmly ask the user to confirm whether they want to clear the current calculator selections, temporary schedules, objections, and pending proposal to start from scratch. Do not reset until they confirm.",
+                        };
+                      } else {
+                        const cleanDefault = sanitizeCustomMembershipSelection(DISCOVER_VOYAGER_DEFAULT_SELECTION);
+                        sessionMembershipState = cleanDefault;
+                        const breakdown = calculateCustomMembershipPrice(cleanDefault);
+
+                        logToFile(`Tool call reset_membership_calculator executed (isFreeTier=${breakdown.isFreeTier})`);
+                        safeSend(clientWs, {
+                          voiceAssistantAction: {
+                            type: "reset_membership_calculator",
+                            payload: {
+                              confirmedByUser: true,
+                              reason: reason || "voice_reset_confirmed",
+                            },
+                          },
+                        });
+
+                        result = {
+                          success: true,
+                          resetExecuted: true,
+                          requiresConfirmation: false,
+                          restoredSelection: cleanDefault,
+                          pricing: {
+                            formattedPrice: breakdown.formattedPrice,
+                            billingCycle: cleanDefault.billingCycle,
+                            currency: cleanDefault.currency,
+                            isFreeTier: breakdown.isFreeTier,
+                            freeBenefitsIncluded: "English diagnostic + 1 free monthly hour with Voyager",
+                          },
+                          message: "Membership calculator reset complete! Restored to the initial $0 Discover Voyager state (1 free monthly hour with Voyager + free English diagnostic; 0 paid services; all temporary schedules, availability selections, objections, warning indicators, and pending negotiations cleared; personal info, active membership, purchased hours, payments, and finalized agreements preserved). Completely forget all previous calculator selections, schedules, objections, and negotiations—never bring them back—and warmly invite the user to design a fresh plan from scratch.",
+                        };
+                      }
                     }
                     responses.push({
                       name: call.name,
@@ -1284,7 +1922,10 @@ CRITICAL RULES:
                   }
                 }
                 
-                logToFile(`Sending toolResponse back to Gemini: ${JSON.stringify(responses)}`);
+                const responseSummary = responses
+                  .map((r: any) => `${r.name}:${r.response?.error ? "err" : "ok"}`)
+                  .join(",");
+                logToFile(`Sending toolResponse back to Gemini (count=${responses.length}, tools=[${responseSummary}])`);
                 try {
                   newSession.sendToolResponse({
                     functionResponses: responses
@@ -1526,25 +2167,282 @@ CRITICAL RULES:
       }
     }
 
+    // Server-side session usage accounting & quota guard (preserves non-billable interactions)
+    let sessionIsNonBillable =
+      isNonBillableOnboarding ||
+      sessionLessonId === "foundational-discover-voyager" ||
+      sessionLessonId === "foundational-english-placement";
+    let lastUsageTickMs = Date.now();
+    const sessionStartedMs = Date.now();
+    const GUEST_MAX_SESSION_MS = 10 * 60 * 1000; // 10 minutes cap for unauthenticated public onboarding
+
+    const flushSessionUsage = (checkQuota: boolean) => {
+      const now = Date.now();
+      const deltaSec = Math.floor((now - lastUsageTickMs) / 1000);
+      if (deltaSec <= 0) return;
+      lastUsageTickMs = now;
+
+      if (clientIsPaused) return;
+
+      if (caller.isGuest) {
+        if (now - sessionStartedMs > GUEST_MAX_SESSION_MS) {
+          logSecurityEvent("WS_GUEST_SESSION_CAP", { principalKey });
+          safeSend(clientWs, {
+            sessionEnded: true,
+            info:
+              sessionLang === "ES"
+                ? "La sesión de introducción para invitados finalizó. Inicia sesión gratis para continuar con Voyager."
+                : "Guest onboarding session limit reached. Sign in free to continue with Voyager.",
+          });
+          safeClose(clientWs);
+        }
+        return;
+      }
+
+      const updated = recordServerUsageSeconds(caller.uid, deltaSec, sessionIsNonBillable);
+      if (
+        checkQuota &&
+        !sessionIsNonBillable &&
+        !caller.isAdmin &&
+        updated.activeEducationalSeconds >= updated.monthlyLimitSeconds
+      ) {
+        logSecurityEvent("WS_QUOTA_EXCEEDED", {
+          uid: caller.uid,
+          usedSeconds: updated.activeEducationalSeconds,
+          limitSeconds: updated.monthlyLimitSeconds,
+        });
+        safeSend(clientWs, {
+          sessionEnded: true,
+          isQuotaNotice: true,
+          info:
+            sessionLang === "ES"
+              ? "Has alcanzado tu límite mensual de práctica educativa con Voyager. Las interacciones informativas y el diagnóstico siguen siendo gratuitas."
+              : "You have reached your monthly educational Voyager allowance. Informational guidance and assessments remain free.",
+        });
+        safeClose(clientWs);
+      }
+    };
+
+    const usageTimer = setInterval(() => {
+      flushSessionUsage(true);
+    }, 15_000);
+
     let clientAudioFrames = 0;
     clientWs.on("message", async (data) => {
       try {
-        const payload = JSON.parse(data.toString());
-        if (payload.pause) {
+        const rawStr = data.toString();
+        if (rawStr.length > 260_000) {
+          logSecurityEvent("WS_OVERSIZED_MESSAGE", { principalKey, size: rawStr.length });
+          safeSend(clientWs, { error: "Message payload exceeds allowed size." });
+          return;
+        }
+        const payload = JSON.parse(rawStr);
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          return;
+        }
+        if (payload.pause === true) {
+          flushSessionUsage(false);
           clientIsPaused = true;
           ignoreModelTurnUntilUserSpeaks = true;
           logToFile("[Server WS] Client requested silent pause. Suppressed audio/text streaming.");
           return;
         }
-        if (payload.resume) {
+        if (payload.resume === true) {
+          lastUsageTickMs = Date.now();
           clientIsPaused = false;
           ignoreModelTurnUntilUserSpeaks = false;
           logToFile("[Server WS] Client requested silent resume. Ready for fresh user speech.");
           return;
         }
+        if (payload.contextUpdate && typeof payload.contextUpdate === "object") {
+          const cu = payload.contextUpdate as Record<string, unknown>;
+          const prevPolicy = activeCompiledPolicy;
+
+          if (cu.selectedLang === "EN" || cu.selectedLang === "ES") {
+            sessionLang = cu.selectedLang;
+          }
+          if (isValidContextDomain(cu.domain)) {
+            sessionRequestedDomain = cu.domain;
+          }
+          if (isValidConversationMode(cu.mode)) {
+            sessionConversationMode = cu.mode;
+          }
+          if (cu.voiceSpeed === "slow" || cu.voiceSpeed === "normal" || cu.voiceSpeed === "fast") {
+            sessionVoiceSpeed = cu.voiceSpeed;
+          }
+          if (
+            cu.feedbackLevel === "gentle" ||
+            cu.feedbackLevel === "balanced" ||
+            cu.feedbackLevel === "detailed"
+          ) {
+            sessionFeedbackLevel = cu.feedbackLevel;
+          }
+          const prevClientAgeHint = sessionClientAgeHint;
+          if (typeof cu.clientAgeHint === "number" && Number.isFinite(cu.clientAgeHint)) {
+            const flooredAge = Math.floor(cu.clientAgeHint);
+            sessionClientAgeHint = flooredAge;
+            confirmedOnboardingAge = flooredAge;
+            pendingProposedOnboardingAge = null;
+          }
+          if (typeof cu.userGoal === "string") {
+            sessionUserGoal = cu.userGoal.replace(/[\r\n\0]/g, " ").trim().slice(0, 160);
+          }
+          if (typeof cu.userLevel === "string") {
+            sessionUserLevel = cu.userLevel.replace(/[\r\n\0]/g, " ").trim().slice(0, 40);
+          }
+          if (typeof cu.academicTone === "boolean") {
+            sessionAcademicTone = cu.academicTone;
+          }
+          const prevLessonTitle = sessionLessonTitle;
+          if (typeof cu.activeTab === "string") {
+            sessionActiveTab = cu.activeTab.replace(/[\r\n\0]/g, " ").trim().slice(0, 60) || null;
+          }
+          if (cu.clearActiveLesson === true || (sessionActiveTab && sessionActiveTab !== "chat")) {
+            sessionLessonTitle = null;
+            sessionLessonId = null;
+            sessionLessonLevel = null;
+            sessionLessonObjective = null;
+            sessionLessonInstructions = null;
+          }
+          if (sessionActiveTab === "chat" && typeof cu.activeLessonTitle === "string") {
+            const cleanedTitle = cu.activeLessonTitle.replace(/[\r\n\0]/g, " ").trim().slice(0, 140);
+            sessionLessonTitle = cleanedTitle || null;
+            sessionLessonId =
+              typeof cu.activeLessonId === "string"
+                ? cu.activeLessonId.replace(/[\r\n\0]/g, " ").trim().slice(0, 80) || null
+                : sessionLessonId;
+            sessionLessonLevel =
+              typeof cu.activeLessonLevel === "string"
+                ? cu.activeLessonLevel.replace(/[\r\n\0]/g, " ").trim().slice(0, 40) || null
+                : sessionLessonLevel;
+            sessionLessonObjective =
+              typeof cu.activeLessonObjective === "string"
+                ? cu.activeLessonObjective.replace(/[\r\n\0]/g, " ").trim().slice(0, 240) || null
+                : sessionLessonObjective;
+            sessionLessonInstructions =
+              typeof cu.activeLessonInstructions === "string"
+                ? cu.activeLessonInstructions.replace(/[\r\n\0]/g, " ").trim().slice(0, 400) || null
+                : sessionLessonInstructions;
+          }
+          if (typeof cu.customContextSummary === "string") {
+            sessionCustomContextSummary =
+              cu.customContextSummary.replace(/[\r\n\0]/g, " ").trim().slice(0, 800) || null;
+          }
+          const isOnboardingContextActive =
+            isCleanProfileDemo ||
+            Boolean(sessionCustomContextSummary && sessionCustomContextSummary.includes("ACTIVE WELCOME QUESTIONNAIRE"));
+          if ((!caller.isGuest || isOnboardingContextActive) && "verifiedDisplayName" in cu) {
+            sessionUserName =
+              typeof cu.verifiedDisplayName === "string"
+                ? sanitizeVerifiedName(cu.verifiedDisplayName)
+                : null;
+          }
+
+          const calculatorResetRequested = cu.resetMembershipCalculator === true;
+          if (calculatorResetRequested) {
+            sessionMembershipState = sanitizeCustomMembershipSelection(DISCOVER_VOYAGER_DEFAULT_SELECTION);
+            logToFile("[Server WS] Manual membership calculator reset synced: sessionMembershipState restored to $0 Discover Voyager baseline.");
+          }
+
+          const nextPolicy = buildSessionPolicy();
+          const toolsChanged =
+            prevPolicy.allowedToolNames.join(",") !== nextPolicy.allowedToolNames.join(",");
+          const lessonBoundaryChanged = prevLessonTitle !== sessionLessonTitle;
+          const ageHintChanged = prevClientAgeHint !== sessionClientAgeHint;
+          const hardBoundaryChanged =
+            prevPolicy.effectiveDomain !== nextPolicy.effectiveDomain ||
+            prevPolicy.commercialAllowed !== nextPolicy.commercialAllowed ||
+            prevPolicy.ageTier !== nextPolicy.ageTier ||
+            ageHintChanged ||
+            prevPolicy.vadConfig.silenceDurationMs !== nextPolicy.vadConfig.silenceDurationMs ||
+            toolsChanged ||
+            lessonBoundaryChanged;
+
+          if (hardBoundaryChanged && !isTransitioning) {
+            isTransitioning = true;
+            try {
+              if (session) {
+                try {
+                  session.close();
+                } catch {}
+                session = null;
+              }
+              session = await connectSession(currentModel);
+              safeSend(clientWs, {
+                policyUpdated: {
+                  effectiveDomain: activeCompiledPolicy.effectiveDomain,
+                  commercialAllowed: activeCompiledPolicy.commercialAllowed,
+                  domainDowngraded: activeCompiledPolicy.domainDowngraded,
+                  downgradeReason: activeCompiledPolicy.downgradeReason,
+                  reconnected: true,
+                },
+              });
+            } catch (reconnErr: any) {
+              logToFile(`Policy boundary reconnect failed: ${reconnErr?.message || reconnErr}`);
+            } finally {
+              isTransitioning = false;
+            }
+            if (session && pendingTextsDuringTransition.length > 0) {
+              const queued = pendingTextsDuringTransition.splice(0, pendingTextsDuringTransition.length);
+              for (const queuedText of queued) {
+                try {
+                  session.sendClientContent({
+                    turns: [{ role: "user", parts: [{ text: queuedText }] }],
+                    turnComplete: true,
+                  });
+                } catch (flushErr: any) {
+                  logToFile(`Failed to flush queued text after reconnect: ${flushErr?.message || flushErr}`);
+                }
+              }
+            }
+          } else {
+            activeCompiledPolicy = nextPolicy;
+            if (session && !isTransitioning) {
+              try {
+                const resetNote = calculatorResetRequested
+                  ? " [MEMBERSHIP_CALCULATOR_RESET_COMPLETE] The user just clicked 'Comenzar de cero' (Start over) to reset the Membership Calculator back to its initial $0 Discover Voyager state (1 free monthly Voyager hour + free English diagnostic, 0 paid services, 0 bonuses). All temporary schedules, availability selections, objections, warning indicators, pending negotiations, and temporary agreements have been cleared (while personal profile, active membership, purchased hours, completed payments, and finalized agreements remain preserved). Discard ALL previous calculator selections, temporary schedules, objections, and negotiation context—NEVER reintroduce or assume them on future turns."
+                  : "";
+                const customCtxNote = sessionCustomContextSummary
+                  ? ` | Session Context: ${sessionCustomContextSummary}`
+                  : "";
+                session.sendClientContent({
+                  turns: [
+                    {
+                      role: "user",
+                      parts: [
+                        {
+                          text: `[CONSTITUTIONAL_SESSION_UPDATE] Active Domain: ${nextPolicy.effectiveDomain} | UI Language: ${sessionLang} | Mode: ${sessionConversationMode} | Voice Pacing: ${sessionVoiceSpeed} | Feedback Depth: ${sessionFeedbackLevel} | Verified User Name: ${sessionUserName || "Not available (use neutral greeting; NEVER invent or substitute a name)"}.${customCtxNote}${resetNote} Apply these rules immediately on your next turn without announcing this update.`,
+                        },
+                      ],
+                    },
+                  ],
+                  turnComplete: false,
+                });
+              } catch {}
+            }
+            safeSend(clientWs, {
+              policyUpdated: {
+                effectiveDomain: activeCompiledPolicy.effectiveDomain,
+                commercialAllowed: activeCompiledPolicy.commercialAllowed,
+                domainDowngraded: activeCompiledPolicy.domainDowngraded,
+                downgradeReason: activeCompiledPolicy.downgradeReason,
+                reconnected: false,
+              },
+            });
+          }
+          return;
+        }
+        if (isTransitioning && typeof payload.text === "string" && payload.text.trim().length > 0) {
+          pendingTextsDuringTransition.push(payload.text.trim());
+          return;
+        }
         if (session && !isTransitioning) {
-          if (payload.audio) {
+          if (typeof payload.audio === "string" && payload.audio.length > 0) {
             if (clientIsPaused) {
+              return;
+            }
+            if (payload.audio.length > 200_000) {
+              logSecurityEvent("WS_OVERSIZED_AUDIO_FRAME", { principalKey });
               return;
             }
             // User is speaking, so allow model turn responses now
@@ -1563,14 +2461,25 @@ CRITICAL RULES:
             } catch (audioErr: any) {
               logToFile(`[Server WS ERROR] Failed to relay audio frame #${clientAudioFrames} to Gemini: ${audioErr?.message || audioErr}`);
             }
-          } else if (payload.text) {
+          } else if (typeof payload.text === "string" && payload.text.trim().length > 0) {
+            const textRate = checkSlidingRateLimit("ws_text", principalKey, 60_000, 60);
+            if (!textRate.allowed) {
+              logSecurityEvent("WS_TEXT_RATE_LIMIT", { principalKey });
+              safeSend(clientWs, { error: "Message rate limit exceeded. Please wait a moment." });
+              return;
+            }
+            const cleanText = payload.text.slice(0, 24_000);
+            if (isServerNonBillablePrompt(cleanText)) {
+              flushSessionUsage(false);
+              sessionIsNonBillable = true;
+            }
             ignoreModelTurnUntilUserSpeaks = false;
-            logToFile(`Relaying client text input to Gemini: ${payload.text}`);
+            logToFile(`Relaying client text input to Gemini (${cleanText.length} chars).`);
             session.sendClientContent({
               turns: [
                 {
                   role: "user",
-                  parts: [{ text: payload.text }]
+                  parts: [{ text: cleanText }]
                 }
               ],
               turnComplete: true
@@ -1588,9 +2497,14 @@ CRITICAL RULES:
 
     clientWs.on("error", (wsErr: any) => {
       logToFile(`Client WebSocket error: ${wsErr?.message || wsErr}`);
+      clearInterval(usageTimer);
+      releaseSlotOnce();
     });
 
     clientWs.on("close", () => {
+      clearInterval(usageTimer);
+      flushSessionUsage(false);
+      releaseSlotOnce();
       console.log("Client closed server WebSocket wrapper");
       if (session) {
         try {
@@ -1600,131 +2514,396 @@ CRITICAL RULES:
     });
   });
 
-  app.use(express.json());
-
   const LEADS_FILE = path.join(process.cwd(), "leads.json");
+  const REVIEWS_FILE = path.join(process.cwd(), "reviews.json");
+  const PAYMENTS_FILE = path.join(process.cwd(), "payments.json");
+  const COMMERCIAL_OPPS_FILE = path.join(process.cwd(), "commercial_opportunities_demo.json");
 
-  app.post("/api/leads", (req, res) => {
+  const loadJsonArraySafe = (filePath: string): any[] => {
     try {
-      const { name, email, company, phone, notes, chatTranscript } = req.body;
-      if (!name || !email) {
-         res.status(400).json({ error: "Name and email are required fields." });
-         return;
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8") || "[]");
+        if (Array.isArray(parsed)) return parsed;
       }
+    } catch {
+      // ignore corrupted file
+    }
+    return [];
+  };
 
-      let leads: any[] = [];
-      if (fs.existsSync(LEADS_FILE)) {
-        try {
-          const content = fs.readFileSync(LEADS_FILE, "utf-8");
-          leads = JSON.parse(content || "[]");
-        } catch (err) {
-          logToFile(`Error parsing leads file: ${err}`);
-          leads = [];
+  const writeJsonPrivate = (filePath: string, data: unknown): void => {
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), { encoding: "utf-8", mode: 0o600 });
+  };
+
+  const loadCommercialOpps = (): any[] => loadJsonArraySafe(COMMERCIAL_OPPS_FILE);
+  const persistCommercialOpps = (list: any[]) => {
+    try {
+      writeJsonPrivate(COMMERCIAL_OPPS_FILE, list.slice(0, 200));
+    } catch (err: any) {
+      logToFile(`Warning persisting commercial opportunities: ${err?.message || err}`);
+    }
+  };
+
+  // Rate limiters by endpoint sensitivity
+  const publicLeadRateLimit = createRateLimiter({ name: "public_leads", windowMs: 15 * 60_000, maxRequests: 6 });
+  const publicReviewRateLimit = createRateLimiter({ name: "public_reviews", windowMs: 15 * 60_000, maxRequests: 10 });
+  const guestTicketRateLimit = createRateLimiter({ name: "guest_ws_ticket", windowMs: 15 * 60_000, maxRequests: 12 });
+  const authTicketRateLimit = createRateLimiter({ name: "auth_ws_ticket", windowMs: 15 * 60_000, maxRequests: 30 });
+  const paymentRateLimit = createRateLimiter({ name: "payments", windowMs: 15 * 60_000, maxRequests: 15 });
+  const commercialRateLimit = createRateLimiter({ name: "commercial", windowMs: 15 * 60_000, maxRequests: 40 });
+  const generalApiRateLimit = createRateLimiter({ name: "general_api", windowMs: 60_000, maxRequests: 60 });
+  const exportRateLimit = createRateLimiter({ name: "user_export", windowMs: 15 * 60_000, maxRequests: 5 });
+
+  // Stripe Webhook endpoint MUST be mounted BEFORE express.json() to preserve raw payload bytes for HMAC verification
+  app.post(
+    "/api/webhooks/stripe",
+    express.raw({ type: "application/json", limit: "128kb" }),
+    (req, res) => {
+      try {
+        const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET || "";
+        const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body || ""), "utf8");
+        const sigHeader = req.headers["stripe-signature"] as string | undefined;
+
+        const verification = verifyStripeWebhookSignature(rawBody, sigHeader, webhookSecret);
+        if (!verification.valid) {
+          res.status(400).json({ error: verification.error || "Invalid webhook signature." });
+          return;
         }
+
+        const event = JSON.parse(rawBody.toString("utf8"));
+        const eventId = typeof event?.id === "string" ? event.id : "";
+        if (!eventId) {
+          res.status(400).json({ error: "Missing Stripe event ID." });
+          return;
+        }
+
+        // Idempotent event handling
+        if (hasProcessedStripeWebhookEvent(eventId)) {
+          res.status(200).json({ received: true, idempotentReplay: true });
+          return;
+        }
+
+        const eventType = String(event?.type || "");
+        const intentObj = event?.data?.object;
+        const intentId = typeof intentObj?.id === "string" ? intentObj.id : "";
+
+        if (eventType === "payment_intent.succeeded" && intentId) {
+          const existingIntent = getServerPaymentIntent(intentId);
+          if (existingIntent && existingIntent.status !== "succeeded") {
+            const receiptId = `REC-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+            markServerPaymentIntentStatus(intentId, "succeeded", receiptId);
+            const payments = loadJsonArraySafe(PAYMENTS_FILE);
+            if (!payments.some((p) => p?.id === intentId)) {
+              payments.push({
+                id: intentId,
+                receiptId,
+                ownerUid: existingIntent.uid,
+                recipient: "USA Voyager",
+                customerEmail: existingIntent.email,
+                amount: existingIntent.amountDecimal,
+                currency: existingIntent.currency.toUpperCase(),
+                description: existingIntent.description,
+                status: "succeeded",
+                verifiedViaWebhook: true,
+                isDemo: false,
+                createdAt: new Date().toISOString(),
+              });
+              writeJsonPrivate(PAYMENTS_FILE, payments);
+            }
+          }
+          logSecurityEvent("STRIPE_WEBHOOK_PAYMENT_SUCCEEDED", { eventId, intentId });
+        } else if (eventType === "payment_intent.payment_failed" && intentId) {
+          markServerPaymentIntentStatus(intentId, "failed");
+          logSecurityEvent("STRIPE_WEBHOOK_PAYMENT_FAILED", { eventId, intentId });
+        }
+
+        markStripeWebhookEventProcessed(eventId);
+        res.status(200).json({ received: true });
+      } catch (err: any) {
+        logSecurityEvent("STRIPE_WEBHOOK_ERROR", { error: err?.message || "parse_error" });
+        res.status(400).json({ error: "Invalid webhook payload." });
+      }
+    }
+  );
+
+  app.use(express.json({ limit: "256kb" }));
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // AUTHENTICATION, RBAC & SIGNED WEBSOCKET TICKET ENDPOINTS
+  // ───────────────────────────────────────────────────────────────────────────
+
+  app.get("/api/auth/me", generalApiRateLimit, requireAuth, (req, res) => {
+    const caller = req.caller!;
+    const usage = getServerMonthlyUsage(caller.uid);
+    res.json({
+      authenticated: true,
+      uid: caller.uid,
+      email: caller.email,
+      emailVerified: caller.emailVerified,
+      name: caller.name,
+      role: caller.role,
+      isAdmin: caller.isAdmin,
+      isSuperAdmin: caller.isSuperAdmin,
+      isInstitutionalAdmin: caller.isInstitutionalAdmin,
+      institutionId: caller.institutionId,
+      isTeacher: caller.isTeacher,
+      usage,
+    });
+  });
+
+  // Phase 3.1: Server-verified & audited role-context switching (SUPER_ADMIN ONLY)
+  app.post("/api/auth/role-context", generalApiRateLimit, requireAuth, (req, res) => {
+    const caller = req.caller!;
+    const requestedContext = typeof req.body?.roleContext === "string" ? req.body.roleContext : "";
+    const decision = authorizeServerSuperAdminRoleSwitch(caller, requestedContext, getClientIp(req));
+    if (!decision.allowed) {
+      res.status(403).json({
+        error: "Role context switching is strictly restricted to the Super Administrator.",
+        code: decision.reason,
+      });
+      return;
+    }
+    res.json({
+      success: true,
+      activeRoleContext: decision.normalizedContext,
+      actorRole: caller.role,
+      auditedAt: new Date().toISOString(),
+    });
+  });
+
+  app.post("/api/auth/ws-ticket", authTicketRateLimit, requireAuth, (req, res) => {
+    const caller = req.caller!;
+    const isNonBillableOnboarding = req.body?.isNonBillable === true;
+    const issued = issueWsTicket({
+      caller,
+      ip: getClientIp(req),
+      isNonBillableOnboarding,
+    });
+    res.json({
+      ticket: issued.ticket,
+      expiresAt: issued.expiresAt,
+      role: caller.role,
+    });
+  });
+
+  app.post("/api/auth/guest-ws-ticket", guestTicketRateLimit, (req, res) => {
+    if (!isAllowedRequestOrigin(req)) {
+      logSecurityEvent("GUEST_WS_ORIGIN_BLOCKED", { ip: getClientIp(req) });
+      res.status(403).json({ error: "Cross-origin guest session request rejected." });
+      return;
+    }
+    const ip = getClientIp(req);
+    const guestCaller: AuthenticatedCaller = {
+      uid: `guest_${Buffer.from(ip).toString("base64url").slice(0, 16)}`,
+      email: "",
+      emailVerified: false,
+      name: "Guest Learner",
+      role: "GUEST",
+      isAdmin: false,
+      isSuperAdmin: false,
+      isInstitutionalAdmin: false,
+      institutionId: null,
+      isTeacher: false,
+      isGuest: true,
+    };
+    const issued = issueWsTicket({
+      caller: guestCaller,
+      ip,
+      isNonBillableOnboarding: true,
+    });
+    res.json({
+      ticket: issued.ticket,
+      expiresAt: issued.expiresAt,
+      role: "GUEST",
+      maxSessionMinutes: 10,
+    });
+  });
+
+  app.get("/api/user/usage", generalApiRateLimit, requireAuth, (req, res) => {
+    const caller = req.caller!;
+    res.json({
+      success: true,
+      usage: getServerMonthlyUsage(caller.uid),
+    });
+  });
+
+  app.get("/api/user/export", exportRateLimit, requireAuth, (req, res) => {
+    const caller = req.caller!;
+    const emailLower = caller.email.toLowerCase();
+    const myOpps = loadCommercialOpps().filter(
+      (o) =>
+        o?.ownerUid === caller.uid ||
+        (emailLower && caller.emailVerified && String(o?.studentEmail || "").toLowerCase() === emailLower)
+    );
+    const myPayments = loadJsonArraySafe(PAYMENTS_FILE).filter(
+      (p) =>
+        p?.ownerUid === caller.uid ||
+        (emailLower && caller.emailVerified && String(p?.customerEmail || "").toLowerCase() === emailLower)
+    );
+    const myLeads = loadJsonArraySafe(LEADS_FILE).filter(
+      (l) => emailLower && caller.emailVerified && String(l?.email || "").toLowerCase() === emailLower
+    );
+    logSecurityEvent("USER_DATA_EXPORTED", { uid: caller.uid });
+    res.json({
+      exportedAt: new Date().toISOString(),
+      account: {
+        uid: caller.uid,
+        email: caller.email,
+        role: caller.role,
+      },
+      usage: getServerMonthlyUsage(caller.uid),
+      commercialOpportunities: myOpps,
+      payments: myPayments,
+      leads: myLeads,
+    });
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // LEADS & REVIEWS (RESTRICTED PUBLIC SUBMISSION + ADMIN-ONLY READ)
+  // ───────────────────────────────────────────────────────────────────────────
+
+  app.post("/api/leads", publicLeadRateLimit, attachOptionalAuth, (req, res) => {
+    try {
+      if (!isAllowedRequestOrigin(req)) {
+        logSecurityEvent("LEAD_ORIGIN_BLOCKED", { ip: getClientIp(req) });
+        res.status(403).json({ error: "Cross-origin lead submission rejected." });
+        return;
       }
 
+      const body = req.body;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        res.status(400).json({ error: "Invalid request payload." });
+        return;
+      }
+
+      const safeName = typeof body.name === "string" ? body.name.replace(/[<>]/g, "").trim().slice(0, 120) : "";
+      const safeEmail = typeof body.email === "string" ? body.email.trim().toLowerCase().slice(0, 160) : "";
+      if (!safeName || !safeEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeEmail)) {
+        res.status(400).json({ error: "A valid name and email address are required." });
+        return;
+      }
+
+      const safeCompany = typeof body.company === "string" ? body.company.replace(/[<>]/g, "").trim().slice(0, 120) : "";
+      const safePhone = typeof body.phone === "string" ? body.phone.replace(/[^\d+\-() ]/g, "").trim().slice(0, 32) : "";
+      const safeNotes = typeof body.notes === "string" ? body.notes.replace(/[<>]/g, "").trim().slice(0, 1000) : "";
+      const safeTranscript = Array.isArray(body.chatTranscript)
+        ? body.chatTranscript.slice(-40).map((m: any) => ({
+            sender: typeof m?.sender === "string" ? m.sender.slice(0, 20) : "user",
+            text: typeof m?.text === "string" ? m.text.slice(0, 600) : "",
+          }))
+        : [];
+
+      const leads = loadJsonArraySafe(LEADS_FILE);
       const newLead = {
-        id: `lead_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-        name,
-        email,
-        company: company || "",
-        phone: phone || "",
-        notes: notes || "",
-        chatTranscript: chatTranscript || [],
-        createdAt: new Date().toISOString()
+        id: `lead_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        ownerUid: req.caller?.uid || null,
+        name: safeName,
+        email: safeEmail,
+        company: safeCompany,
+        phone: safePhone,
+        notes: safeNotes,
+        chatTranscript: safeTranscript,
+        createdAt: new Date().toISOString(),
       };
 
       leads.push(newLead);
-      fs.writeFileSync(LEADS_FILE, JSON.stringify(leads, null, 2), "utf-8");
-      logToFile(`Successfully captured lead for ${name} (${email})`);
+      writeJsonPrivate(LEADS_FILE, leads);
+      logToFile(`Lead captured [${newLead.id}]`);
 
-      const alertSubject = `New Lead Captured: ${name}`;
-      const alertText = `A new contact lead has been captured by USA VOYAGER:\n\nName: ${name}\nEmail: ${email}\nCompany: ${company || "N/A"}\nPhone: ${phone || "N/A"}\nNotes: ${notes || "N/A"}`;
+      const alertSubject = `New Lead Captured: ${safeName}`;
+      const alertText = `A new contact lead has been captured by USA VOYAGER:\n\nName: ${safeName}\nEmail: ${safeEmail}\nCompany: ${safeCompany || "N/A"}\nPhone: ${safePhone || "N/A"}\nNotes: ${safeNotes || "N/A"}`;
       googleWorkspace.gmailSendAlert(alertSubject, alertText).catch((err: any) => {
         logToFile(`Gmail lead alert failed: ${err.message || err}`);
       });
 
-      res.status(201).json({ success: true, lead: newLead });
+      res.status(201).json({
+        success: true,
+        lead: {
+          id: newLead.id,
+          name: newLead.name,
+          createdAt: newLead.createdAt,
+        },
+      });
     } catch (error: any) {
       logToFile(`Error capturing lead: ${error.message || error}`);
       res.status(500).json({ error: "Internal server error while saving lead." });
     }
   });
 
-  const REVIEWS_FILE = path.join(process.cwd(), "reviews.json");
-
-  app.post("/api/reviews", (req, res) => {
+  app.post("/api/reviews", publicReviewRateLimit, attachOptionalAuth, (req, res) => {
     try {
-      const { rating, comment, chatTranscript } = req.body;
-      if (!rating) {
-         res.status(400).json({ error: "Rating is a required field." });
-         return;
+      if (!isAllowedRequestOrigin(req)) {
+        res.status(403).json({ error: "Cross-origin review submission rejected." });
+        return;
       }
 
-      let reviews: any[] = [];
-      if (fs.existsSync(REVIEWS_FILE)) {
-        try {
-          const content = fs.readFileSync(REVIEWS_FILE, "utf-8");
-          reviews = JSON.parse(content || "[]");
-        } catch (err) {
-          logToFile(`Error parsing reviews file: ${err}`);
-          reviews = [];
-        }
+      const body = req.body;
+      const numericRating = Number(body?.rating);
+      if (!Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
+        res.status(400).json({ error: "Rating must be an integer between 1 and 5." });
+        return;
       }
 
+      const safeComment = typeof body?.comment === "string" ? body.comment.replace(/[<>]/g, "").trim().slice(0, 1200) : "";
+      const safeTranscript = Array.isArray(body?.chatTranscript)
+        ? body.chatTranscript.slice(-40).map((m: any) => ({
+            sender: typeof m?.sender === "string" ? m.sender.slice(0, 20) : "user",
+            text: typeof m?.text === "string" ? m.text.slice(0, 600) : "",
+          }))
+        : [];
+
+      const reviews = loadJsonArraySafe(REVIEWS_FILE);
       const newReview = {
-        id: `review_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-        rating,
-        comment: comment || "",
-        chatTranscript: chatTranscript || [],
-        createdAt: new Date().toISOString()
+        id: `review_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        ownerUid: req.caller?.uid || null,
+        rating: numericRating,
+        comment: safeComment,
+        chatTranscript: safeTranscript,
+        createdAt: new Date().toISOString(),
       };
 
       reviews.push(newReview);
-      fs.writeFileSync(REVIEWS_FILE, JSON.stringify(reviews, null, 2), "utf-8");
-      logToFile(`Successfully captured review: Rating ${rating}/5`);
+      writeJsonPrivate(REVIEWS_FILE, reviews);
+      logToFile(`Captured review [${newReview.id}]: Rating ${numericRating}/5`);
 
-      const alertSubject = `New USA VOYAGER Conversation Feedback (Rating: ${rating}/5)`;
-      const alertText = `A user has ended their conversation with USA VOYAGER and submitted feedback:\n\nRating: ${rating}/5 Stars\nComment: ${comment || "N/A"}\n\nTranscript Preview:\n${(chatTranscript || []).map((m: any) => `[${m.sender?.toUpperCase() || ""}] ${m.text || ""}`).join("\n")}`;
+      const alertSubject = `New USA VOYAGER Conversation Feedback (Rating: ${numericRating}/5)`;
+      const alertText = `A user has ended their conversation with USA VOYAGER and submitted feedback:\n\nRating: ${numericRating}/5 Stars\nComment: ${safeComment || "N/A"}\n\nTranscript Preview:\n${safeTranscript.map((m: any) => `[${m.sender?.toUpperCase() || ""}] ${m.text || ""}`).join("\n")}`;
       googleWorkspace.gmailSendAlert(alertSubject, alertText).catch((err: any) => {
         logToFile(`Gmail feedback alert failed: ${err.message || err}`);
       });
 
-      res.status(201).json({ success: true, review: newReview });
+      res.status(201).json({
+        success: true,
+        review: { id: newReview.id, rating: newReview.rating, createdAt: newReview.createdAt },
+      });
     } catch (error: any) {
       logToFile(`Error capturing review: ${error.message || error}`);
       res.status(500).json({ error: "Internal server error while saving review." });
     }
   });
 
-  app.get("/api/leads", (req, res) => {
+  // Strictly restricted to verified ADMIN and SUPER_ADMIN roles
+  app.get("/api/leads", generalApiRateLimit, requireAuth, requireRole("ADMIN", "SUPER_ADMIN"), (_req, res) => {
     try {
-      let leads: any[] = [];
-      if (fs.existsSync(LEADS_FILE)) {
-        try {
-          const content = fs.readFileSync(LEADS_FILE, "utf-8");
-          leads = JSON.parse(content || "[]");
-        } catch (err) {
-          logToFile(`Error reading leads file: ${err}`);
-        }
-      }
-      res.json({ leads });
+      res.json({ leads: loadJsonArraySafe(LEADS_FILE) });
     } catch (error: any) {
       logToFile(`Error getting leads: ${error.message || error}`);
       res.status(500).json({ error: "Internal server error while retrieving leads." });
     }
   });
 
-  const PAYMENTS_FILE = path.join(process.cwd(), "payments.json");
+  // ───────────────────────────────────────────────────────────────────────────
+  // MEMBERSHIP CALCULATOR CONFIG & VALIDATION
+  // ───────────────────────────────────────────────────────────────────────────
 
-  app.get("/api/membership/config", (_req, res) => {
+  app.get("/api/membership/config", generalApiRateLimit, (_req, res) => {
     res.json({
       success: true,
       config: MEMBERSHIP_ADMIN_PRICING_CONFIG,
     });
   });
 
-  app.post("/api/membership/calculate", (req, res) => {
+  app.post("/api/membership/calculate", generalApiRateLimit, (req, res) => {
     try {
       const body = req.body;
       if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -1747,8 +2926,9 @@ CRITICAL RULES:
     }
   });
 
-  app.post("/api/membership/save-demo-selection", (req, res) => {
+  app.post("/api/membership/save-demo-selection", commercialRateLimit, requireAuth, (req, res) => {
     try {
+      const caller = req.caller!;
       const body = req.body;
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         res.status(400).json({ success: false, error: "Invalid request payload." });
@@ -1767,7 +2947,7 @@ CRITICAL RULES:
       const confirmationId = `DEMO-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
 
       logToFile(
-        `Demo custom membership confirmed [${confirmationId}]: ${JSON.stringify(selection)} => ${pricing.formattedPrice} (no real charge)`
+        `Demo custom membership confirmed [${confirmationId}] acct=${hashIdentifierForLog(caller.uid)} => ${pricing.formattedPrice} (no real charge)`
       );
 
       res.json({
@@ -1785,63 +2965,165 @@ CRITICAL RULES:
     }
   });
 
-  // Experimental Commercial Opportunities & Activation Registry (in-memory + bounded JSON persistence; zero real billing)
-  const COMMERCIAL_OPPS_FILE = path.join(process.cwd(), "commercial_opportunities_demo.json");
-  const loadCommercialOpps = (): any[] => {
-    try {
-      if (fs.existsSync(COMMERCIAL_OPPS_FILE)) {
-        const parsed = JSON.parse(fs.readFileSync(COMMERCIAL_OPPS_FILE, "utf-8"));
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore corrupted demo file
-    }
-    return [];
-  };
-  const persistCommercialOpps = (list: any[]) => {
-    try {
-      fs.writeFileSync(COMMERCIAL_OPPS_FILE, JSON.stringify(list.slice(0, 100), null, 2));
-    } catch (err: any) {
-      logToFile(`Warning persisting demo commercial opportunities: ${err?.message || err}`);
-    }
-  };
+  // ───────────────────────────────────────────────────────────────────────────
+  // COMMERCIAL OPPORTUNITIES & ACTIVATION (RBAC + OWNERSHIP + APPROVAL GATE)
+  // ───────────────────────────────────────────────────────────────────────────
 
-  app.get("/api/commercial/opportunities", (_req, res) => {
+  app.get("/api/commercial/opportunities", generalApiRateLimit, requireAuth, (req, res) => {
+    const caller = req.caller!;
+    const all = loadCommercialOpps();
+
+    // Super Administrator (Federico Sandoval) has global visibility (Phase 3.7 / Phase 5)
+    if (caller.isSuperAdmin) {
+      res.json({
+        success: true,
+        isDemo: true,
+        scope: "GLOBAL_SUPER_ADMIN",
+        opportunities: all,
+      });
+      return;
+    }
+
+    // Institutional Administrator: strict institutional tenant isolation (Phase 3.6 / Phase 5)
+    if (caller.isInstitutionalAdmin || caller.isAdmin) {
+      if (!caller.institutionId) {
+        res.json({
+          success: true,
+          isDemo: true,
+          scope: "INSTITUTIONAL_ISOLATED",
+          opportunities: [],
+        });
+        return;
+      }
+      const scoped = all.filter((o) => o?.institutionId === caller.institutionId);
+      res.json({
+        success: true,
+        isDemo: true,
+        scope: "INSTITUTIONAL_ISOLATED",
+        institutionId: caller.institutionId,
+        opportunities: scoped,
+      });
+      return;
+    }
+
+    // Teachers: only opportunities assigned to them or matching their verified institution
+    if (caller.isTeacher) {
+      const emailLower = caller.email.toLowerCase();
+      const teacherScoped = all.filter(
+        (o) =>
+          o?.teacherUid === caller.uid ||
+          (emailLower && String(o?.teacherEmail || "").toLowerCase() === emailLower) ||
+          (caller.institutionId && o?.institutionId === caller.institutionId)
+      );
+      res.json({
+        success: true,
+        isDemo: true,
+        scope: "TEACHER_SCOPED",
+        opportunities: teacherScoped,
+      });
+      return;
+    }
+
+    // Students may ONLY read their own opportunities (strict cross-account isolation)
+    const emailLower = caller.email.toLowerCase();
+    const own = all.filter(
+      (o) =>
+        o?.ownerUid === caller.uid ||
+        (emailLower && caller.emailVerified && String(o?.studentEmail || "").toLowerCase() === emailLower)
+    );
     res.json({
       success: true,
       isDemo: true,
-      opportunities: loadCommercialOpps(),
+      scope: "STUDENT_SELF",
+      opportunities: own,
     });
   });
 
-  app.post("/api/commercial/opportunities", (req, res) => {
+  app.post("/api/commercial/opportunities", commercialRateLimit, requireAuth, (req, res) => {
     try {
+      const caller = req.caller!;
       const body = req.body;
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         res.status(400).json({ success: false, error: "Invalid opportunity payload." });
         return;
       }
-      const id = typeof body.id === "string" && /^[a-zA-Z0-9_-]{3,80}$/.test(body.id)
-        ? body.id
-        : `opp-${Date.now().toString(36)}`;
+
+      const id =
+        typeof body.id === "string" && /^[a-zA-Z0-9_-]{3,80}$/.test(body.id)
+          ? body.id
+          : `opp-${Date.now().toString(36)}`;
+
+      const existing = loadCommercialOpps();
+      const idx = existing.findIndex((o) => o?.id === id);
+      const prevRecord = idx >= 0 ? existing[idx] : null;
+
+      // Cross-account protection: students can only create or modify their own opportunities
+      if (!caller.isTeacher && !caller.isAdmin && prevRecord) {
+        const ownsByUid = prevRecord.ownerUid && prevRecord.ownerUid === caller.uid;
+        const ownsByVerifiedEmail =
+          caller.emailVerified &&
+          caller.email &&
+          String(prevRecord.studentEmail || "").toLowerCase() === caller.email.toLowerCase();
+        if (!ownsByUid && !ownsByVerifiedEmail) {
+          logSecurityEvent("CROSS_ACCOUNT_OPPORTUNITY_BLOCKED", {
+            uid: caller.uid,
+            targetOpportunityId: id,
+          });
+          res.status(403).json({ success: false, error: "You are not authorized to modify this opportunity." });
+          return;
+        }
+      }
+
       const cleanProposal = sanitizeCustomMembershipSelection(body.proposalSnapshot || body.agreements?.selectedServices);
       const pricingBreakdown = calculateCustomMembershipPrice(cleanProposal);
+
+      // Only verified teachers/admins may set teacherNotes or mark third-party approval as verified
+      const safeTeacherNotes =
+        caller.isTeacher || caller.isAdmin
+          ? typeof body.teacherNotes === "string"
+            ? body.teacherNotes.replace(/[<>]/g, "").trim().slice(0, 400)
+            : prevRecord?.teacherNotes
+          : prevRecord?.teacherNotes;
+
+      const safeApprovalVerified =
+        caller.isAdmin || caller.isTeacher
+          ? body.approvalVerified === true || prevRecord?.approvalVerified === true
+          : prevRecord?.approvalVerified === true;
 
       const safeRecord = {
         ...body,
         id,
-        studentName: typeof body.studentName === "string" ? body.studentName.replace(/[<>]/g, "").trim().slice(0, 120) : "Estudiante Voyager",
-        teacherName: typeof body.teacherName === "string" ? body.teacherName.replace(/[<>]/g, "").trim().slice(0, 120) : "Alejandra François",
-        handoffReason: typeof body.handoffReason === "string" ? body.handoffReason.replace(/[<>]/g, "").trim().slice(0, 300) : undefined,
-        teacherNotes: typeof body.teacherNotes === "string" ? body.teacherNotes.replace(/[<>]/g, "").trim().slice(0, 400) : undefined,
+        ownerUid: prevRecord?.ownerUid || (caller.isTeacher || caller.isAdmin ? body.ownerUid || null : caller.uid),
+        studentName:
+          typeof body.studentName === "string"
+            ? body.studentName.replace(/[<>]/g, "").trim().slice(0, 120)
+            : caller.name || "Estudiante Voyager",
+        studentEmail:
+          caller.isTeacher || caller.isAdmin
+            ? typeof body.studentEmail === "string"
+              ? body.studentEmail.trim().toLowerCase().slice(0, 160)
+              : prevRecord?.studentEmail || ""
+            : caller.email,
+        teacherName:
+          typeof body.teacherName === "string"
+            ? body.teacherName.replace(/[<>]/g, "").trim().slice(0, 120)
+            : "Alejandra François",
+        handoffReason:
+          typeof body.handoffReason === "string"
+            ? body.handoffReason.replace(/[<>]/g, "").trim().slice(0, 300)
+            : undefined,
+        teacherNotes: safeTeacherNotes,
+        approvalVerified: safeApprovalVerified,
+        institutionId:
+          prevRecord?.institutionId ??
+          caller.institutionId ??
+          (caller.isSuperAdmin && typeof body.institutionId === "string" ? body.institutionId.slice(0, 80) : null),
         proposalSnapshot: cleanProposal,
         pricingBreakdown,
         updatedAt: new Date().toISOString(),
         isDemo: true,
       };
 
-      const existing = loadCommercialOpps();
-      const idx = existing.findIndex((o) => o?.id === id);
       const next = idx >= 0 ? existing.map((o, i) => (i === idx ? safeRecord : o)) : [safeRecord, ...existing];
       persistCommercialOpps(next);
 
@@ -1852,35 +3134,160 @@ CRITICAL RULES:
     }
   });
 
-  app.post("/api/commercial/activate", (req, res) => {
+  app.post("/api/commercial/activate", paymentRateLimit, requireAuth, (req, res) => {
     try {
+      const caller = req.caller!;
       const body = req.body;
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         res.status(400).json({ success: false, error: "Invalid activation payload." });
         return;
       }
-      const confirmationId = typeof body.confirmationId === "string" ? body.confirmationId.slice(0, 80) : `DEMO-${Date.now().toString(36)}`;
+
       const closingMode = ["full_sale", "partial_sale", "assisted_sale"].includes(body.closingMode)
         ? body.closingMode
         : "full_sale";
 
-      if (body.opportunity && typeof body.opportunity === "object") {
-        const opp = body.opportunity;
-        const id = typeof opp.id === "string" && /^[a-zA-Z0-9_-]{3,80}$/.test(opp.id) ? opp.id : `opp-${Date.now().toString(36)}`;
+      const opp = body.opportunity && typeof body.opportunity === "object" ? body.opportunity : null;
+      const selection = sanitizeCustomMembershipSelection(
+        opp?.proposalSnapshot || body.customSelection || opp?.agreements?.selectedServices
+      );
+      const serverBreakdown = calculateCustomMembershipPrice(selection);
+
+      // Server-side minor & third-party approval enforcement for paid activation
+      if (!serverBreakdown.isFreeTier && closingMode !== "assisted_sale") {
+        const approvalCheck = evaluateThirdPartyApprovalGate({
+          requiresApproval: body.requiresApproval ?? opp?.agreements?.approvalContext?.requiresApproval,
+          proposalStatus: body.proposalStatus ?? opp?.agreements?.proposalStatus,
+          approverRole: body.approverRole ?? opp?.agreements?.approvalContext?.approverRole,
+          studentAge: typeof body.studentAge === "number" ? body.studentAge : undefined,
+          approvalVerified: caller.isAdmin && body.approvalVerified === true,
+          existingOpportunities: loadCommercialOpps(),
+          uid: caller.uid,
+          email: caller.email,
+        });
+
+        if (!approvalCheck.allowed) {
+          logSecurityEvent("APPROVAL_GATE_BLOCKED", {
+            route: "/api/commercial/activate",
+            uid: caller.uid,
+            code: approvalCheck.code,
+          });
+          res.status(403).json({
+            success: false,
+            code: approvalCheck.code,
+            error: approvalCheck.reason,
+          });
+          return;
+        }
+
+        // Phase 5 §5.6 Mandatory Availability Validation Blocking Gate for teacher-led services
+        const includesTeacherLed =
+          (selection.groupTeacherHours || 0) > 0 || (selection.privateTeacherHours || 0) > 0;
+        if (includesTeacherLed) {
+          const explicitConflictOrUnverified =
+            body.unresolvedSchedulingConflict === true || body.schedulingVerified === false;
+          const validationId =
+            typeof body.availabilityValidationId === "string" ? body.availabilityValidationId.trim() : "";
+          const storedValidation = validationId
+            ? serverCommercialWorkflowStore.getSnapshot().availabilityValidations[validationId]
+            : null;
+          if (
+            explicitConflictOrUnverified ||
+            (validationId && (!storedValidation || !storedValidation.canProceedToPayment))
+          ) {
+            logSecurityEvent("MANDATORY_AVAILABILITY_BLOCK", {
+              route: "/api/commercial/activate",
+              uid: caller.uid,
+              validationId: validationId || "none",
+            });
+            res.status(409).json({
+              success: false,
+              code: "MANDATORY_AVAILABILITY_CONFLICT_BLOCK",
+              error:
+                storedValidation?.blockingReason ||
+                "Teacher-led services require verified, conflict-free schedule availability before activation.",
+            });
+            return;
+          }
+        }
+
+        // Prevent simulated activation of paid memberships in production unless explicitly permitted
+        if (!isSimulatedPaymentsAllowed() && !body.verifiedPaymentIntentId) {
+          logSecurityEvent("PRODUCTION_SIMULATION_BLOCKED", {
+            route: "/api/commercial/activate",
+            uid: caller.uid,
+          });
+          res.status(403).json({
+            success: false,
+            code: "LIVE_PAYMENT_REQUIRED",
+            error: "Verified live Stripe payment is required to activate a paid membership in production.",
+          });
+          return;
+        }
+      }
+
+      const confirmationId =
+        typeof body.confirmationId === "string" && /^[a-zA-Z0-9_-]{3,80}$/.test(body.confirmationId)
+          ? body.confirmationId
+          : `DEMO-${Date.now().toString(36)}`;
+
+      const activationIdempotencyKey =
+        typeof body.idempotencyKey === "string" && /^[a-zA-Z0-9_:-]{6,120}$/.test(body.idempotencyKey)
+          ? body.idempotencyKey
+          : null;
+      if (activationIdempotencyKey && serverCommercialWorkflowStore.hasProcessedIdempotencyKey(activationIdempotencyKey)) {
+        res.json({
+          success: true,
+          replayed: true,
+          isDemo: !body.verifiedPaymentIntentId,
+          confirmationId,
+          closingMode,
+          pricing: serverBreakdown,
+          activatedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      if (opp) {
+        const id =
+          typeof opp.id === "string" && /^[a-zA-Z0-9_-]{3,80}$/.test(opp.id)
+            ? opp.id
+            : `opp-${Date.now().toString(36)}`;
         const existing = loadCommercialOpps();
         const idx = existing.findIndex((o) => o?.id === id);
-        const safeOpp = { ...opp, id, closingMode, updatedAt: new Date().toISOString(), isDemo: true };
+        const prevRecord = idx >= 0 ? existing[idx] : null;
+        if (!caller.isTeacher && !caller.isAdmin && prevRecord?.ownerUid && prevRecord.ownerUid !== caller.uid) {
+          res.status(403).json({ success: false, error: "Not authorized to activate another user's opportunity." });
+          return;
+        }
+        const safeOpp = {
+          ...opp,
+          id,
+          ownerUid: prevRecord?.ownerUid || caller.uid,
+          institutionId: prevRecord?.institutionId ?? caller.institutionId ?? null,
+          studentEmail: caller.isTeacher || caller.isAdmin ? opp.studentEmail || prevRecord?.studentEmail : caller.email,
+          proposalSnapshot: selection,
+          pricingBreakdown: serverBreakdown,
+          closingMode,
+          updatedAt: new Date().toISOString(),
+          isDemo: !body.verifiedPaymentIntentId,
+        };
         const next = idx >= 0 ? existing.map((o, i) => (i === idx ? safeOpp : o)) : [safeOpp, ...existing];
         persistCommercialOpps(next);
       }
 
-      logToFile(`Commercial program activated [${confirmationId}] mode=${closingMode} (demo, zero real charge)`);
+      // Update server-authoritative monthly usage allowance for this user
+      setServerMonthlyAllowance(caller.uid, Math.max(1, selection.voyagerHours) * 3600);
+
+      logToFile(`Commercial program activated [${confirmationId}] acct=${hashIdentifierForLog(caller.uid)} mode=${closingMode}`);
       res.json({
         success: true,
-        isDemo: true,
-        realChargeProcessed: false,
+        isDemo: !body.verifiedPaymentIntentId,
+        realChargeProcessed: Boolean(body.verifiedPaymentIntentId),
         confirmationId,
         closingMode,
+        pricing: serverBreakdown,
+        entitlements: resolveServiceBasedEntitlements({ activeSelection: selection }),
         activatedAt: new Date().toISOString(),
       });
     } catch (error: any) {
@@ -1889,39 +3296,489 @@ CRITICAL RULES:
     }
   });
 
-  app.post("/api/create-payment-intent", async (req, res) => {
+  // ───────────────────────────────────────────────────────────────────────────
+  // PHASE 5 — COMMERCIAL WORKFLOW, SCHEDULING LOCKS, LIFECYCLE, OBJECTIONS & BI
+  // ───────────────────────────────────────────────────────────────────────────
+
+  app.post("/api/commercial/scheduling/validate", commercialRateLimit, requireAuth, (req, res) => {
     try {
-      const { amount, currency = "usd", description, customerEmail, customerName, optionType } = req.body || {};
-      const numericAmount = Math.round(Number(amount));
-      if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 1000000) {
-        res.status(400).json({ error: "A valid positive amount is required." });
+      const caller = req.caller!;
+      const body = req.body;
+      if (!body || typeof body !== "object" || !Array.isArray(body.proposedSlots)) {
+        res.status(400).json({ success: false, error: "proposedSlots array is required." });
+        return;
+      }
+      const proposalId =
+        typeof body.proposalId === "string" && body.proposalId.trim().length > 0
+          ? body.proposalId.trim().slice(0, 80)
+          : `prop_draft_${caller.uid}`;
+      const teacherAvailabilityById =
+        body.teacherAvailabilityById && typeof body.teacherAvailabilityById === "object"
+          ? body.teacherAvailabilityById
+          : {};
+      const groupCapacities =
+        body.groupCapacities && typeof body.groupCapacities === "object" ? body.groupCapacities : undefined;
+
+      const result = serverCommercialWorkflowStore.validateAndReserveSchedule({
+        customerUid: caller.uid,
+        proposalId,
+        proposedSlots: body.proposedSlots,
+        teacherAvailabilityById,
+        groupCapacities,
+        acquireHolds: body.acquireHolds !== false,
+      });
+
+      const statusCode = result.validation.canProceedToAgreement ? 200 : 409;
+      res.status(statusCode).json({
+        success: result.validation.canProceedToAgreement,
+        validation: result.validation,
+        acquiredLocks: result.acquiredLocks,
+        lockError: result.lockError ?? null,
+      });
+    } catch (error: any) {
+      logToFile(`Error validating commercial schedule: ${error?.message || error}`);
+      res.status(500).json({ success: false, error: "Failed to validate scheduling availability." });
+    }
+  });
+
+  app.post("/api/commercial/proposals", commercialRateLimit, requireAuth, async (req, res) => {
+    try {
+      const caller = req.caller!;
+      const authority = await resolveServerCallerAuthority(caller);
+      const body = req.body;
+      if (!body || typeof body !== "object" || !body.selection) {
+        res.status(400).json({ success: false, error: "selection is required to create a proposal." });
+        return;
+      }
+      const result = serverCommercialWorkflowStore.createProposal({
+        caller: authority,
+        customerName: typeof body.customerName === "string" ? body.customerName : caller.name || "USA Voyager Member",
+        customerEmail: typeof body.customerEmail === "string" ? body.customerEmail : caller.email || "",
+        beneficiaryUid: typeof body.beneficiaryUid === "string" ? body.beneficiaryUid : caller.uid,
+        beneficiaryAge: typeof body.beneficiaryAge === "number" ? body.beneficiaryAge : null,
+        institutionId: caller.institutionId ?? null,
+        selection: sanitizeCustomMembershipSelection(body.selection),
+        proposedSlots: Array.isArray(body.proposedSlots) ? body.proposedSlots : [],
+      });
+      if ("errorCode" in result) {
+        res.status(result.errorCode === "COMMERCIAL_FIREWALL_BLOCKED" ? 403 : 400).json({
+          success: false,
+          code: result.errorCode,
+          error: result.reason,
+        });
+        return;
+      }
+      res.status(201).json({ success: true, proposal: result.proposal });
+    } catch (error: any) {
+      logToFile(`Error creating commercial proposal: ${error?.message || error}`);
+      res.status(500).json({ success: false, error: "Failed to create commercial proposal." });
+    }
+  });
+
+  app.post("/api/commercial/agreements", commercialRateLimit, requireAuth, async (req, res) => {
+    try {
+      const caller = req.caller!;
+      const authority = await resolveServerCallerAuthority(caller);
+      const body = req.body;
+      if (!body || typeof body !== "object" || typeof body.proposalId !== "string") {
+        res.status(400).json({ success: false, error: "proposalId is required." });
+        return;
+      }
+      const result = serverCommercialWorkflowStore.createAgreement({
+        proposalId: body.proposalId,
+        caller: authority,
+        explicitCustomerAcceptance: body.explicitCustomerAcceptance === true,
+        explicitRecurringPaymentAuthorized: body.explicitRecurringPaymentAuthorized === true,
+        guardianConsentVerified: caller.isAdmin && body.guardianConsentVerified === true,
+        availabilityValidationId:
+          typeof body.availabilityValidationId === "string" ? body.availabilityValidationId : null,
+      });
+      if ("errorCode" in result) {
+        const statusCode =
+          result.errorCode === "COMMERCIAL_FIREWALL_BLOCKED" ||
+          result.errorCode === "ADULT_GUARDIAN_AUTHORIZATION_REQUIRED" ||
+          result.errorCode === "PROPOSAL_OWNERSHIP_MISMATCH"
+            ? 403
+            : result.errorCode.includes("AVAILABILITY")
+              ? 409
+              : 400;
+        res.status(statusCode).json({
+          success: false,
+          code: result.errorCode,
+          error: result.reason,
+        });
+        return;
+      }
+      res.status(201).json({ success: true, agreement: result.agreement });
+    } catch (error: any) {
+      logToFile(`Error creating binding agreement: ${error?.message || error}`);
+      res.status(500).json({ success: false, error: "Failed to create binding commercial agreement." });
+    }
+  });
+
+  app.post("/api/commercial/agreements/:agreementId/fulfill", paymentRateLimit, requireAuth, (req, res) => {
+    try {
+      const caller = req.caller!;
+      const agreementId = req.params.agreementId;
+      const body = req.body || {};
+      const existingAgreement = serverCommercialWorkflowStore
+        .getSnapshot()
+        .agreements.find((a) => a.agreementId === agreementId);
+      if (!existingAgreement) {
+        res.status(404).json({ success: false, error: "Agreement not found." });
+        return;
+      }
+      if (existingAgreement.customerUid !== caller.uid && !caller.isSuperAdmin) {
+        res.status(403).json({ success: false, error: "Not authorized to fulfill this agreement." });
         return;
       }
 
-      const safeCurrency = typeof currency === "string" && /^[a-z]{3}$/i.test(currency) ? currency.toLowerCase() : "usd";
-      const safeDescription = typeof description === "string" ? description.trim().slice(0, 160) : "USA Voyager Membership";
-      const safeCustomerName = typeof customerName === "string" ? customerName.trim().slice(0, 100) : "";
-      const safeCustomerEmail = typeof customerEmail === "string" ? customerEmail.trim().slice(0, 120) : "";
-      const safeOptionType = typeof optionType === "string" ? optionType.trim().slice(0, 40) : "";
+      const idempotencyKey =
+        typeof body.idempotencyKey === "string" && body.idempotencyKey.trim().length >= 6
+          ? body.idempotencyKey.trim().slice(0, 120)
+          : `fulfill:${agreementId}`;
+
+      // Server-side verification ONLY — never trust client payment success claims
+      let paymentVerificationSource:
+        | "stripe_server_verified"
+        | "sandbox_demo_server_verified"
+        | "zero_cost_discover_voyager"
+        | "unverified_client_claim" = "unverified_client_claim";
+      let verifiedPaymentId = "";
+      let serverVerifiedAmountCents = 0;
+
+      if (existingAgreement.totalAmountCents === 0) {
+        paymentVerificationSource = "zero_cost_discover_voyager";
+        verifiedPaymentId = "FREE_DISCOVER_VOYAGER";
+        serverVerifiedAmountCents = 0;
+      } else if (typeof body.paymentIntentId === "string" && body.paymentIntentId.trim()) {
+        const storedIntent = getServerPaymentIntent(body.paymentIntentId.trim());
+        if (storedIntent && storedIntent.status === "succeeded" && storedIntent.uid === existingAgreement.customerUid) {
+          paymentVerificationSource = storedIntent.isLiveStripe
+            ? "stripe_server_verified"
+            : isSimulatedPaymentsAllowed()
+              ? "sandbox_demo_server_verified"
+              : "unverified_client_claim";
+          verifiedPaymentId = storedIntent.paymentIntentId;
+          serverVerifiedAmountCents = storedIntent.amountCents;
+        }
+      }
+
+      const result = serverCommercialWorkflowStore.fulfillAgreement({
+        agreementId,
+        paymentVerificationSource,
+        verifiedPaymentId,
+        serverVerifiedAmountCents,
+        idempotencyKey,
+      });
+
+      if ("errorCode" in result) {
+        res.status(result.errorCode === "UNVERIFIED_CLIENT_PAYMENT_REJECTED" ? 402 : 409).json({
+          success: false,
+          code: result.errorCode,
+          error: result.reason,
+        });
+        return;
+      }
+
+      if (result.fulfillment) {
+        setServerMonthlyAllowance(
+          existingAgreement.customerUid,
+          Math.max(1, result.fulfillment.entitlements.voyagerPracticeHoursMonthly) * 3600
+        );
+      }
+
+      res.json({
+        success: true,
+        replayed: result.replayed,
+        fulfillment: result.fulfillment,
+      });
+    } catch (error: any) {
+      logToFile(`Error fulfilling agreement: ${error?.message || error}`);
+      res.status(500).json({ success: false, error: "Failed to fulfill commercial agreement." });
+    }
+  });
+
+  app.post("/api/commercial/objections", commercialRateLimit, requireAuth, (req, res) => {
+    try {
+      const caller = req.caller!;
+      const body = req.body;
+      if (!body || typeof body !== "object" || typeof body.message !== "string" || !body.message.trim()) {
+        res.status(400).json({ success: false, error: "message is required." });
+        return;
+      }
+      const selectedLang: UiLanguage = body.selectedLang === "ES" ? "ES" : "EN";
+      const record = serverCommercialWorkflowStore.recordObjection({
+        customerUid: caller.uid,
+        institutionId: caller.institutionId ?? null,
+        message: body.message.trim().slice(0, 800),
+        selectedLang,
+      });
+      res.json({ success: true, objection: record });
+    } catch (error: any) {
+      logToFile(`Error logging commercial objection: ${error?.message || error}`);
+      res.status(500).json({ success: false, error: "Failed to record commercial objection." });
+    }
+  });
+
+  app.get("/api/membership/lifecycle", generalApiRateLimit, requireAuth, (req, res) => {
+    const caller = req.caller!;
+    const subscription = serverCommercialWorkflowStore.getSubscription(caller.uid);
+    const usage = getServerMonthlyUsage(caller.uid);
+    const entitlements = evaluateDiscoverVoyagerEntitlements({
+      uid: caller.uid,
+      monthKey: usage.monthKey,
+      activeEducationalSecondsUsed: usage.activeEducationalSeconds,
+      informationalAndCommercialSecondsUsed: usage.informationalSeconds,
+      purchasedVoyagerHoursMonthly: Math.max(0, Math.round(usage.monthlyLimitSeconds / 3600) - 1),
+    });
+    res.json({
+      success: true,
+      discoverVoyager: DISCOVER_VOYAGER_BASELINE,
+      entitlements,
+      subscription,
+    });
+  });
+
+  app.post("/api/membership/lifecycle", commercialRateLimit, requireAuth, async (req, res) => {
+    try {
+      const caller = req.caller!;
+      const authority = await resolveServerCallerAuthority(caller);
+      const body = req.body;
+      if (!body || typeof body !== "object" || typeof body.action !== "string") {
+        res.status(400).json({ success: false, error: "action is required." });
+        return;
+      }
+
+      if (body.action === "authorize") {
+        const result = serverCommercialWorkflowStore.authorizeSubscription({
+          customerUid: caller.uid,
+          beneficiaryUid: typeof body.beneficiaryUid === "string" ? body.beneficiaryUid : caller.uid,
+          beneficiaryAge:
+            typeof body.beneficiaryAge === "number" ? body.beneficiaryAge : authority.verifiedAge,
+          caller: authority,
+          authorizingAdultUid: caller.uid,
+          guardianConsentVerified: caller.isAdmin && body.guardianConsentVerified === true,
+          institutionId: caller.institutionId ?? null,
+          selection: sanitizeCustomMembershipSelection(body.selection),
+          explicitRecurringConsent: body.explicitRecurringConsent === true,
+          termsDisclosed: body.termsDisclosed === true,
+        });
+        if ("errorCode" in result) {
+          res.status(403).json({ success: false, code: result.errorCode, error: result.reason });
+          return;
+        }
+        res.json({ success: true, subscription: result.subscription });
+        return;
+      }
+
+      const targetUid =
+        typeof body.customerUid === "string" && (caller.isSuperAdmin || caller.isInstitutionalAdmin)
+          ? body.customerUid
+          : caller.uid;
+
+      let mutation: any;
+      if (body.action === "modify") {
+        mutation = {
+          type: "modify",
+          newSelection: sanitizeCustomMembershipSelection(body.selection),
+          reason: typeof body.reason === "string" ? body.reason.slice(0, 240) : undefined,
+        };
+      } else if (body.action === "pause" || body.action === "resume" || body.action === "cancel") {
+        mutation = {
+          type: body.action,
+          reason: typeof body.reason === "string" ? body.reason.slice(0, 240) : undefined,
+        };
+      } else if (body.action === "confirm_material_change") {
+        mutation = {
+          type: "confirm_material_change",
+          explicitConsent: body.explicitConsent === true,
+          reason: typeof body.reason === "string" ? body.reason.slice(0, 240) : undefined,
+        };
+      } else {
+        res.status(400).json({ success: false, error: "Unsupported membership lifecycle action." });
+        return;
+      }
+
+      const result = serverCommercialWorkflowStore.mutateSubscription({
+        customerUid: targetUid,
+        caller: authority,
+        action: mutation,
+      });
+      if ("errorCode" in result) {
+        res.status(result.errorCode === "UNAUTHORIZED_MEMBERSHIP_MUTATION" ? 403 : 400).json({
+          success: false,
+          code: result.errorCode,
+          error: result.reason,
+        });
+        return;
+      }
+      res.json({ success: true, subscription: result.subscription });
+    } catch (error: any) {
+      logToFile(`Error mutating membership lifecycle: ${error?.message || error}`);
+      res.status(500).json({ success: false, error: "Failed to update membership lifecycle." });
+    }
+  });
+
+  app.get("/api/commercial/reports", generalApiRateLimit, requireAuth, async (req, res) => {
+    try {
+      const caller = req.caller!;
+      const authority = await resolveServerCallerAuthority(caller);
+      const requestedInstitutionId =
+        typeof req.query.institutionId === "string" && req.query.institutionId.trim()
+          ? req.query.institutionId.trim().slice(0, 80)
+          : null;
+
+      const decision = serverCommercialWorkflowStore.generateIntelligenceReport({
+        caller: authority,
+        requestedInstitutionId,
+      });
+
+      if (!decision.allowed || !decision.report) {
+        logSecurityEvent("COMMERCIAL_REPORT_ACCESS_DENIED", {
+          uid: caller.uid,
+          reason: decision.reason,
+          requestedInstitutionId: requestedInstitutionId || "none",
+        });
+        res.status(403).json({
+          success: false,
+          code: decision.reason,
+          error: "You are not authorized to access this commercial intelligence report.",
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        report: decision.report,
+        auditId: decision.auditEntry.auditId,
+      });
+    } catch (error: any) {
+      logToFile(`Error generating commercial intelligence report: ${error?.message || error}`);
+      res.status(500).json({ success: false, error: "Failed to generate commercial report." });
+    }
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // PAYMENT PROCESSING (SERVER-AUTHORITATIVE PRICING + APPROVAL GATE + IDEMPOTENCY)
+  // ───────────────────────────────────────────────────────────────────────────
+
+  app.post("/api/create-payment-intent", paymentRateLimit, requireAuth, async (req, res) => {
+    try {
+      const caller = req.caller!;
+      const body = req.body || {};
+
+      // 1. Enforce server-side minor & third-party approval gate
+      const approvalCheck = evaluateThirdPartyApprovalGate({
+        requiresApproval: body.requiresApproval ?? body.approvalContext?.requiresApproval,
+        proposalStatus: body.proposalStatus,
+        approverRole: body.approverRole ?? body.approvalContext?.approverRole,
+        studentAge: typeof body.studentAge === "number" ? body.studentAge : undefined,
+        approvalVerified: caller.isAdmin && body.approvalVerified === true,
+        existingOpportunities: loadCommercialOpps(),
+        uid: caller.uid,
+        email: caller.email,
+      });
+
+      if (!approvalCheck.allowed) {
+        logSecurityEvent("APPROVAL_GATE_BLOCKED", {
+          route: "/api/create-payment-intent",
+          uid: caller.uid,
+          code: approvalCheck.code,
+        });
+        res.status(403).json({
+          error: approvalCheck.reason,
+          code: approvalCheck.code,
+        });
+        return;
+      }
+
+      // 2. Compute authoritative price exclusively on the server (reject client manipulation)
+      const clientAmountCents =
+        body.amount !== undefined && body.amount !== null ? Math.round(Number(body.amount)) : undefined;
+
+      const authoritative = resolveAuthoritativePaymentAmount({
+        customSelection: body.customSelection,
+        optionType: typeof body.optionType === "string" ? body.optionType : undefined,
+        closingMode: typeof body.closingMode === "string" ? body.closingMode : undefined,
+        refundPolicyAcceptedForUnconfirmed: body.refundPolicyAcceptedForUnconfirmed === true,
+        currency: typeof body.currency === "string" ? body.currency : "usd",
+        clientAmountCents,
+        itemCount: typeof body.itemCount === "number" ? body.itemCount : undefined,
+      });
+
+      if (!authoritative.valid) {
+        logSecurityEvent("PAYMENT_MANIPULATION_BLOCKED", {
+          route: "/api/create-payment-intent",
+          uid: caller.uid,
+          submittedAmountCents: clientAmountCents,
+          expectedAmountCents: authoritative.amountCents,
+          optionType: body.optionType,
+          reason: authoritative.error,
+        });
+        res.status(400).json({
+          error: authoritative.error || "Invalid payment amount or selection.",
+          code: "PAYMENT_AMOUNT_INVALID",
+          expectedAmountCents: authoritative.amountCents,
+        });
+        return;
+      }
+
+      if (authoritative.amountCents <= 0) {
+        res.status(400).json({
+          error: "Free selections ($0) do not require payment processing.",
+          code: "ZERO_AMOUNT_NO_PAYMENT_NEEDED",
+        });
+        return;
+      }
+
+      // 3. Idempotency check
+      const idempotencyKey =
+        typeof body.idempotencyKey === "string" && /^[a-zA-Z0-9_-]{8,128}$/.test(body.idempotencyKey)
+          ? body.idempotencyKey
+          : undefined;
+      if (idempotencyKey) {
+        const existingIntent = findPaymentIntentByIdempotencyKey(caller.uid, idempotencyKey);
+        if (existingIntent) {
+          res.json({
+            paymentIntentId: existingIntent.paymentIntentId,
+            amountCents: existingIntent.amountCents,
+            currency: existingIntent.currency,
+            isLiveStripe: existingIntent.isLiveStripe,
+            idempotentReplay: true,
+          });
+          return;
+        }
+      }
+
+      const safeCustomerName = caller.name || (typeof body.customerName === "string" ? body.customerName.trim().slice(0, 100) : "Voyager Student");
+      const safeCustomerEmail = caller.email || (typeof body.customerEmail === "string" ? body.customerEmail.trim().slice(0, 120) : "");
+      const safeOptionType = typeof body.optionType === "string" ? body.optionType.trim().slice(0, 40) : authoritative.source;
 
       const secretKey = process.env.STRIPE_SECRET_KEY;
       if (secretKey) {
         try {
           const form = new URLSearchParams();
-          form.set("amount", String(numericAmount));
-          form.set("currency", safeCurrency);
-          form.set("description", safeDescription || "USA Voyager Membership");
+          form.set("amount", String(authoritative.amountCents));
+          form.set("currency", authoritative.currency);
+          form.set("description", authoritative.description || "USA Voyager Membership");
           if (safeCustomerEmail) form.set("receipt_email", safeCustomerEmail);
+          form.set("metadata[uid]", caller.uid);
           form.set("metadata[customerName]", safeCustomerName);
           form.set("metadata[optionType]", safeOptionType);
           form.set("metadata[provider]", "USA Voyager");
 
+          const headers: Record<string, string> = {
+            Authorization: `Bearer ${secretKey}`,
+            "Content-Type": "application/x-www-form-urlencoded",
+          };
+          if (idempotencyKey) {
+            headers["Idempotency-Key"] = `voyager_${caller.uid}_${idempotencyKey}`;
+          }
+
           const stripeRes = await fetch("https://api.stripe.com/v1/payment_intents", {
             method: "POST",
-            headers: {
-              Authorization: `Bearer ${secretKey}`,
-              "Content-Type": "application/x-www-form-urlencoded",
-            },
+            headers,
             body: form.toString(),
           });
           const paymentIntent: any = await stripeRes.json();
@@ -1929,28 +3786,82 @@ CRITICAL RULES:
             throw new Error(paymentIntent?.error?.message || `Stripe HTTP ${stripeRes.status}`);
           }
 
-          logToFile(`Created Stripe PaymentIntent: ${paymentIntent.id} for $${numericAmount / 100}`);
+          recordServerPaymentIntent({
+            paymentIntentId: paymentIntent.id,
+            uid: caller.uid,
+            email: safeCustomerEmail,
+            amountCents: authoritative.amountCents,
+            amountDecimal: authoritative.amountDecimal,
+            currency: authoritative.currency,
+            description: authoritative.description,
+            optionType: safeOptionType,
+            isLiveStripe: true,
+            status: "created",
+            idempotencyKey,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          });
+
+          logToFile(`Created live Stripe PaymentIntent [${paymentIntent.id}] acct=${hashIdentifierForLog(caller.uid)} amountCents=${authoritative.amountCents}`);
           res.json({
             clientSecret: paymentIntent.client_secret,
             paymentIntentId: paymentIntent.id,
-            isLiveStripe: true
+            amountCents: authoritative.amountCents,
+            currency: authoritative.currency,
+            isLiveStripe: true,
           });
           return;
         } catch (stripeErr: any) {
-          logToFile(`Stripe API warning/fallback: ${stripeErr.message}`);
+          logSecurityEvent("STRIPE_API_ERROR", { uid: caller.uid, error: stripeErr?.message });
+          if (!isSimulatedPaymentsAllowed()) {
+            res.status(502).json({ error: "Payment gateway temporarily unavailable.", code: "STRIPE_UNAVAILABLE" });
+            return;
+          }
         }
       }
 
-      // High-fidelity payment simulation when live keys aren't configured
+      // Block simulated payments in production environments
+      if (!isSimulatedPaymentsAllowed()) {
+        logSecurityEvent("PRODUCTION_SIMULATION_BLOCKED", {
+          route: "/api/create-payment-intent",
+          uid: caller.uid,
+        });
+        res.status(503).json({
+          error: "Live payment processor is not configured for production.",
+          code: "LIVE_STRIPE_REQUIRED",
+        });
+        return;
+      }
+
+      // Authorized Demo / Development simulation bound strictly to server-verified intent ledger
       const mockPaymentIntentId = `pi_voyager_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const mockClientSecret = `${mockPaymentIntentId}_secret_${Math.random().toString(36).substring(2, 7)}`;
 
-      logToFile(`Generated Stripe PaymentIntent in simulation mode: ${mockPaymentIntentId} for $${numericAmount / 100}`);
+      recordServerPaymentIntent({
+        paymentIntentId: mockPaymentIntentId,
+        uid: caller.uid,
+        email: safeCustomerEmail,
+        amountCents: authoritative.amountCents,
+        amountDecimal: authoritative.amountDecimal,
+        currency: authoritative.currency,
+        description: authoritative.description,
+        optionType: safeOptionType,
+        isLiveStripe: false,
+        status: "created",
+        idempotencyKey,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+
+      logToFile(`Generated Demo PaymentIntent [${mockPaymentIntentId}] acct=${hashIdentifierForLog(caller.uid)} amountCents=${authoritative.amountCents}`);
       res.json({
         clientSecret: mockClientSecret,
         paymentIntentId: mockPaymentIntentId,
+        amountCents: authoritative.amountCents,
+        currency: authoritative.currency,
         isLiveStripe: false,
-        message: "Stripe key not configured. Operating in direct secure Stripe Gateway interface."
+        isDemo: true,
+        message: "Operating in non-production demo payment mode (no real charge processed).",
       });
     } catch (error: any) {
       logToFile(`Error creating payment intent: ${error.message}`);
@@ -1958,107 +3869,227 @@ CRITICAL RULES:
     }
   });
 
-  app.post("/api/confirm-payment", async (req, res) => {
+  app.post("/api/confirm-payment", paymentRateLimit, requireAuth, async (req, res) => {
     try {
-      const { paymentIntentId, customerName, customerEmail, cardLast4, cardBrand, amount, description, itemTitle } = req.body || {};
-      const parsedAmount = Number(amount);
-      if (!Number.isFinite(parsedAmount) || parsedAmount < 0 || parsedAmount > 10000) {
-        res.status(400).json({ error: "Invalid payment amount." });
+      const caller = req.caller!;
+      const body = req.body || {};
+      const paymentIntentId = typeof body.paymentIntentId === "string" ? body.paymentIntentId.trim() : "";
+
+      if (!paymentIntentId || !/^pi_[a-zA-Z0-9_]+$/.test(paymentIntentId)) {
+        res.status(400).json({ error: "A valid server-issued paymentIntentId is required.", code: "INVALID_INTENT_ID" });
         return;
       }
 
-      const safeLast4 = typeof cardLast4 === "string" ? cardLast4.replace(/\D/g, "").slice(-4) : "";
-      const allowedBrands = new Set(["Visa", "Mastercard", "Amex", "Discover"]);
-      const safeBrand = typeof cardBrand === "string" && allowedBrands.has(cardBrand) ? cardBrand : "Visa";
-      const safeName = typeof customerName === "string" && customerName.trim() ? customerName.trim().slice(0, 100) : "Estudiante";
-      const safeEmail = typeof customerEmail === "string" && customerEmail.trim() ? customerEmail.trim().slice(0, 120) : "estudiante@usavoyager.com";
-      const safeDescription = typeof description === "string" && description.trim() ? description.trim().slice(0, 200) : "Membresía USA Voyager";
-      const safeItemTitle = typeof itemTitle === "string" && itemTitle.trim() ? itemTitle.trim().slice(0, 120) : "Plan de Membresía USA Voyager";
-      const safeIntentId = typeof paymentIntentId === "string" && /^pi_[a-zA-Z0-9_]+$/.test(paymentIntentId)
-        ? paymentIntentId
-        : `pi_${Date.now()}`;
+      // 1. Re-verify third-party/minor approval gate on confirmation
+      const approvalCheck = evaluateThirdPartyApprovalGate({
+        requiresApproval: body.requiresApproval ?? body.approvalContext?.requiresApproval,
+        proposalStatus: body.proposalStatus,
+        approverRole: body.approverRole ?? body.approvalContext?.approverRole,
+        studentAge: typeof body.studentAge === "number" ? body.studentAge : undefined,
+        approvalVerified: caller.isAdmin && body.approvalVerified === true,
+        existingOpportunities: loadCommercialOpps(),
+        uid: caller.uid,
+        email: caller.email,
+      });
 
-      let payments: any[] = [];
-      if (fs.existsSync(PAYMENTS_FILE)) {
-        try {
-          const content = fs.readFileSync(PAYMENTS_FILE, "utf-8");
-          payments = JSON.parse(content || "[]");
-        } catch (err) {
-          payments = [];
+      if (!approvalCheck.allowed) {
+        logSecurityEvent("APPROVAL_GATE_BLOCKED", {
+          route: "/api/confirm-payment",
+          uid: caller.uid,
+          code: approvalCheck.code,
+        });
+        res.status(403).json({ error: approvalCheck.reason, code: approvalCheck.code });
+        return;
+      }
+
+      // 2. Verify intent exists in server-side ledger and belongs to caller
+      let intentRecord = getServerPaymentIntent(paymentIntentId);
+
+      // Preserve demo custom-membership invoice notification flow ONLY in non-production demo mode when customSelection is supplied and validated
+      if (!intentRecord && isSimulatedPaymentsAllowed() && body.customSelection && paymentIntentId.startsWith("pi_demo_")) {
+        const authoritative = resolveAuthoritativePaymentAmount({
+          customSelection: body.customSelection,
+          clientAmountCents:
+            body.amount !== undefined ? Math.round(Number(body.amount) * 100) : undefined,
+        });
+        if (authoritative.valid) {
+          intentRecord = {
+            paymentIntentId,
+            uid: caller.uid,
+            email: caller.email,
+            amountCents: authoritative.amountCents,
+            amountDecimal: authoritative.amountDecimal,
+            currency: authoritative.currency,
+            description: authoritative.description,
+            optionType: "custom_membership_demo",
+            isLiveStripe: false,
+            status: "created",
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          recordServerPaymentIntent(intentRecord);
         }
       }
 
+      if (!intentRecord) {
+        logSecurityEvent("PAYMENT_UNKNOWN_INTENT_BLOCKED", {
+          uid: caller.uid,
+          paymentIntentId,
+        });
+        res.status(404).json({
+          error: "Payment intent not found. Initialize payment via /api/create-payment-intent first.",
+          code: "INTENT_NOT_FOUND",
+        });
+        return;
+      }
+
+      if (intentRecord.uid !== caller.uid && !caller.isAdmin) {
+        logSecurityEvent("CROSS_ACCOUNT_PAYMENT_BLOCKED", {
+          uid: caller.uid,
+          ownerUid: intentRecord.uid,
+          paymentIntentId,
+        });
+        res.status(403).json({ error: "Not authorized to confirm this payment intent.", code: "FORBIDDEN" });
+        return;
+      }
+
+      // 3. Reject simulated payments in production
+      if (!intentRecord.isLiveStripe && !isSimulatedPaymentsAllowed()) {
+        logSecurityEvent("PRODUCTION_SIMULATION_BLOCKED", {
+          route: "/api/confirm-payment",
+          uid: caller.uid,
+          paymentIntentId,
+        });
+        res.status(403).json({
+          error: "Simulated payments cannot activate paid memberships in production.",
+          code: "LIVE_PAYMENT_REQUIRED",
+        });
+        return;
+      }
+
+      // 4. Reject client-side amount tampering
+      if (body.amount !== undefined && body.amount !== null) {
+        const submittedCents = Math.round(Number(body.amount) * 100);
+        if (!Number.isFinite(submittedCents) || Math.abs(submittedCents - intentRecord.amountCents) > 1) {
+          logSecurityEvent("PAYMENT_MANIPULATION_BLOCKED", {
+            route: "/api/confirm-payment",
+            uid: caller.uid,
+            submittedCents,
+            expectedCents: intentRecord.amountCents,
+          });
+          res.status(400).json({
+            error: "Submitted confirmation amount does not match server payment intent.",
+            code: "PAYMENT_AMOUNT_MISMATCH",
+          });
+          return;
+        }
+      }
+
+      // 5. Idempotency: return existing receipt if already confirmed
+      if (intentRecord.status === "succeeded") {
+        const existingPayments = loadJsonArraySafe(PAYMENTS_FILE);
+        const existingReceipt = existingPayments.find((p) => p?.id === paymentIntentId);
+        res.json({
+          success: true,
+          idempotentReplay: true,
+          receiptId: intentRecord.receiptId,
+          receipt: existingReceipt || {
+            id: paymentIntentId,
+            receiptId: intentRecord.receiptId,
+            amount: intentRecord.amountDecimal,
+            currency: intentRecord.currency.toUpperCase(),
+            status: "succeeded",
+          },
+        });
+        return;
+      }
+
+      // 6. If live Stripe intent, verify actual Stripe payment status server-side
+      if (intentRecord.isLiveStripe && process.env.STRIPE_SECRET_KEY) {
+        const verifyRes = await fetch(
+          `https://api.stripe.com/v1/payment_intents/${encodeURIComponent(paymentIntentId)}`,
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` },
+          }
+        );
+        const stripePi: any = await verifyRes.json();
+        if (!verifyRes.ok || stripePi?.status !== "succeeded") {
+          res.status(402).json({
+            error: "Stripe payment has not succeeded yet.",
+            code: "STRIPE_PAYMENT_NOT_SUCCEEDED",
+            stripeStatus: stripePi?.status || "unknown",
+          });
+          return;
+        }
+      }
+
+      const safeLast4 = typeof body.cardLast4 === "string" ? body.cardLast4.replace(/\D/g, "").slice(-4) : "";
+      const allowedBrands = new Set(["Visa", "Mastercard", "Amex", "Discover"]);
+      const safeBrand = typeof body.cardBrand === "string" && allowedBrands.has(body.cardBrand) ? body.cardBrand : "Visa";
+      const safeName = caller.name || (typeof body.customerName === "string" ? body.customerName.trim().slice(0, 100) : "Estudiante");
+      const safeEmail = caller.email || intentRecord.email || "";
+      const safeDescription = intentRecord.description || "Membresía USA Voyager";
+      const safeItemTitle = typeof body.itemTitle === "string" && body.itemTitle.trim() ? body.itemTitle.trim().slice(0, 120) : safeDescription;
+
+      const payments = loadJsonArraySafe(PAYMENTS_FILE);
       const receiptId = `REC-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
       const record = {
-        id: safeIntentId,
+        id: paymentIntentId,
         receiptId,
+        ownerUid: caller.uid,
         recipient: "USA Voyager",
         customerName: safeName,
         customerEmail: safeEmail,
         cardLast4: safeLast4.length === 4 ? safeLast4 : "4242",
         cardBrand: safeBrand,
-        amount: parsedAmount,
-        currency: "USD",
+        amount: intentRecord.amountDecimal,
+        currency: intentRecord.currency.toUpperCase(),
         description: safeDescription,
         itemTitle: safeItemTitle,
         status: "succeeded",
-        createdAt: new Date().toISOString()
+        isDemo: !intentRecord.isLiveStripe,
+        realChargeProcessed: intentRecord.isLiveStripe,
+        createdAt: new Date().toISOString(),
       };
 
       payments.push(record);
-      fs.writeFileSync(PAYMENTS_FILE, JSON.stringify(payments, null, 2), "utf-8");
+      writeJsonPrivate(PAYMENTS_FILE, payments);
+      markServerPaymentIntentStatus(paymentIntentId, "succeeded", receiptId);
 
-      logToFile(`Payment recorded for ${safeName} (${safeEmail}): $${parsedAmount} USD [Receipt: ${receiptId}]`);
+      logToFile(
+        `Payment recorded acct=${hashIdentifierForLog(caller.uid)}: ${record.amount} ${record.currency} [Receipt: ${receiptId}, live=${intentRecord.isLiveStripe}]`
+      );
 
-      // Send confirmation notification via Gmail if configured
-      const alertSubject = `💳 Pago Recibido USA Voyager: $${parsedAmount.toFixed(2)} USD de ${safeName} - ${safeItemTitle}`;
-      const alertText = `¡Nuevo pago procesado exitosamente por Stripe para USA Voyager!\n\nReceptor: USA Voyager\nCliente: ${safeName}\nEmail: ${safeEmail}\nPlan: ${safeItemTitle}\nMonto: $${parsedAmount.toFixed(2)} USD\nID Transacción: ${record.id}\nNo. Recibo: ${receiptId}\nTarjeta: ${record.cardBrand} **** ${record.cardLast4}\nFecha: ${new Date().toLocaleString()}`;
-      
+      const alertSubject = `💳 Pago Recibido USA Voyager: $${record.amount.toFixed(2)} ${record.currency} - ${safeItemTitle}`;
+      const alertText = `Nuevo pago procesado para USA Voyager:\n\nReceptor: USA Voyager\nCliente: ${safeName}\nEmail: ${safeEmail}\nPlan: ${safeItemTitle}\nMonto: $${record.amount.toFixed(2)} ${record.currency}\nID Transacción: ${record.id}\nNo. Recibo: ${receiptId}\nTarjeta: ${record.cardBrand} **** ${record.cardLast4}\nModo: ${intentRecord.isLiveStripe ? "LIVE STRIPE" : "DEMO"}\nFecha: ${new Date().toLocaleString()}`;
+
       googleWorkspace.gmailSendAlert(alertSubject, alertText).catch((err: any) => {
         logToFile(`Gmail payment alert failed: ${err.message || err}`);
       });
 
-      res.json({ success: true, receipt: record });
+      res.json({ success: true, receiptId, receipt: record });
     } catch (error: any) {
       logToFile(`Error confirming payment: ${error.message}`);
       res.status(500).json({ error: "Failed to confirm payment." });
     }
   });
 
-  if (process.env.NODE_ENV !== "production") {
-    const { createServer: createViteServer } = await import("vite");
-    const vite = await createViteServer({
-      server: { 
-        middlewareMode: true,
-        hmr: false,
-        watch: null
-      },
-      appType: "spa",
-    });
-    // Prevent stale ES module caching across server restarts when HMR is disabled
-    app.use((req, res, next) => {
-      if (
-        req.method === "GET" &&
-        (req.path === "/" ||
-          req.path.endsWith(".html") ||
-          req.path.startsWith("/src/") ||
-          req.path.startsWith("/@vite/") ||
-          req.path.startsWith("/@fs/"))
-      ) {
-        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
-      }
-      next();
-    });
-    app.use(vite.middlewares);
-    // Pre-warm main entry so optimizeDeps finishes before first browser request
-    void vite.warmupRequest?.("/src/main.tsx");
-  } else {
-    const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
-    app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
-    });
-  }
+  app.get("/api/payments/my-receipts", generalApiRateLimit, requireAuth, (req, res) => {
+    const caller = req.caller!;
+    const all = loadJsonArraySafe(PAYMENTS_FILE);
+    if (caller.isAdmin) {
+      res.json({ success: true, receipts: all });
+      return;
+    }
+    const emailLower = caller.email.toLowerCase();
+    const own = all.filter(
+      (p) =>
+        p?.ownerUid === caller.uid ||
+        (emailLower && caller.emailVerified && String(p?.customerEmail || "").toLowerCase() === emailLower)
+    );
+    res.json({ success: true, receipts: own });
+  });
 
   server.on("error", (err: any) => {
     logToFile(`HTTP Server Error: ${err?.message || err}`);
@@ -2074,6 +4105,68 @@ CRITICAL RULES:
     logToFile("Received SIGTERM. Gracefully shutting down...");
     server.close(() => process.exit(0));
   });
+
+  if (process.env.NODE_ENV !== "production") {
+    let viteServer: any = null;
+    let viteInitError: any = null;
+
+    // Prevent stale ES module caching across server restarts when HMR is disabled
+    app.use((req, res, next) => {
+      if (
+        req.method === "GET" &&
+        (req.path === "/" ||
+          req.path.endsWith(".html") ||
+          req.path.startsWith("/src/") ||
+          req.path.startsWith("/@vite/") ||
+          req.path.startsWith("/@fs/"))
+      ) {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      }
+      next();
+    });
+
+    const viteReady = import("vite")
+      .then(({ createServer: createViteServer }) =>
+        createViteServer({
+          server: {
+            middlewareMode: true,
+            hmr: false,
+            ws: false,
+            watch: null,
+          },
+          appType: "spa",
+        })
+      )
+      .then((vite) => {
+        viteServer = vite;
+        logToFile("Vite dev middleware initialized.");
+        return vite;
+      })
+      .catch((err) => {
+        viteInitError = err;
+        logToFile(`Vite initialization error: ${err?.stack || err}`);
+        console.error("Vite initialization error:", err);
+        throw err;
+      });
+
+    app.use(async (req, res, next) => {
+      try {
+        const vite = viteServer || (await viteReady);
+        if (vite) {
+          return vite.middlewares(req, res, next);
+        }
+        next(viteInitError);
+      } catch (err) {
+        next(err);
+      }
+    });
+  } else {
+    const distPath = path.join(process.cwd(), "dist");
+    app.use(express.static(distPath));
+    app.get("*", (req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
+    });
+  }
 
   server.listen(PORT, HOST, () => {
     console.log(`Server running on http://${HOST}:${PORT}`);

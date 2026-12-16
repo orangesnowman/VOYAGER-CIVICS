@@ -1,0 +1,1667 @@
+import React, { useEffect, useState } from 'react';
+import { Check, ChevronLeft, ChevronRight, Pencil, Plus, X } from 'lucide-react';
+import {
+  WelcomeQuestionnaireState,
+  WelcomeQuestionnaireStep,
+  formatStudentScheduleSummary,
+  formatWeeklyHoursLabel,
+  formatWeeklyMinutesSummary,
+  getAgeAdaptiveInterestPresets,
+  getOptionLabel,
+  getOptionsForStep,
+  getQuestionnaireStepOrder,
+  isMinorAge,
+  parseWeeklyHoursValue,
+  sanitizePersonalInterests,
+  shouldAutoAssignStudentForAge,
+} from '../domain/WelcomeQuestionnaire';
+import {
+  type StudentScheduleWindow,
+  buildMultiBlockScheduleWindows,
+  calculateWeeklyScheduleMinutes,
+  parseTimeToMinutes,
+} from '../domain/WeeklyTimeManagement';
+
+interface WelcomeQuestionnaireCardProps {
+  state: WelcomeQuestionnaireState;
+  selectedLang: 'ES' | 'EN';
+  isDarkMode: boolean;
+  isSaving?: boolean;
+  robotSrc?: string;
+  onRobotClick?: () => void;
+  onConfirmName: (firstName: string, lastName: string) => void;
+  onConfirmAge: (age: number) => void;
+  onConfirmInterests: (interests: string[]) => void;
+  onConfirmWeeklyTime: (hours: number) => void;
+  onConfirmSchedule: (windows: StudentScheduleWindow[]) => void;
+  onSelectOption: (step: WelcomeQuestionnaireStep, optionId: string) => void;
+  onApprovePending: () => void;
+  onDismissPending: () => void;
+  onEditStep: (step: WelcomeQuestionnaireStep) => void;
+  onApproveAndSaveAll: () => void;
+  onRejectSaveAll?: () => void;
+  onRestartDemo?: () => void;
+  onExitDemo?: () => void;
+  onOpenProfile?: () => void;
+  voyagerSelectedIndicator?: {
+    step: WelcomeQuestionnaireStep;
+    value: string | number | string[] | StudentScheduleWindow[];
+  } | null;
+}
+
+export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> = ({
+  state,
+  selectedLang,
+  isDarkMode,
+  isSaving = false,
+  robotSrc,
+  onRobotClick,
+  onConfirmName,
+  onConfirmAge,
+  onConfirmInterests,
+  onConfirmWeeklyTime,
+  onConfirmSchedule,
+  onSelectOption,
+  onApprovePending,
+  onDismissPending,
+  onEditStep,
+  onApproveAndSaveAll,
+  onRejectSaveAll,
+  onRestartDemo,
+  onExitDemo,
+  onOpenProfile,
+  voyagerSelectedIndicator = null,
+}) => {
+  const isES = selectedLang === 'ES';
+  const [firstNameInput, setFirstNameInput] = useState(state.answers.firstName || '');
+  const [lastNameInput, setLastNameInput] = useState(state.answers.lastName || '');
+  const [ageInput, setAgeInput] = useState(
+    state.answers.age !== null ? String(state.answers.age) : ''
+  );
+  const [selectedInterests, setSelectedInterests] = useState<string[]>(
+    state.answers.personalInterests || []
+  );
+  const [customInterestInput, setCustomInterestInput] = useState('');
+  const [customHoursInput, setCustomHoursInput] = useState(
+    state.answers.studentWeeklyHours !== null ? String(state.answers.studentWeeklyHours) : ''
+  );
+  const [selectedDays, setSelectedDays] = useState<number[]>(() => {
+    const enabled = state.answers.studentSchedule?.filter((w) => w.enabled).map((w) => w.dayOfWeek);
+    return enabled && enabled.length > 0 ? Array.from(new Set(enabled)) : [1, 3, 5];
+  });
+  const [startTimeInput, setStartTimeInput] = useState<string>(() => {
+    const firstEnabled = state.answers.studentSchedule?.find((w) => w.enabled);
+    return firstEnabled?.startTime || '18:00';
+  });
+  const [endTimeInput, setEndTimeInput] = useState<string>(() => {
+    const firstEnabled = state.answers.studentSchedule?.find((w) => w.enabled);
+    return firstEnabled?.endTime || '19:00';
+  });
+  const [scheduleBlocks, setScheduleBlocks] = useState<StudentScheduleWindow[]>(() =>
+    buildMultiBlockScheduleWindows(
+      state.pendingProposal?.step === 'student_schedule' &&
+        Array.isArray(state.pendingProposal.value)
+        ? (state.pendingProposal.value as StudentScheduleWindow[])
+        : state.answers.studentSchedule || []
+    )
+  );
+  const [inputError, setInputError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFirstNameInput(state.answers.firstName || '');
+    setLastNameInput(state.answers.lastName || '');
+  }, [state.answers.firstName, state.answers.lastName]);
+
+  useEffect(() => {
+    if (state.pendingProposal?.step === 'age' && typeof state.pendingProposal.value === 'number') {
+      setAgeInput(String(state.pendingProposal.value));
+    } else if (state.answers.age !== null) {
+      setAgeInput(String(state.answers.age));
+    }
+  }, [state.answers.age, state.pendingProposal]);
+
+  useEffect(() => {
+    if (
+      state.pendingProposal?.step === 'student_weekly_time' &&
+      typeof state.pendingProposal.value === 'number'
+    ) {
+      setCustomHoursInput(String(state.pendingProposal.value));
+    } else if (state.answers.studentWeeklyHours !== null) {
+      setCustomHoursInput(String(state.answers.studentWeeklyHours));
+    }
+  }, [state.answers.studentWeeklyHours, state.pendingProposal]);
+
+  useEffect(() => {
+    const sourceWindows: StudentScheduleWindow[] | null =
+      state.pendingProposal?.step === 'student_schedule' &&
+      Array.isArray(state.pendingProposal.value)
+        ? (state.pendingProposal.value as StudentScheduleWindow[])
+        : state.answers.studentSchedule;
+    if (Array.isArray(sourceWindows)) {
+      const normalized = buildMultiBlockScheduleWindows(sourceWindows);
+      setScheduleBlocks(normalized);
+      if (normalized.length > 0) {
+        setSelectedDays(Array.from(new Set(normalized.map((w) => w.dayOfWeek))));
+        setStartTimeInput(normalized[0].startTime || '18:00');
+        setEndTimeInput(normalized[0].endTime || '19:00');
+      }
+    }
+  }, [state.answers.studentSchedule, state.pendingProposal]);
+
+  useEffect(() => {
+    if (
+      state.pendingProposal?.step === 'personal_interests' &&
+      Array.isArray(state.pendingProposal.value)
+    ) {
+      setSelectedInterests(sanitizePersonalInterests(state.pendingProposal.value as string[], 4));
+    } else if (Array.isArray(state.answers.personalInterests)) {
+      setSelectedInterests(state.answers.personalInterests);
+    }
+  }, [state.answers.personalInterests, state.pendingProposal]);
+
+  useEffect(() => {
+    setInputError(null);
+  }, [state.step]);
+
+  if (!state.active) return null;
+  if (state.step === 'completed' && !state.isDemoMode) return null;
+
+  const options = getOptionsForStep(state.step, state.answers.age);
+
+  // Visual tokens aligned directly with MI PERFIL (RoadmapPanel) and MEMBRESÍA (MembershipPanel / CustomMembershipBuilder)
+  const folderBgClass = isDarkMode
+    ? 'bg-slate-800/90 text-slate-800'
+    : 'bg-[var(--index-card-bg)] text-[var(--index-card-bg)]';
+  const folderTabAfterClass = isDarkMode
+    ? 'after:bg-slate-800/90'
+    : 'after:bg-[var(--index-card-bg)]';
+  const innerCardClass = isDarkMode
+    ? 'bg-slate-900/95 border border-slate-700/75 text-slate-100'
+    : 'bg-white text-[#162946] shadow-[0_2px_12px_rgba(13,30,74,0.06)]';
+  const primaryTextClass = isDarkMode ? 'text-slate-100' : 'text-[#1F1A14]';
+  const headingTextClass = isDarkMode ? 'text-slate-100' : 'text-[#0D224A]';
+  const mutedTextClass = isDarkMode ? 'text-slate-400' : 'text-[#595959]';
+  const dividerClass = isDarkMode ? 'border-slate-700/80' : 'border-[#E2E8F0]';
+  const fieldLabelClass = `block text-[11px] font-bold uppercase tracking-[0.03em] mb-1.5 ${
+    isDarkMode ? 'text-slate-300' : 'text-[#595959]'
+  }`;
+  const inputClass = isDarkMode
+    ? 'h-[40px] px-3 rounded-[10px] border border-slate-500 bg-slate-950 text-[14px] font-medium text-white placeholder-slate-500 focus:outline-none focus:border-slate-200'
+    : 'h-[40px] px-3 rounded-[10px] border border-[#0D1E4A] bg-white text-[14px] font-medium text-[#162946] placeholder-[#94A3B8] focus:outline-none focus:border-[#0D1E4A]';
+
+  const handleNameSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedFirst = firstNameInput.trim();
+    const cleanedLast = lastNameInput.trim();
+    if (!cleanedFirst || !cleanedLast) {
+      setInputError(
+        isES
+          ? 'Por favor escribe tu nombre y tu apellido para asegurar la ortografía.'
+          : 'Please type both your first and last name so spelling is accurate.'
+      );
+      return;
+    }
+    setInputError(null);
+    onConfirmName(cleanedFirst, cleanedLast);
+  };
+
+  const handleAgeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number(ageInput.trim());
+    if (!Number.isFinite(parsed) || parsed < 5 || parsed > 120) {
+      setInputError(
+        isES
+          ? 'Por favor ingresa una edad válida entre 5 y 120 años.'
+          : 'Please enter a valid age between 5 and 120.'
+      );
+      return;
+    }
+    setInputError(null);
+    onConfirmAge(Math.floor(parsed));
+  };
+
+  const toggleInterestChoice = (label: string) => {
+    const cleaned = label.trim();
+    if (!cleaned) return;
+    setSelectedInterests((prev) => {
+      const exists = prev.some((i) => i.toLowerCase() === cleaned.toLowerCase());
+      if (exists) {
+        setInputError(null);
+        return prev.filter((i) => i.toLowerCase() !== cleaned.toLowerCase());
+      }
+      if (prev.length >= 4) {
+        setInputError(
+          isES
+            ? 'Puedes elegir hasta 4 intereses personales.'
+            : 'You can select up to 4 personal interests.'
+        );
+        return prev;
+      }
+      setInputError(null);
+      return [...prev, cleaned];
+    });
+  };
+
+  const handleAddCustomInterest = () => {
+    const cleaned = customInterestInput.trim().replace(/\s+/g, ' ').split(' ').slice(0, 4).join(' ').trim();
+    if (!cleaned) return;
+    if (selectedInterests.length >= 4) {
+      setInputError(
+        isES
+          ? 'Ya tienes 4 intereses. Quita uno si deseas cambiarlo.'
+          : 'You already have 4 interests. Remove one to replace it.'
+      );
+      return;
+    }
+    if (!selectedInterests.some((i) => i.toLowerCase() === cleaned.toLowerCase())) {
+      setSelectedInterests((prev) => [...prev, cleaned]);
+    }
+    setCustomInterestInput('');
+    setInputError(null);
+  };
+
+  const handleInterestsSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = sanitizePersonalInterests(selectedInterests, 4);
+    if (cleaned.length === 0) {
+      setInputError(
+        isES
+          ? 'Elige o escribe tus 4 intereses personales relacionados con tu ruta.'
+          : 'Please pick or type your 4 personal interests related to your path.'
+      );
+      return;
+    }
+    setInputError(null);
+    onConfirmInterests(cleaned);
+  };
+
+  const handleWeeklyTimeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseWeeklyHoursValue(customHoursInput);
+    if (parsed === null) {
+      setInputError(
+        isES
+          ? 'Por favor ingresa un número válido entre 1 y 40 horas por semana.'
+          : 'Please enter a valid number between 1 and 40 hours per week.'
+      );
+      return;
+    }
+    setInputError(null);
+    onConfirmWeeklyTime(parsed);
+  };
+
+  const handleAddScheduleBlock = () => {
+    if (selectedDays.length === 0) {
+      setInputError(
+        isES
+          ? 'Selecciona al menos un día de la semana.'
+          : 'Please select at least one day of the week.'
+      );
+      return;
+    }
+    if (parseTimeToMinutes(endTimeInput) <= parseTimeToMinutes(startTimeInput)) {
+      setInputError(
+        isES
+          ? 'La hora de fin debe ser posterior a la hora de inicio.'
+          : 'End time must be later than start time.'
+      );
+      return;
+    }
+    setInputError(null);
+    const additions: StudentScheduleWindow[] = selectedDays.map((dayOfWeek) => ({
+      dayOfWeek,
+      enabled: true,
+      startTime: startTimeInput,
+      endTime: endTimeInput,
+      repeats: true,
+    }));
+    setScheduleBlocks((prev) => buildMultiBlockScheduleWindows([...prev, ...additions]));
+  };
+
+  const handleRemoveScheduleBlock = (target: StudentScheduleWindow) => {
+    setScheduleBlocks((prev) =>
+      prev.filter(
+        (b) =>
+          !(
+            b.dayOfWeek === target.dayOfWeek &&
+            b.startTime === target.startTime &&
+            b.endTime === target.endTime
+          )
+      )
+    );
+  };
+
+  const buildScheduleFromInputs = (): StudentScheduleWindow[] | null => {
+    if (scheduleBlocks.length > 0) {
+      setInputError(null);
+      return buildMultiBlockScheduleWindows(scheduleBlocks);
+    }
+    if (selectedDays.length === 0) {
+      setInputError(
+        isES
+          ? 'Selecciona al menos un día de la semana.'
+          : 'Please select at least one day of the week.'
+      );
+      return null;
+    }
+    if (parseTimeToMinutes(endTimeInput) <= parseTimeToMinutes(startTimeInput)) {
+      setInputError(
+        isES
+          ? 'La hora de fin debe ser posterior a la hora de inicio.'
+          : 'End time must be later than start time.'
+      );
+      return null;
+    }
+    setInputError(null);
+    return buildMultiBlockScheduleWindows(
+      selectedDays.map((dayOfWeek) => ({
+        dayOfWeek,
+        enabled: true,
+        startTime: startTimeInput,
+        endTime: endTimeInput,
+        repeats: true,
+      }))
+    );
+  };
+
+  const handleScheduleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const merged = buildScheduleFromInputs();
+    if (!merged || merged.length === 0) return;
+    onConfirmSchedule(merged);
+  };
+
+  const toggleScheduleDay = (dayOfWeek: number) => {
+    setSelectedDays((prev) =>
+      prev.includes(dayOfWeek) ? prev.filter((d) => d !== dayOfWeek) : [...prev, dayOfWeek]
+    );
+  };
+
+  const summaryRows: Array<{
+    step: WelcomeQuestionnaireStep;
+    label: string;
+    value: string;
+    editable?: boolean;
+  }> = [
+    {
+      step: 'name',
+      label: isES ? 'Nombre' : 'Name',
+      value: [state.answers.firstName, state.answers.lastName].filter(Boolean).join(' '),
+    },
+    {
+      step: 'age',
+      label: isES ? 'Edad' : 'Age',
+      value:
+        state.answers.age !== null
+          ? isES
+            ? `${state.answers.age} años`
+            : `${state.answers.age} years old`
+          : '',
+    },
+    {
+      step: 'track',
+      label: isES ? 'Perfil' : 'Track',
+      value: getOptionLabel('track', state.answers.track, selectedLang),
+      editable: !shouldAutoAssignStudentForAge(state.answers.age),
+    },
+  ];
+
+  if (state.answers.track === 'ESTUDIO') {
+    summaryRows.push(
+      {
+        step: 'student_school_level',
+        label: isES ? 'Grado escolar' : 'School grade',
+        value: getOptionLabel('student_school_level', state.answers.schoolLevel, selectedLang),
+      },
+      {
+        step: 'student_goal',
+        label: isES ? 'Objetivo' : 'Goal',
+        value: getOptionLabel('student_goal', state.answers.academicGoal, selectedLang),
+      }
+    );
+  } else if (state.answers.track === 'VIAJANTE') {
+    summaryRows.push({
+      step: 'traveler_goal',
+      label: isES ? 'Enfoque de viaje' : 'Travel focus',
+      value: getOptionLabel('traveler_goal', state.answers.travelerGoal, selectedLang),
+    });
+  } else if (state.answers.track === 'PROFESSIONAL') {
+    summaryRows.push(
+      {
+        step: 'prof_goal',
+        label: isES ? 'Meta profesional' : 'Professional goal',
+        value: getOptionLabel('prof_goal', state.answers.profSubGoal, selectedLang),
+      },
+      {
+        step: 'prof_interest',
+        label: isES ? 'Área de interés' : 'Area of interest',
+        value: getOptionLabel('prof_interest', state.answers.profInterest, selectedLang),
+      }
+    );
+  } else if (state.answers.track === 'DOCENTES') {
+    summaryRows.push(
+      {
+        step: 'teacher_org',
+        label: isES ? 'Organización' : 'Organization',
+        value: getOptionLabel('teacher_org', state.answers.teacherOrg, selectedLang),
+      },
+      {
+        step: 'teacher_modality',
+        label: isES ? 'Modalidad' : 'Modality',
+        value: getOptionLabel('teacher_modality', state.answers.teacherModality, selectedLang),
+      }
+    );
+  }
+
+  summaryRows.push(
+    {
+      step: 'personal_interests',
+      label: isES ? 'Intereses personales' : 'Personal interests',
+      value: (state.answers.personalInterests || []).join(', '),
+    },
+    {
+      step: 'student_weekly_time',
+      label: isES ? 'Tiempo disponible' : 'Weekly time',
+      value: formatWeeklyHoursLabel(state.answers.studentWeeklyHours, selectedLang),
+    },
+    {
+      step: 'student_schedule',
+      label: isES ? 'Horario disponible' : 'Available schedule',
+      value: formatStudentScheduleSummary(state.answers.studentSchedule, selectedLang),
+    }
+  );
+
+  if (state.answers.track !== 'DOCENTES') {
+    summaryRows.push({
+      step: 'english_level',
+      label: isES ? 'Nivel estimado de inglés' : 'Estimated English level',
+      value: getOptionLabel('english_level', state.answers.englishLevel, selectedLang),
+    });
+  }
+
+  // Single active index-card folder tab reflecting the exact current line of questioning + stage fraction
+  const stepOrder = getQuestionnaireStepOrder(state.answers.track, state.answers.age);
+  const currentStepIndex = Math.max(0, stepOrder.indexOf(state.step));
+  const displayTotalSteps = stepOrder.length;
+  const stageFraction = `${currentStepIndex + 1}/${displayTotalSteps}`;
+
+  const stageTitleMap: Record<WelcomeQuestionnaireStep, { es: string; en: string }> = {
+    name: { es: 'Nombre', en: 'Name' },
+    age: { es: 'Edad', en: 'Age' },
+    track: { es: 'Perfil', en: 'Track' },
+    student_school_level: { es: 'Grado Escolar', en: 'School Grade' },
+    student_goal: { es: 'Objetivo', en: 'Goal' },
+    traveler_goal: { es: 'Enfoque de Viaje', en: 'Travel Focus' },
+    personal_interests: { es: 'Intereses', en: 'Interests' },
+    student_weekly_time: { es: 'Disponibilidad', en: 'Weekly Time' },
+    student_schedule: { es: 'Horario', en: 'Schedule' },
+    prof_goal: { es: 'Meta Profesional', en: 'Career Goal' },
+    prof_interest: { es: 'Área de Interés', en: 'Area of Interest' },
+    teacher_org: { es: 'Organización', en: 'Organization' },
+    teacher_modality: { es: 'Modalidad', en: 'Modality' },
+    english_level: { es: 'Nivel de Inglés', en: 'English Level' },
+    review_approval: { es: 'Resumen', en: 'Review' },
+    completed: { es: 'Mi Perfil', en: 'My Profile' },
+  };
+  const currentStageTitle = isES
+    ? stageTitleMap[state.step]?.es || 'Perfil'
+    : stageTitleMap[state.step]?.en || 'Profile';
+
+  const isCurrentStepAnswered = (() => {
+    switch (state.step) {
+      case 'name':
+        return Boolean(state.answers.nameConfirmedByTyping && state.answers.firstName.trim() && state.answers.lastName.trim());
+      case 'age':
+        return Boolean(state.answers.ageApproved && state.answers.age !== null);
+      case 'track':
+        return Boolean(state.answers.track);
+      case 'student_school_level':
+        return Boolean(state.answers.schoolLevel);
+      case 'student_goal':
+        return Boolean(state.answers.academicGoal);
+      case 'traveler_goal':
+        return Boolean(state.answers.travelerGoal);
+      case 'personal_interests':
+        return Array.isArray(state.answers.personalInterests) && state.answers.personalInterests.length > 0;
+      case 'student_weekly_time':
+        return state.answers.studentWeeklyHours !== null;
+      case 'student_schedule':
+        return Boolean(state.answers.studentSchedule?.some((w) => w.enabled));
+      case 'prof_goal':
+        return Boolean(state.answers.profSubGoal);
+      case 'prof_interest':
+        return Boolean(state.answers.profInterest);
+      case 'teacher_org':
+        return Boolean(state.answers.teacherOrg);
+      case 'teacher_modality':
+        return Boolean(state.answers.teacherModality);
+      case 'english_level':
+        return Boolean(state.answers.englishLevel);
+      case 'review_approval':
+        return true;
+      case 'completed':
+        return Boolean(onOpenProfile);
+      default:
+        return false;
+    }
+  })();
+
+  const canGoPrev = state.step === 'completed' || currentStepIndex > 0;
+  const showNextButton = state.step !== 'completed' || Boolean(onOpenProfile);
+
+  const handleNavPrev = () => {
+    if (!canGoPrev) return;
+    if (state.step === 'completed') {
+      onEditStep('review_approval');
+      return;
+    }
+    const prevStep = stepOrder[currentStepIndex - 1];
+    if (prevStep) onEditStep(prevStep);
+  };
+
+  const handleNavNext = () => {
+    if (state.step === 'completed') {
+      if (onOpenProfile) onOpenProfile();
+      return;
+    }
+    if (state.step === 'review_approval') {
+      onApproveAndSaveAll();
+      return;
+    }
+    if (state.step === 'name') {
+      const cleanedFirst = firstNameInput.trim();
+      const cleanedLast = lastNameInput.trim();
+      if (!cleanedFirst || !cleanedLast) {
+        setInputError(
+          isES
+            ? 'Por favor escribe tu nombre y tu apellido para asegurar la ortografía.'
+            : 'Please type both your first and last name so spelling is accurate.'
+        );
+        return;
+      }
+      setInputError(null);
+      if (
+        isCurrentStepAnswered &&
+        cleanedFirst === state.answers.firstName.trim() &&
+        cleanedLast === state.answers.lastName.trim()
+      ) {
+        const nextStep = stepOrder[currentStepIndex + 1];
+        if (nextStep) onEditStep(nextStep);
+        return;
+      }
+      onConfirmName(cleanedFirst, cleanedLast);
+      return;
+    }
+    if (state.step === 'age') {
+      const parsed = Number(ageInput.trim());
+      if (!Number.isFinite(parsed) || parsed < 5 || parsed > 120) {
+        setInputError(
+          isES
+            ? 'Por favor ingresa una edad válida entre 5 y 120 años.'
+            : 'Please enter a valid age between 5 and 120.'
+        );
+        return;
+      }
+      setInputError(null);
+      const floored = Math.floor(parsed);
+      if (isCurrentStepAnswered && state.answers.age === floored) {
+        const nextStep = stepOrder[currentStepIndex + 1];
+        if (nextStep) onEditStep(nextStep);
+        return;
+      }
+      onConfirmAge(floored);
+      return;
+    }
+    if (state.step === 'personal_interests') {
+      const cleaned = sanitizePersonalInterests(selectedInterests, 4);
+      if (cleaned.length === 0) {
+        setInputError(
+          isES
+            ? 'Elige o escribe tus 4 intereses personales relacionados con tu ruta.'
+            : 'Please pick or type your 4 personal interests related to your path.'
+        );
+        return;
+      }
+      setInputError(null);
+      onConfirmInterests(cleaned);
+      return;
+    }
+    if (state.step === 'student_weekly_time') {
+      const parsed = parseWeeklyHoursValue(customHoursInput);
+      if (parsed !== null) {
+        setInputError(null);
+        if (isCurrentStepAnswered && state.answers.studentWeeklyHours === parsed) {
+          const nextStep = stepOrder[currentStepIndex + 1];
+          if (nextStep) onEditStep(nextStep);
+          return;
+        }
+        onConfirmWeeklyTime(parsed);
+        return;
+      }
+      if (isCurrentStepAnswered && currentStepIndex < stepOrder.length - 1) {
+        const nextStep = stepOrder[currentStepIndex + 1];
+        if (nextStep) onEditStep(nextStep);
+        return;
+      }
+      setInputError(
+        isES
+          ? 'Selecciona una opción o ingresa cuántas horas por semana tienes disponibles.'
+          : 'Select an option or enter how many hours per week you have available.'
+      );
+      return;
+    }
+    if (state.step === 'student_schedule') {
+      const merged = buildScheduleFromInputs();
+      if (!merged) return;
+      onConfirmSchedule(merged);
+      return;
+    }
+    if (isCurrentStepAnswered && currentStepIndex < stepOrder.length - 1) {
+      const nextStep = stepOrder[currentStepIndex + 1];
+      if (nextStep) onEditStep(nextStep);
+    }
+  };
+
+  const navIconButtonClass = isDarkMode
+    ? 'w-[28px] h-[28px] rounded-full border-[1.5px] border-slate-100 text-slate-100 hover:bg-[#0D1E4A] hover:border-[#3B82F6] hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer'
+    : 'w-[28px] h-[28px] rounded-full border-[1.5px] border-[#0D1E4A] text-[#0D1E4A] hover:bg-[#0D1E4A] hover:border-[#0D1E4A] hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer';
+
+  return (
+    <div
+      className="my-2 w-full text-left"
+      style={{ fontFamily: "'Raleway', sans-serif" }}
+      data-testid="welcome-questionnaire-card"
+    >
+      {/* Active Line-of-Questioning Folder Tab + Flush-Left Navigation Icons */}
+      <div className="w-full flex items-end justify-start gap-5 relative pt-1 px-[14px] sm:px-[15px] z-10 max-w-full">
+        <div
+          data-testid={`onboarding-folder-tab-${state.step}`}
+          className={`relative h-[52px] sm:h-[58px] px-4 sm:px-5 min-w-0 flex-initial flex flex-col items-center justify-center rounded-t-[14px] sm:rounded-t-[16px] -mb-[2px] z-30 after:content-[''] after:absolute after:-bottom-[3px] after:left-0 after:right-0 after:h-[5px] after:z-30 transition-colors select-none ${folderBgClass} ${folderTabAfterClass}`}
+        >
+          {/* Right Concave Flare / Inverted Fillet */}
+          <svg
+            className="absolute -right-[13px] sm:-right-[14px] bottom-0 w-[13px] sm:w-[14px] h-[13px] sm:h-[14px] pointer-events-none overflow-visible transition-colors"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M 0 0 L 0 16.5 L 16 16.5 Q 0 16.5 0 0 Z" />
+          </svg>
+
+          <span
+            className={`text-[13.5px] sm:text-[14.5px] font-semibold leading-none text-center whitespace-nowrap ${
+              isDarkMode ? 'text-slate-100' : 'text-[#1F1A14]'
+            }`}
+          >
+            {currentStageTitle}
+          </span>
+
+          {/* Stage Fraction (e.g. 1/7 in black) or completion checkmark directly under tab title */}
+          <div className="relative w-full h-[18px] flex items-center justify-center mt-1">
+            {state.step === 'completed' ? (
+              <span
+                data-testid="onboarding-stage-completed-check"
+                className="w-[17px] h-[17px] rounded-full bg-[#059669] text-white inline-flex items-center justify-center shrink-0"
+                aria-hidden="true"
+              >
+                <Check className="w-[10px] h-[10px]" strokeWidth={3.4} />
+              </span>
+            ) : (
+              <span
+                data-testid="onboarding-stage-fraction"
+                className={`text-[11px] sm:text-[11.5px] font-bold tracking-[0.04em] leading-none [font-variant-numeric:lining-nums_tabular-nums] ${
+                  isDarkMode ? 'text-slate-100' : 'text-black'
+                }`}
+              >
+                {stageFraction}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Navigation Icons aligned flush left next to the tab (only forward arrow on step 1) */}
+        <div
+          className="flex items-center gap-2 pb-2 shrink-0"
+          data-testid="onboarding-stage-nav-icons"
+        >
+          {canGoPrev && (
+            <button
+              type="button"
+              onClick={handleNavPrev}
+              data-testid="onboarding-nav-prev-btn"
+              title={isES ? 'Pregunta anterior' : 'Previous step'}
+              aria-label={isES ? 'Pregunta anterior' : 'Previous step'}
+              className={navIconButtonClass}
+            >
+              <ChevronLeft className="w-[15px] h-[15px]" strokeWidth={2.5} aria-hidden="true" />
+            </button>
+          )}
+          {showNextButton && (
+            <button
+              type="button"
+              onClick={handleNavNext}
+              data-testid="onboarding-nav-next-btn"
+              title={
+                state.step === 'completed'
+                  ? isES
+                    ? 'Ir a Mi Perfil'
+                    : 'Go to My Profile'
+                  : isES
+                    ? 'Siguiente pregunta'
+                    : 'Next step'
+              }
+              aria-label={
+                state.step === 'completed'
+                  ? isES
+                    ? 'Ir a Mi Perfil'
+                    : 'Go to My Profile'
+                  : isES
+                    ? 'Siguiente pregunta'
+                    : 'Next step'
+              }
+              className={navIconButtonClass}
+            >
+              <ChevronRight className="w-[15px] h-[15px]" strokeWidth={2.5} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main IndexCard Body — exact var(--index-card-bg) frame */}
+      <div
+        className={`rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-3.5 sm:p-5 shadow-xs relative z-0 transition-colors duration-500 ease-out ${
+          isDarkMode ? 'bg-slate-800/90' : 'bg-[var(--index-card-bg)]'
+        }`}
+      >
+        {/* Crisp Inner White Card — exact match to MI PERFIL & MEMBRESÍA */}
+        <div
+          className={`w-full rounded-[16px] px-5 sm:px-6 py-5 sm:py-6 text-left transition-colors ${innerCardClass}`}
+        >
+          {state.step === 'completed' && state.isDemoMode && state.demoSavedPreview ? (
+            <div className="space-y-4" data-testid="demo-onboarding-completed-preview">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 w-[20px] h-[20px] rounded-full bg-[#059669] text-white inline-flex items-center justify-center shrink-0">
+                  <Check className="w-[12px] h-[12px]" strokeWidth={3.2} />
+                </span>
+                <p className={`text-[14.5px] leading-relaxed font-normal ${primaryTextClass}`}>
+                  {isES
+                    ? 'Perfil creado. Así quedan registrados tus datos en Mi Perfil (en modo demo tu cuenta real no fue modificada):'
+                    : 'Profile created. Here is your new profile in My Profile (in demo mode your real account was not modified):'}
+                </p>
+              </div>
+
+              <div className={`divide-y border-t border-b ${dividerClass}`}>
+                {[
+                  { label: isES ? 'Nombre' : 'Name', value: state.demoSavedPreview.name },
+                  {
+                    label: isES ? 'Edad' : 'Age',
+                    value:
+                      typeof state.demoSavedPreview.age === 'number'
+                        ? `${state.demoSavedPreview.age} ${isES ? 'años' : 'years'}`
+                        : '',
+                  },
+                  {
+                    label: isES ? 'Protección de menores' : 'Minor protection',
+                    value: isMinorAge(state.demoSavedPreview.age)
+                      ? isES
+                        ? 'Activa automáticamente (< 18)'
+                        : 'Active automatically (< 18)'
+                      : isES
+                        ? 'Adulto (18+)'
+                        : 'Adult (18+)',
+                  },
+                  { label: isES ? 'Perfil' : 'Track', value: state.demoSavedPreview.category },
+                  {
+                    label: isES ? 'Educación / Organización' : 'Education / Org',
+                    value: state.demoSavedPreview.education,
+                  },
+                  { label: isES ? 'Meta' : 'Goal', value: state.demoSavedPreview.goal },
+                  {
+                    label: isES ? 'Intereses personales' : 'Personal Interests',
+                    value: state.demoSavedPreview.interests,
+                  },
+                  {
+                    label: isES ? 'Tiempo disponible' : 'Weekly Time',
+                    value:
+                      formatWeeklyHoursLabel(
+                        (state.demoSavedPreview.onboardingResponses as any)?.studentWeeklyHours,
+                        selectedLang
+                      ) || state.demoSavedPreview.timePerWeek,
+                  },
+                  {
+                    label: isES ? 'Horario disponible' : 'Available Schedule',
+                    value: formatStudentScheduleSummary(
+                      (state.demoSavedPreview.onboardingResponses as any)?.studentSchedule,
+                      selectedLang
+                    ),
+                  },
+                  {
+                    label: isES ? 'Nivel de Inglés' : 'English Level',
+                    value: state.demoSavedPreview.levelEstimate,
+                  },
+                  {
+                    label: isES ? 'Permisos / Rol del servidor' : 'Server Role / Permissions',
+                    value: isES ? 'Sin cambios' : 'Unchanged',
+                  },
+                ]
+                  .filter((r) => r.value)
+                  .map((row) => (
+                    <div
+                      key={row.label}
+                      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-4 py-2.5"
+                    >
+                      <span
+                        className={`text-[11px] font-bold uppercase tracking-[0.03em] ${mutedTextClass}`}
+                      >
+                        {row.label}
+                      </span>
+                      <span className={`text-[14px] font-semibold sm:text-right ${headingTextClass}`}>
+                        {row.value}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+
+              {/* Footer Divider & Primary Action — open temporary MI PERFIL */}
+              <div className={`pt-4 border-t ${dividerClass} flex flex-wrap items-center justify-between gap-4`}>
+                <div className="flex flex-wrap items-center gap-5">
+                  {onOpenProfile && (
+                    <button
+                      type="button"
+                      onClick={onOpenProfile}
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                    >
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                        <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                      </span>
+                      <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
+                        {isES ? 'Ir a Mi Perfil' : 'Go to My Profile'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+                {onExitDemo && (
+                  <button
+                    type="button"
+                    onClick={onExitDemo}
+                    className={`bg-transparent border-0 p-0 text-[13px] font-medium hover:underline cursor-pointer transition-colors ${mutedTextClass}`}
+                  >
+                    {isES ? 'Salir del Demo' : 'Exit Demo'}
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-5">
+              {robotSrc && (
+                <img
+                  src={robotSrc}
+                  alt="Voyager USA Mascot"
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const target = e.currentTarget;
+                    if (!target.src.includes('voyager_robot.png')) {
+                      target.src = '/voyager_robot.png';
+                    } else if (!target.src.includes('lh3.googleusercontent.com')) {
+                      target.src = 'https://lh3.googleusercontent.com/d/1uCm4fqE6Qfxg1lm1FsCbo35fVQcI_E5k';
+                    }
+                  }}
+                  onClick={onRobotClick}
+                  title={isES ? 'Haz clic para hablar con Voyager' : 'Click to talk with Voyager'}
+                  data-testid="onboarding-card-robot"
+                  className={`w-[80px] h-[80px] sm:w-[92px] sm:h-[92px] object-contain animate-float-zero-g select-none shrink-0 transition-transform ${
+                    onRobotClick ? 'cursor-pointer hover:scale-105 active:scale-95' : ''
+                  } ${!isDarkMode ? 'mix-blend-multiply' : ''}`}
+                />
+              )}
+              <div className="flex-1 min-w-0 w-full">
+
+              {/* Pending proposal banner from Voyager awaiting explicit user approval */}
+              {state.pendingProposal && state.pendingProposal.step === state.step && (
+                <div
+                  className={`mb-5 border-l-[3px] px-4 py-3 rounded-r-[10px] flex flex-wrap items-center justify-between gap-3 ${
+                    isDarkMode
+                      ? 'bg-slate-800/80 border-[#E5B936] text-slate-100'
+                      : 'bg-[#F8FAFC] border-[#0D224A] text-[#162946]'
+                  }`}
+                >
+                  <div className="text-[13.5px] leading-snug font-normal">
+                    <span className={mutedTextClass}>
+                      {isES ? 'Voyager propone registrar: ' : 'Voyager proposes: '}
+                    </span>
+                    <strong className={`font-bold ${headingTextClass}`}>
+                      {isES ? state.pendingProposal.labelES : state.pendingProposal.labelEN}
+                    </strong>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={onApprovePending}
+                      className={`group inline-flex items-center gap-2 bg-transparent border-0 p-0 text-[13.5px] font-semibold cursor-pointer transition-opacity hover:opacity-80 ${headingTextClass}`}
+                    >
+                      <span className="w-[22px] h-[22px] rounded-full bg-[#059669] text-white inline-flex items-center justify-center shrink-0">
+                        <Check className="w-[13px] h-[13px]" strokeWidth={3} />
+                      </span>
+                      <span>{isES ? 'Aprobar' : 'Approve'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDismissPending}
+                      className={`bg-transparent border-0 p-0 text-[13px] font-medium hover:underline cursor-pointer transition-colors ${mutedTextClass}`}
+                    >
+                      {isES ? 'Cambiar' : 'Change'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Step: Typed Name (never auto-filled by voice; labels moved inside inputs) */}
+              {state.step === 'name' && (
+                <form onSubmit={handleNameSubmit} className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <input
+                        type="text"
+                        value={firstNameInput}
+                        onChange={(e) => setFirstNameInput(e.target.value)}
+                        aria-label={isES ? 'Nombre' : 'First name'}
+                        placeholder={isES ? 'Nombre *' : 'First name *'}
+                        autoComplete="given-name"
+                        data-testid="onboarding-first-name-input"
+                        className={`w-full transition-colors ${inputClass}`}
+                      />
+                    </div>
+                    <div>
+                      <input
+                        type="text"
+                        value={lastNameInput}
+                        onChange={(e) => setLastNameInput(e.target.value)}
+                        aria-label={isES ? 'Apellido' : 'Last name'}
+                        placeholder={isES ? 'Apellido *' : 'Last name *'}
+                        autoComplete="family-name"
+                        data-testid="onboarding-last-name-input"
+                        className={`w-full transition-colors ${inputClass}`}
+                      />
+                    </div>
+                  </div>
+                  {inputError && (
+                    <p className="text-[13px] font-semibold text-[#DC2626]">{inputError}</p>
+                  )}
+
+                  {/* Footer Action Bar — green checkmark CTA */}
+                  <div className="pt-1 flex flex-wrap items-center justify-between gap-4">
+                    <button
+                      type="submit"
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                    >
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                        <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                      </span>
+                      <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
+                        {isES ? 'Confirmar nombre' : 'Confirm name'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Step: Age (open-ended chat or inline numeric input; label moved inside input) */}
+              {state.step === 'age' && (
+                <form onSubmit={handleAgeSubmit} className="space-y-4">
+                  <div className="max-w-[160px]">
+                    <input
+                      type="number"
+                      min={5}
+                      max={120}
+                      value={ageInput}
+                      onChange={(e) => setAgeInput(e.target.value)}
+                      aria-label={isES ? 'Edad' : 'Age'}
+                      placeholder={isES ? 'Edad' : 'Age'}
+                      data-testid="onboarding-age-input"
+                      className={`w-full transition-colors [font-variant-numeric:lining-nums_tabular-nums] ${inputClass}`}
+                    />
+                  </div>
+                  {voyagerSelectedIndicator?.step === 'age' && (
+                    <div
+                      data-testid="voyager-age-checkmark"
+                      className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#059669] animate-fade-in"
+                    >
+                      <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0">
+                        <Check className="w-[12px] h-[12px] stroke-[3]" />
+                      </span>
+                      <span>
+                        {isES
+                          ? `${voyagerSelectedIndicator.value} años registrado por Voyager`
+                          : `${voyagerSelectedIndicator.value} years recorded by Voyager`}
+                      </span>
+                    </div>
+                  )}
+                  {inputError && (
+                    <p className="text-[13px] font-semibold text-[#DC2626]">{inputError}</p>
+                  )}
+
+                  {/* Footer Action Bar — green checkmark CTA */}
+                  <div className="pt-1 flex flex-wrap items-center justify-between gap-4">
+                    <button
+                      type="submit"
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                    >
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                        <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                      </span>
+                      <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
+                        {isES ? 'Confirmar edad' : 'Confirm age'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Step: Age-adaptive Personal Interests (6 suggestions, pick up to 4 + custom) */}
+              {state.step === 'personal_interests' && (() => {
+                const presets = getAgeAdaptiveInterestPresets({
+                  age: state.answers.age,
+                  track: state.answers.track,
+                  schoolLevel: state.answers.schoolLevel,
+                });
+                const customPlaceholder = isES ? 'Agrega uno propio' : 'Add your own';
+                const customOnes = selectedInterests.filter(
+                  (item) =>
+                    !presets.some(
+                      (p) =>
+                        p.labelES.toLowerCase() === item.toLowerCase() ||
+                        p.labelEN.toLowerCase() === item.toLowerCase()
+                    )
+                );
+                return (
+                  <form onSubmit={handleInterestsSubmit} className="space-y-4" data-testid="personal-interests-form">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className={`${fieldLabelClass} mb-0`}>
+                        {isES ? 'Elige hasta 4 intereses' : 'Pick up to 4 interests'}
+                      </label>
+                      <span className={`text-[12px] font-bold [font-variant-numeric:lining-nums_tabular-nums] ${headingTextClass}`}>
+                        {selectedInterests.length}/4
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {presets.map((preset) => {
+                        const label = isES ? preset.labelES : preset.labelEN;
+                        const active = selectedInterests.some(
+                          (i) =>
+                            i.toLowerCase() === preset.labelES.toLowerCase() ||
+                            i.toLowerCase() === preset.labelEN.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => toggleInterestChoice(label)}
+                            data-testid={`interest-preset-${preset.id}`}
+                            aria-pressed={active}
+                            className={`px-3.5 py-2 rounded-full border text-[13px] font-semibold transition-colors cursor-pointer inline-flex items-center ${
+                              active
+                                ? isDarkMode
+                                  ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
+                                  : 'border-[#0D1E4A] bg-[#0D1E4A] text-white'
+                                : isDarkMode
+                                  ? 'border-slate-500 bg-slate-950 text-slate-200 hover:border-slate-300'
+                                  : 'border-[#0D1E4A] bg-white text-[#0D1E4A] hover:bg-[#F1F5F9]'
+                            }`}
+                          >
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                      {customOnes.map((item) => (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => toggleInterestChoice(item)}
+                          aria-pressed={true}
+                          className={`px-3.5 py-2 rounded-full border text-[13px] font-semibold transition-colors cursor-pointer inline-flex items-center ${
+                            isDarkMode
+                              ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
+                              : 'border-[#0D1E4A] bg-[#0D1E4A] text-white'
+                          }`}
+                        >
+                          <span>{item}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {selectedInterests.length < 4 && (
+                      <div className="flex items-center gap-2.5 pt-1">
+                        <div className="flex-1 min-w-[180px] max-w-[300px]">
+                          <input
+                            type="text"
+                            value={customInterestInput}
+                            onChange={(e) => setCustomInterestInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddCustomInterest();
+                              }
+                            }}
+                            aria-label={customPlaceholder}
+                            placeholder={customPlaceholder}
+                            data-testid="custom-interest-input"
+                            className={`w-full transition-colors ${
+                              isDarkMode
+                                ? 'h-[40px] px-3 rounded-[10px] border border-slate-500 bg-slate-950 text-[13.5px] font-medium text-white placeholder-slate-400 focus:outline-none focus:border-slate-200'
+                                : 'h-[40px] px-3 rounded-[10px] border border-[#0D1E4A] bg-white text-[13.5px] font-medium text-[#162946] placeholder-[#64748B] focus:outline-none focus:border-[#0D1E4A]'
+                            }`}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleAddCustomInterest}
+                          data-testid="add-custom-interest-btn"
+                          title={isES ? 'Agregar interés' : 'Add interest'}
+                          aria-label={isES ? 'Agregar interés' : 'Add interest'}
+                          className={`w-[40px] h-[40px] rounded-full border-[1.5px] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                            isDarkMode
+                              ? 'border-[#3B82F6] bg-[#0D1E4A] text-white hover:bg-[#152B65]'
+                              : 'border-[#0D1E4A] bg-[#0D1E4A] text-white hover:bg-[#162E6B]'
+                          }`}
+                        >
+                          <Plus className="w-[18px] h-[18px]" strokeWidth={2.6} aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+
+                    {voyagerSelectedIndicator?.step === 'personal_interests' &&
+                      Array.isArray(voyagerSelectedIndicator.value) && (
+                        <div
+                          data-testid="voyager-interests-checkmark"
+                          className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#059669] animate-fade-in"
+                        >
+                          <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0">
+                            <Check className="w-[12px] h-[12px] stroke-[3]" />
+                          </span>
+                          <span>
+                            {(voyagerSelectedIndicator.value as string[]).join(', ')}
+                          </span>
+                        </div>
+                      )}
+
+                    {inputError && (
+                      <p className="text-[13px] font-semibold text-[#DC2626]">{inputError}</p>
+                    )}
+
+                    <div className="pt-1 flex flex-wrap items-center justify-between gap-4">
+                      <button
+                        type="submit"
+                        data-testid="confirm-interests-btn"
+                        className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                      >
+                        <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                          <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                        </span>
+                        <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
+                          {isES ? 'Confirmar intereses' : 'Confirm interests'}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                );
+              })()}
+
+              {/* Multiple-choice steps rendered as clean editorial cards inside the white card */}
+              {options.length > 0 && (
+                <div className="space-y-4">
+                  <div className="grid gap-2.5 grid-cols-1 sm:grid-cols-2">
+                    {options.map((opt) => {
+                      const optHours =
+                        state.step === 'student_weekly_time'
+                          ? parseWeeklyHoursValue(opt.id)
+                          : null;
+                      const isVoyagerPicked =
+                        voyagerSelectedIndicator?.step === state.step &&
+                        (voyagerSelectedIndicator.value === opt.id ||
+                          (optHours !== null && voyagerSelectedIndicator.value === optHours));
+                      const isProposed =
+                        state.pendingProposal?.step === state.step &&
+                        (state.pendingProposal.value === opt.id ||
+                          (optHours !== null && state.pendingProposal.value === optHours));
+
+                      const buttonClass = isVoyagerPicked
+                        ? isDarkMode
+                          ? 'border-[#059669] bg-emerald-950/50 text-white'
+                          : 'border-[#059669] bg-[#ECFDF5]/80 text-[#0D224A]'
+                        : isProposed
+                          ? isDarkMode
+                            ? 'border-[#E5B936] bg-slate-800 text-white'
+                            : 'border-[#0D224A] bg-[#F8FAFC] text-[#0D224A]'
+                          : isDarkMode
+                            ? 'border-slate-700 bg-slate-950/60 text-slate-100 hover:border-slate-400 hover:bg-slate-800/80'
+                            : 'border-[#CBD5E1] bg-white text-[#162946] hover:border-[#0D224A] hover:bg-[#F8FAFC]';
+
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            if (state.step === 'student_weekly_time' && optHours !== null) {
+                              onConfirmWeeklyTime(optHours);
+                            } else {
+                              onSelectOption(state.step, opt.id);
+                            }
+                          }}
+                          className={`text-left rounded-[12px] border px-4 py-3.5 transition-colors cursor-pointer ${buttonClass}`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="text-[14px] font-semibold leading-snug">
+                              {isES ? opt.labelES : opt.labelEN}
+                            </div>
+                            {isVoyagerPicked && (
+                              <span
+                                data-testid={`voyager-option-checkmark-${opt.id}`}
+                                className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0 mt-0.5 animate-fade-in"
+                                aria-label={isES ? 'Seleccionado por Voyager' : 'Selected by Voyager'}
+                              >
+                                <Check className="w-[12px] h-[12px] stroke-[3]" />
+                              </span>
+                            )}
+                          </div>
+                          {(opt.descriptionES || opt.descriptionEN) && (
+                            <div className={`text-[12.5px] font-normal mt-1 leading-snug ${mutedTextClass}`}>
+                              {isES ? opt.descriptionES : opt.descriptionEN}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Custom weekly hours input for students who want a specific number (e.g., 3, 5, 8 hrs/wk) */}
+                  {state.step === 'student_weekly_time' && (
+                    <form onSubmit={handleWeeklyTimeSubmit} className={`pt-3 border-t ${dividerClass} space-y-3`}>
+                      <div className="flex flex-wrap items-end gap-3">
+                        <div className="w-[170px]">
+                          <label className={fieldLabelClass}>
+                            {isES ? 'Otra cantidad (hrs/sem)' : 'Custom (hrs/week)'}
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={customHoursInput}
+                            onChange={(e) => setCustomHoursInput(e.target.value)}
+                            placeholder={isES ? 'Ej. 5 o 3–5' : 'e.g. 5 or 3–5'}
+                            data-testid="student-weekly-time-input"
+                            className={`w-full transition-colors [font-variant-numeric:lining-nums_tabular-nums] ${inputClass}`}
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          data-testid="confirm-weekly-time-btn"
+                          className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 pb-1.5 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                        >
+                          <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                            <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                          </span>
+                          <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
+                            {isES ? 'Confirmar tiempo' : 'Confirm time'}
+                          </span>
+                        </button>
+                      </div>
+                      {voyagerSelectedIndicator?.step === 'student_weekly_time' &&
+                        typeof voyagerSelectedIndicator.value === 'number' && (
+                          <div
+                            data-testid="voyager-weekly-time-checkmark"
+                            className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#059669] animate-fade-in"
+                          >
+                            <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0">
+                              <Check className="w-[12px] h-[12px] stroke-[3]" />
+                            </span>
+                            <span>
+                              {isES
+                                ? `${formatWeeklyHoursLabel(voyagerSelectedIndicator.value, 'ES')} registrado por Voyager`
+                                : `${formatWeeklyHoursLabel(voyagerSelectedIndicator.value, 'EN')} recorded by Voyager`}
+                            </span>
+                          </div>
+                        )}
+                      {inputError && (
+                        <p className="text-[13px] font-semibold text-[#DC2626]">{inputError}</p>
+                      )}
+                    </form>
+                  )}
+                </div>
+              )}
+
+              {/* Step: Student Available Study Schedule (different times per day + multiple blocks per day + weekly hours total confirmation) */}
+              {state.step === 'student_schedule' && (() => {
+                const dayNameShortMap: Record<number, { es: string; en: string }> = {
+                  1: { es: 'Lun', en: 'Mon' },
+                  2: { es: 'Mar', en: 'Tue' },
+                  3: { es: 'Mié', en: 'Wed' },
+                  4: { es: 'Jue', en: 'Thu' },
+                  5: { es: 'Vie', en: 'Fri' },
+                  6: { es: 'Sáb', en: 'Sat' },
+                  0: { es: 'Dom', en: 'Sun' },
+                };
+                const previewWindows: StudentScheduleWindow[] =
+                  scheduleBlocks.length > 0
+                    ? scheduleBlocks
+                    : selectedDays.length > 0 &&
+                        parseTimeToMinutes(endTimeInput) > parseTimeToMinutes(startTimeInput)
+                      ? buildMultiBlockScheduleWindows(
+                          selectedDays.map((dayOfWeek) => ({
+                            dayOfWeek,
+                            enabled: true,
+                            startTime: startTimeInput,
+                            endTime: endTimeInput,
+                            repeats: true,
+                          }))
+                        )
+                      : [];
+                const totalWeeklyMinutes = calculateWeeklyScheduleMinutes(previewWindows);
+                const totalWeeklySummary = formatWeeklyMinutesSummary(
+                  totalWeeklyMinutes,
+                  selectedLang
+                );
+                const previewScheduleText = formatStudentScheduleSummary(
+                  previewWindows,
+                  selectedLang
+                );
+                const targetHours = state.answers.studentWeeklyHours;
+                const totalHoursDecimal = totalWeeklyMinutes / 60;
+                const matchesAvailability =
+                  targetHours !== null
+                    ? Math.abs(totalHoursDecimal - targetHours) <= 0.5
+                    : true;
+
+                return (
+                  <form onSubmit={handleScheduleSubmit} className="space-y-4" data-testid="student-schedule-form">
+                    <div>
+                      <label className={fieldLabelClass}>
+                        {isES ? 'Días disponibles' : 'Available days'}
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {[
+                          { dow: 1, es: 'Lun', en: 'Mon' },
+                          { dow: 2, es: 'Mar', en: 'Tue' },
+                          { dow: 3, es: 'Mié', en: 'Wed' },
+                          { dow: 4, es: 'Jue', en: 'Thu' },
+                          { dow: 5, es: 'Vie', en: 'Fri' },
+                          { dow: 6, es: 'Sáb', en: 'Sat' },
+                          { dow: 0, es: 'Dom', en: 'Sun' },
+                        ].map((day) => {
+                          const active = selectedDays.includes(day.dow);
+                          return (
+                            <button
+                              key={day.dow}
+                              type="button"
+                              onClick={() => toggleScheduleDay(day.dow)}
+                              data-testid={`schedule-day-${day.dow}`}
+                              className={`h-[36px] min-w-[48px] px-3 rounded-[10px] border text-[13px] font-semibold transition-colors cursor-pointer ${
+                                active
+                                  ? isDarkMode
+                                    ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
+                                    : 'border-[#0D1E4A] bg-[#0D1E4A] text-white'
+                                  : isDarkMode
+                                    ? 'border-slate-500 bg-slate-950 text-slate-200 hover:border-slate-300'
+                                    : 'border-[#0D1E4A] bg-white text-[#0D1E4A] hover:bg-[#F1F5F9]'
+                              }`}
+                            >
+                              {isES ? day.es : day.en}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div className="w-[136px]">
+                        <label className={fieldLabelClass}>
+                          {isES ? 'Desde' : 'From'}
+                        </label>
+                        <input
+                          type="time"
+                          value={startTimeInput}
+                          onChange={(e) => setStartTimeInput(e.target.value)}
+                          data-testid="student-schedule-start"
+                          className={`w-full transition-colors [font-variant-numeric:lining-nums_tabular-nums] ${inputClass}`}
+                        />
+                      </div>
+                      <div className="w-[136px]">
+                        <label className={fieldLabelClass}>
+                          {isES ? 'Hasta' : 'To'}
+                        </label>
+                        <input
+                          type="time"
+                          value={endTimeInput}
+                          onChange={(e) => setEndTimeInput(e.target.value)}
+                          data-testid="student-schedule-end"
+                          className={`w-full transition-colors [font-variant-numeric:lining-nums_tabular-nums] ${inputClass}`}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddScheduleBlock}
+                        data-testid="add-schedule-block-btn"
+                        title={
+                          isES
+                            ? 'Agregar bloque de horario (puedes agregar varios bloques o distintos horarios por día)'
+                            : 'Add time block (you can add multiple blocks or different times per day)'
+                        }
+                        aria-label={isES ? 'Agregar bloque de horario' : 'Add time block'}
+                        className={`w-[40px] h-[40px] rounded-full border-[1.5px] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                          isDarkMode
+                            ? 'border-[#3B82F6] bg-[#0D1E4A] text-white hover:bg-[#152B65]'
+                            : 'border-[#0D1E4A] bg-[#0D1E4A] text-white hover:bg-[#162E6B]'
+                        }`}
+                      >
+                        <Plus className="w-[18px] h-[18px]" strokeWidth={2.6} aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    {/* Multi-block schedule list when user or Voyager adds multiple day/time blocks */}
+                    {scheduleBlocks.length > 0 && (
+                      <div className="space-y-1.5" data-testid="schedule-blocks-list">
+                        <div className="flex flex-wrap gap-2">
+                          {scheduleBlocks.map((block, idx) => {
+                            const dayLabel = isES
+                              ? dayNameShortMap[block.dayOfWeek]?.es || String(block.dayOfWeek)
+                              : dayNameShortMap[block.dayOfWeek]?.en || String(block.dayOfWeek);
+                            return (
+                              <div
+                                key={`${block.dayOfWeek}_${block.startTime}_${block.endTime}_${idx}`}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[10px] border text-[12.5px] font-semibold [font-variant-numeric:lining-nums_tabular-nums] ${
+                                  isDarkMode
+                                    ? 'border-slate-600 bg-slate-800/80 text-slate-100'
+                                    : 'border-[#CBD5E1] bg-[#F8FAFC] text-[#0D1E4A]'
+                                }`}
+                              >
+                                <span>
+                                  {dayLabel} {block.startTime}–{block.endTime}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveScheduleBlock(block)}
+                                  aria-label={isES ? 'Quitar bloque' : 'Remove block'}
+                                  className={`p-0.5 bg-transparent border-0 cursor-pointer transition-opacity hover:opacity-70 ${headingTextClass}`}
+                                >
+                                  <X className="w-[13px] h-[13px]" strokeWidth={2.4} aria-hidden="true" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Clear Weekly Schedule Confirmation & Total Weekly Hours */}
+                    {previewWindows.length > 0 && (
+                      <div
+                        data-testid="schedule-weekly-total-summary"
+                        className={`rounded-[12px] border px-3.5 py-2.5 space-y-1 ${
+                          isDarkMode
+                            ? 'border-slate-700 bg-slate-800/60 text-slate-100'
+                            : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#162946]'
+                        }`}
+                      >
+                        <div className="text-[13px] font-semibold leading-snug">
+                          {previewScheduleText}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] [font-variant-numeric:lining-nums_tabular-nums]">
+                          <span className={`font-bold ${headingTextClass}`}>
+                            {isES
+                              ? `Total semanal: ${totalWeeklySummary}`
+                              : `Weekly total: ${totalWeeklySummary}`}
+                          </span>
+                          {targetHours !== null && (
+                            <span
+                              className={
+                                matchesAvailability
+                                  ? 'text-[#059669] font-semibold'
+                                  : isDarkMode
+                                    ? 'text-amber-300 font-medium'
+                                    : 'text-[#B45309] font-medium'
+                              }
+                            >
+                              {isES
+                                ? `(Disponibilidad indicada: ${formatWeeklyHoursLabel(targetHours, 'ES')})`
+                                : `(Stated availability: ${formatWeeklyHoursLabel(targetHours, 'EN')})`}
+                            </span>
+                          )}
+                        </div>
+                        <p className={`text-[12px] font-normal leading-snug ${mutedTextClass}`}>
+                          {isES
+                            ? 'Confirma que este horario coincide con tu disponibilidad antes de guardar. Puedes cambiarlo después.'
+                            : 'Please confirm this schedule matches your availability before saving. You can change it later.'}
+                        </p>
+                      </div>
+                    )}
+
+                    {voyagerSelectedIndicator?.step === 'student_schedule' &&
+                      Array.isArray(voyagerSelectedIndicator.value) && (
+                        <div
+                          data-testid="voyager-schedule-checkmark"
+                          className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#059669] animate-fade-in"
+                        >
+                          <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0">
+                            <Check className="w-[12px] h-[12px] stroke-[3]" />
+                          </span>
+                          <span>
+                            {isES
+                              ? `${formatStudentScheduleSummary(voyagerSelectedIndicator.value as StudentScheduleWindow[], 'ES')} registrado por Voyager`
+                              : `${formatStudentScheduleSummary(voyagerSelectedIndicator.value as StudentScheduleWindow[], 'EN')} recorded by Voyager`}
+                          </span>
+                        </div>
+                      )}
+
+                    {inputError && (
+                      <p className="text-[13px] font-semibold text-[#DC2626]">{inputError}</p>
+                    )}
+
+                    <div className="pt-1 flex flex-wrap items-center justify-between gap-4">
+                      <button
+                        type="submit"
+                        data-testid="confirm-schedule-btn"
+                        className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                      >
+                        <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                          <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                        </span>
+                        <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
+                          {isES ? 'Confirmar horario' : 'Confirm schedule'}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                );
+              })()}
+
+              {/* Final Review & Explicit Approval step */}
+              {state.step === 'review_approval' && (
+                <div className="space-y-4">
+                  <div className={`divide-y border-t border-b ${dividerClass}`}>
+                    {summaryRows
+                      .filter((r) => r.value)
+                      .map((row) => (
+                        <div
+                          key={row.step}
+                          className="flex items-center justify-between gap-3 py-3 text-[13.5px]"
+                        >
+                          <div className="min-w-0">
+                            <span
+                              className={`block text-[11px] font-bold uppercase tracking-[0.03em] mb-0.5 ${mutedTextClass}`}
+                            >
+                              {row.label}
+                            </span>
+                            <span className={`text-[14px] font-semibold break-words ${headingTextClass}`}>
+                              {row.value}
+                            </span>
+                          </div>
+                          {row.editable !== false && (
+                            <button
+                              type="button"
+                              onClick={() => onEditStep(row.step)}
+                              className={`shrink-0 inline-flex items-center gap-2 bg-transparent border-0 p-0 text-[13px] font-semibold transition-colors cursor-pointer ${
+                                isDarkMode
+                                  ? 'text-slate-300 hover:text-white'
+                                  : 'text-[#595959] hover:text-[#162946]'
+                              }`}
+                            >
+                              <span>{isES ? 'Editar' : 'Edit'}</span>
+                              <span
+                                className={`w-[24px] h-[24px] rounded-full border-[1.5px] inline-flex items-center justify-center shrink-0 ${
+                                  isDarkMode
+                                    ? 'border-slate-300 text-slate-300'
+                                    : 'border-[#162946] text-[#162946]'
+                                }`}
+                              >
+                                <Pencil className="w-[11px] h-[11px]" strokeWidth={2.2} aria-hidden="true" />
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+
+                  {state.reviewRejected && (
+                    <p
+                      className={`text-[13px] font-normal leading-snug ${mutedTextClass}`}
+                      data-testid="questionnaire-rejected-notice"
+                    >
+                      {isES
+                        ? 'Entendido, aún no guardamos tus datos. Puedes editar cualquier respuesta arriba y aprobar cuando estés listo.'
+                        : 'Got it—nothing has been saved yet. You can edit any answer above and approve whenever you are ready.'}
+                    </p>
+                  )}
+
+                  {/* Footer Action Bar — green checkmark CTA */}
+                  <div className="pt-2 flex flex-wrap items-center justify-start gap-4">
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={onApproveAndSaveAll}
+                      data-testid="questionnaire-approve-save-btn"
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left disabled:opacity-50 hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                    >
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                        <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                      </span>
+                      <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight">
+                        {isSaving
+                          ? isES
+                            ? 'Guardando en Datos...'
+                            : 'Saving to Profile...'
+                          : isES
+                            ? 'Ok, guarda mis datos'
+                            : 'Ok, save my info'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+

@@ -23,8 +23,6 @@ interface ChatInputBoxProps {
   setIsEnglishOnlyMode?: (v: boolean) => void;
   isTranslateMode?: boolean;
   setIsTranslateMode?: (v: boolean) => void;
-  isListenOnly?: boolean;
-  setIsListenOnly?: (v: boolean) => void;
   isLiveVoiceActive?: boolean;
   onToggleLiveVoice?: () => void;
   isDarkMode?: boolean;

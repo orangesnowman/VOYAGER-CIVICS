@@ -12,8 +12,11 @@ interface CharlaOpeningSectionProps {
 
 export const getExplanationText = (mode: ConversationMode): string => {
   switch (mode) {
+    case 'ADAPTIVE':
+      return "En el modo Adaptivo, ajusto automáticamente el equilibrio entre inglés estadounidense y apoyo en español según tu nivel y confianza, para que avances de forma natural y progresiva.";
+
     case 'BILINGUAL':
-      return "En el modo Bilingüe, respondo a tus mensajes en español y luego repito la idea en inglés. La razón de este método es crear un andamiaje cognitivo natural: te permite comprender el significado exacto en tu idioma nativo sin frustración, mientras asocias inmediatamente el vocabulario, la estructura y la pronunciación en inglés para acelerar tu aprendizaje de forma intuitiva.";
+      return "En el modo Bilingüe, combino práctica natural en inglés estadounidense con explicaciones claras en español para que comprendas el significado exacto y aceleres tu aprendizaje.";
 
     case 'AMERICAN_ENGLISH':
       return "En el modo Inglés, entramos en inmersión total en inglés americano. La fundamentación pedagógica es entrenar a tu cerebro para pensar directamente en inglés, desarrollando fluidez, agilidad auditiva y eliminando la traducción mental.";
@@ -21,12 +24,9 @@ export const getExplanationText = (mode: ConversationMode): string => {
     case 'LIVE_TRANSLATOR':
       return "En el modo Traductor, realizo traducción e interpretación simultánea e inmediata de todo lo que escribas o hables. Su objetivo es servir como un puente inmediato cuando necesites saber exactamente cómo expresar una idea en tiempo real.";
 
-    case 'LISTEN_ONLY':
-      return "En el modo Escucha, me mantengo en silencio sin intervención hablada mientras escucho tu voz. La razón de este modo es ofrecerte un espacio sin presión para practicar tu fluidez oral, recibiendo correcciones por escrito.";
-
     case 'SPANISH':
     default:
-      return "¡Hola! Soy USA Voyager, tu compañero y tutor de inglés americano. En el modo Español, que es nuestra modalidad predeterminada, nos encontramos en este espacio para conocernos mejor y comenzaremos con algunas preguntas para definir tu perfil de usuario. A partir de ahí, podremos guiarte a lecciones de inglés que se ajusten a tu nivel y a tus intereses.";
+      return "¡Hola! Soy USA Voyager, tu compañero y tutor de inglés americano. En el modo Español conversamos en español para resolver dudas, orientarte y practicar vocabulario puntual en inglés cuando lo necesites.";
   }
 };
 
@@ -36,7 +36,7 @@ export const CharlaOpeningSection: React.FC<CharlaOpeningSectionProps> = ({
   onSelectMode,
   onSpeakExplanation,
 }) => {
-  const [internalMode, setInternalMode] = useState<ConversationMode>('SPANISH');
+  const [internalMode, setInternalMode] = useState<ConversationMode>('ADAPTIVE');
   const [isCollapsed, setIsCollapsed] = useState(false);
 
   const activeMode = propActiveMode || internalMode;
@@ -49,11 +49,11 @@ export const CharlaOpeningSection: React.FC<CharlaOpeningSectionProps> = ({
   };
 
   const modeTabs: { id: ConversationMode; labelEs: string; labelEn: string }[] = [
+    { id: 'ADAPTIVE', labelEs: 'ADAPTIVO', labelEn: 'ADAPTIVE' },
     { id: 'SPANISH', labelEs: 'ESPAÑOL', labelEn: 'SPANISH' },
     { id: 'BILINGUAL', labelEs: 'BILINGÜE', labelEn: 'BILINGUAL' },
     { id: 'AMERICAN_ENGLISH', labelEs: 'INGLÉS', labelEn: 'ENGLISH' },
     { id: 'LIVE_TRANSLATOR', labelEs: 'TRADUCTOR', labelEn: 'TRANSLATOR' },
-    { id: 'LISTEN_ONLY', labelEs: 'ESCUCHA', labelEn: 'LISTEN' },
   ];
 
   return (

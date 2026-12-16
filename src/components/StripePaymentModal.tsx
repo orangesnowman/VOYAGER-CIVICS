@@ -10,6 +10,7 @@ import {
   User,
   Mail
 } from 'lucide-react';
+import { getAuthHeaders } from '../services/firebaseAuth';
 
 interface SavedCardSummary {
   brand: string;
@@ -264,17 +265,21 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
     );
 
     try {
+      const idempotencyKey = `pay_${itemType}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const authHeaders = await getAuthHeaders({ 'Content-Type': 'application/json' });
+
       // Step 1: Initialize PaymentIntent on server
       const intentRes = await fetch('/api/create-payment-intent', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           amount: item.priceCents,
           currency: 'usd',
           description: item.title,
           customerEmail: resolvedEmail,
           customerName: resolvedName,
-          optionType: itemType
+          optionType: itemType,
+          idempotencyKey
         }),
         signal: AbortSignal.timeout(6000)
       });
@@ -290,7 +295,7 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
       // Step 2: Confirm payment on server (only masked card brand & last 4 digits are sent)
       const confirmRes = await fetch('/api/confirm-payment', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           paymentIntentId: intentData.paymentIntentId,
           customerName: resolvedName,
@@ -299,7 +304,9 @@ export const StripePaymentModal: React.FC<StripePaymentModalProps> = ({
           cardBrand: resolvedCardBrand,
           amount: item.priceAmount,
           description: item.description,
-          itemTitle: item.title
+          itemTitle: item.title,
+          optionType: itemType,
+          idempotencyKey
         }),
         signal: AbortSignal.timeout(6000)
       });

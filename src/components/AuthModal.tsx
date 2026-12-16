@@ -206,7 +206,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     required
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder={selectedLang === 'EN' ? 'theorangesnowman@gmail.com' : 'theorangesnowman@gmail.com'}
+                    placeholder={selectedLang === 'EN' ? 'name@example.com' : 'nombre@ejemplo.com'}
                     className="w-full px-3 py-2 border-2 border-[#1A365D] rounded-full text-xs font-bold bg-white text-neutral-800 placeholder-neutral-400 focus:outline-none"
                   />
                 </div>
@@ -232,20 +232,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       : 'Se enviará un enlace de verificación a tu correo al registrarte. (Revisa Spam/Correo no deseado si no aparece en entrada).'}
                   </p>
                 )}
-
-                <div className="pt-1 flex items-center justify-between text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUsername('theorangesnowman@gmail.com');
-                      setPassword('Lucas26!');
-                      setIsRegister(false);
-                    }}
-                    className="text-[#1A365D] hover:underline font-extrabold text-[10px] uppercase tracking-wider cursor-pointer"
-                  >
-                    🔑 {selectedLang === 'EN' ? 'Autofill Admin (Federico Sandoval)' : 'Autocompletar Admin (Federico Sandoval)'}
-                  </button>
-                </div>
 
                 <button
                   type="submit"

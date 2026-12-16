@@ -44,7 +44,13 @@ import {
 import { useDataSourceMode, DataSourceProvider, DataSourceMode } from '../services/dataSourceProvider';
 import { useAdminRoleSim, SIMULATED_ROLES } from '../services/adminRoleSimProvider';
 import { AdminRoleSwitcherBar } from './AdminRoleSwitcherBar';
-import { auth } from '../services/firebaseAuth';
+import {
+  auth,
+  fetchServerAuthContext,
+  getCachedServerAuthContext,
+  subscribeServerAuthContext,
+  ServerAuthContext,
+} from '../services/firebaseAuth';
 import { onAuthStateChanged } from 'firebase/auth';
 
 export interface StatSectionDef {
@@ -801,109 +807,67 @@ IMPORTANTE: Responde de forma fluida y natural en ${isEn ? 'English' : 'Español
     }
   });
 
-  // Read auth user from Firebase or localStorage
-  const loadUser = () => {
-    if (typeof window === 'undefined') return;
+  const [serverAuth, setServerAuth] = useState<ServerAuthContext | null>(() => getCachedServerAuthContext());
 
-    // 1. Check live Firebase Auth user first
+  // Derive authenticated user strictly from live Firebase Auth + server-verified /api/auth/me role
+  const syncVerifiedUser = (ctx: ServerAuthContext | null) => {
     const fbUser = auth.currentUser;
-    if (fbUser) {
-      const fbEmail = (fbUser.email || '').toLowerCase().trim();
-      const isFbAdmin = fbEmail === 'theorangesnowman@gmail.com' || fbEmail.startsWith('theorangesnowman');
-      if (fbUser?.photoURL) {
-        setAdminPhotoUrl(fbUser.photoURL);
-      }
-      if (isFbAdmin) {
-        setCurrentUser({
-          name: fbUser.displayName || 'Federico Sandoval (Admin)',
-          email: fbUser.email || 'theorangesnowman@gmail.com',
-          role: 'SUPER_ADMIN',
-          isAdmin: true,
-          adminId: 'ADMIN-VOYAGER-001'
-        });
-        return;
-      }
+    if (!fbUser || !ctx?.authenticated) {
+      setCurrentUser(null);
+      return;
     }
-
-    // 2. Check localStorage
-    const saved = localStorage.getItem('voyager_user_account');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (parsed.photoURL || parsed.avatarUrl) {
-          setAdminPhotoUrl(parsed.photoURL || parsed.avatarUrl);
-        }
-        const parsedEmail = (parsed?.email || '').toLowerCase().trim();
-        if (parsed?.isAdmin || parsedEmail === 'theorangesnowman@gmail.com' || parsedEmail.startsWith('theorangesnowman')) {
-          setCurrentUser({
-            name: parsed.name || 'Federico Sandoval (Admin)',
-            email: parsed.email || 'theorangesnowman@gmail.com',
-            role: 'SUPER_ADMIN',
-            isAdmin: true,
-            adminId: 'ADMIN-VOYAGER-001'
-          });
-          return;
-        }
-        if (parsed?.email) {
-          setCurrentUser({
-            name: parsed.name || 'User',
-            email: parsed.email,
-            role: parsed.role || 'USER',
-            isAdmin: !!parsed.isAdmin,
-            adminId: parsed.adminId
-          });
-          return;
-        }
-      } catch (e) {}
+    if (fbUser.photoURL) {
+      setAdminPhotoUrl(fbUser.photoURL);
     }
-    const adminSaved = localStorage.getItem('voyager_admin_photo_url');
-    if (adminSaved) setAdminPhotoUrl(adminSaved);
-    setCurrentUser(null);
+    setCurrentUser({
+      name: fbUser.displayName || (ctx.isAdmin ? 'Administrator' : 'User'),
+      email: ctx.email || fbUser.email || '',
+      role: ctx.role,
+      isAdmin: ctx.isAdmin,
+      adminId: ctx.isAdmin ? 'ADMIN-VOYAGER-001' : undefined,
+    });
   };
 
   useEffect(() => {
-    loadUser();
-    const handleStorageChange = () => loadUser();
-    const unsubAuth = onAuthStateChanged(auth, () => {
-      loadUser();
+    let active = true;
+    const initialCtx = getCachedServerAuthContext();
+    setServerAuth(initialCtx);
+    syncVerifiedUser(initialCtx);
+
+    if (auth.currentUser && !initialCtx) {
+      void fetchServerAuthContext(auth.currentUser).then((ctx) => {
+        if (!active) return;
+        setServerAuth(ctx);
+        syncVerifiedUser(ctx);
+      });
+    }
+
+    const unsubServerAuth = subscribeServerAuthContext((ctx) => {
+      if (!active) return;
+      setServerAuth(ctx);
+      syncVerifiedUser(ctx);
     });
-    window.addEventListener('voyager_profile_updated', handleStorageChange);
-    window.addEventListener('storage', handleStorageChange);
+
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      if (!active) return;
+      if (!fbUser) {
+        setServerAuth(null);
+        setCurrentUser(null);
+      } else {
+        void fetchServerAuthContext(fbUser).then((ctx) => {
+          if (!active) return;
+          setServerAuth(ctx);
+          syncVerifiedUser(ctx);
+        });
+      }
+    });
+
     return () => {
+      active = false;
+      unsubServerAuth();
       unsubAuth();
-      window.removeEventListener('voyager_profile_updated', handleStorageChange);
-      window.removeEventListener('storage', handleStorageChange);
     };
   }, []);
-
-  // Quick Login as Admin
-  const handleDirectAdminLogin = () => {
-    const adminSavedPhoto = localStorage.getItem('voyager_admin_photo_url') || auth.currentUser?.photoURL || '';
-    const adminAccount = {
-      name: 'Federico Sandoval (Admin)',
-      email: 'theorangesnowman@gmail.com',
-      role: 'ADMIN',
-      isAdmin: true,
-      adminId: 'ADMIN-VOYAGER-001',
-      provider: 'email',
-      photoURL: adminSavedPhoto || undefined,
-      avatarUrl: adminSavedPhoto || undefined,
-      loginTime: new Date().toISOString()
-    };
-    localStorage.setItem('voyager_user_account', JSON.stringify(adminAccount));
-    if (adminSavedPhoto) {
-      setAdminPhotoUrl(adminSavedPhoto);
-    }
-    setCurrentUser({
-      name: 'Federico Sandoval (Admin)',
-      email: 'theorangesnowman@gmail.com',
-      role: 'SUPER_ADMIN',
-      isAdmin: true,
-      adminId: 'ADMIN-VOYAGER-001'
-    });
-    window.dispatchEvent(new Event('voyager_profile_updated'));
-    showNotify(isEn ? 'Authenticated as Super Admin: Federico Sandoval' : 'Autenticado como Super Admin: Federico Sandoval');
-  };
 
   const showNotify = (msg: string) => {
     setNotification(msg);
@@ -937,8 +901,7 @@ IMPORTANTE: Responde de forma fluida y natural en ${isEn ? 'English' : 'Español
   };
 
   const isAdminAuthenticated = Boolean(
-    (currentUser && (currentUser.isAdmin || currentUser.email?.toLowerCase() === 'theorangesnowman@gmail.com' || currentUser.email?.toLowerCase().startsWith('theorangesnowman')))
-    || (auth.currentUser && (auth.currentUser.email?.toLowerCase() === 'theorangesnowman@gmail.com' || auth.currentUser.email?.toLowerCase().startsWith('theorangesnowman')))
+    auth.currentUser && serverAuth?.authenticated && serverAuth.isAdmin
   );
 
   return (

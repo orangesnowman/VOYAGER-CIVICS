@@ -185,11 +185,15 @@ export const SimulationScenariosWorkspace: React.FC<SimulationScenariosWorkspace
   };
 
   const handleEndSession = () => {
-    const record = simulationScenariosEngine.endSession(88, [], 480, selectedLang);
+    const startedMs = activeSession?.startedAt ? new Date(activeSession.startedAt).getTime() : NaN;
+    const elapsedSeconds = Number.isFinite(startedMs)
+      ? Math.max(0, Math.round((Date.now() - startedMs) / 1000))
+      : 0;
+    const record = simulationScenariosEngine.endSession(undefined, [], elapsedSeconds, selectedLang);
     setRecentEvaluation(record);
     onAskVoyager(isEn
-      ? `[AUTO_SYSTEM: Simulation concluded. Step out of character. As Voyager, provide a warm 30-second oral summary of their conversational performance, highlighting their strengths and one pronunciation or vocabulary tip.]`
-      : `[AUTO_SYSTEM: Simulación concluida. Sal del personaje. Como Voyager, ofrece un resumen oral cálido de 30 segundos sobre su desempeño conversacional, destacando sus fortalezas y un consejo de pronunciación o vocabulario.]`
+      ? `[AUTO_SYSTEM: Simulation concluded. Step out of character. As Voyager, provide a warm, honest 30-second oral summary grounded strictly in observed learner responses (never fabricating scores), highlighting strengths and one constructive next step.]`
+      : `[AUTO_SYSTEM: Simulación concluida. Sal del personaje. Como Voyager, ofrece un resumen oral cálido y honesto de 30 segundos basado estrictamente en las respuestas observadas (sin inventar calificaciones), destacando fortalezas y un siguiente paso constructivo.]`
     );
   };
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, ArrowRight, Calendar, Check, ChevronDown, Volume2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Calendar, Check, ChevronDown, RotateCcw, Volume2, X } from 'lucide-react';
 import {
   BillingCycle,
   calculateCustomMembershipPrice,
@@ -28,11 +28,14 @@ import {
   formatNegotiatedBenefitsList,
   getApproverRoleLabel,
   hasActiveProposalCondition,
+  MembershipCalculatorResetDetail,
   readCommercialAgreements,
+  resetMembershipCalculator,
   saveCommercialAgreements,
   scheduleIntroConsultationOrHandoff,
   syncSelectionIntoCommercialAgreements,
   VOYAGER_COMMERCIAL_AGREEMENTS_EVENT,
+  VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT,
 } from '../services/commercialNegotiationService';
 
 interface CustomMembershipBuilderProps {
@@ -120,7 +123,32 @@ function matchesStudyDay(availableDays: string[], dayOption: (typeof STUDY_DAYS_
 
 function matchesTimeWindow(timeWindowsText: string, slot: (typeof STUDY_TIME_WINDOWS)[number]): boolean {
   const normalized = (timeWindowsText || '').toLowerCase();
-  return slot.aliases.some((alias) => normalized.includes(alias));
+  if (!normalized) return false;
+  if (slot.aliases.some((alias) => normalized.includes(alias))) return true;
+
+  // Also match explicit clock hours (e.g. "6:00 PM - 8:00 PM", "18:00 - 20:00", "9am - 11am")
+  const clockMatches = Array.from(
+    normalized.matchAll(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/gi)
+  );
+  const hours24: number[] = [];
+  for (let i = 0; i < clockMatches.length; i++) {
+    const m = clockMatches[i];
+    let h = parseInt(m[1], 10);
+    if (!Number.isFinite(h) || h > 23) continue;
+    const mer = (m[3] || '').toLowerCase();
+    // Inherit trailing am/pm from next token in range patterns like "6 - 8 pm" / "6 a 8 pm"
+    const nextMer = !mer && clockMatches[i + 1] ? (clockMatches[i + 1][3] || '').toLowerCase() : '';
+    const effectiveMer = mer || (h <= 12 ? nextMer : '');
+    if (effectiveMer === 'pm' && h < 12) h += 12;
+    if (effectiveMer === 'am' && h === 12) h = 0;
+    hours24.push(h);
+  }
+  if (hours24.length === 0) return false;
+  const startH = hours24[0];
+  if (slot.id === 'morning') return startH >= 5 && startH < 12;
+  if (slot.id === 'afternoon') return startH >= 12 && startH < 18;
+  if (slot.id === 'evening') return startH >= 18 && startH <= 23;
+  return false;
 }
 
 export function buildCustomMembershipConsultationPrompt(
@@ -168,11 +196,12 @@ Current live calculator state:
 COMMERCIAL & ACADEMIC ADVISOR PLAYBOOK (INTERNAL — NEVER SOUND SCRIPTED):
 - Be warm, witty, empathetic, spontaneous, and persuasive. Listen more than you talk. Never pressure or insist if the client clearly says they do not want to continue.
 - Start now with a warm 2-sentence welcome and ONLY ONE engaging opening question about their main English goal right now.
-- Automatically update the "Requirements & Agreements" bubble under the calendar via \`update_commercial_agreements\` as you learn their goals, interests, budget, availability, teacher preferences, and agreements.
+- Automatically update the Membership "Available schedule" ("Horario disponible") and "Agreements" via \`update_commercial_agreements\` (passing \`availableDays\` and \`availableTimeWindows\`) IMMEDIATELY whenever the client mentions their available days or hours. Those available hours appear FIRST in Membership ("Available schedule") and are ONLY recorded onto the student's Calendar AFTER the membership goes through—never claim they were already added to the Calendar before checkout.
 - Keep all 3 modalities (Monthly, Semiannual 10% off, Annual 20% off), preferentially recommending Annual using established rates (never invent monetary discounts). Add value with authorized complimentary pilot bonuses (+${caps.maxBonusVoyagerHours}h Voyager, +${caps.maxBonusPersonalizedLessons} lessons, ${caps.maxBonusElectives} electives, +${caps.maxBonusGroupTeacherHours}h group or +${caps.maxBonusPrivateTeacherHours}h private) reflected at $0 extra inside \`configure_custom_membership\`.
 - Prioritize combining Voyager with a human teacher. Use \`coordinate_commercial_schedule\` to check teacher availability against the teacher's calendar (clearly stating when it is Demo simulation vs live Google Calendar), verify recurring slots, and whenever there is a time conflict, politely ask the student for alternative times and suggest compatible group classes or open slots.
-- If the student is a minor or needs approval from a parent/guardian, boss, or partner/spouse, note and save the plan as a Proposal via \`update_commercial_agreements\` (\`proposalStatus: 'saved_pending_approval'\`, \`requiresApproval: true\`, \`approverRole\`), and explicitly ask their permission to contact them to send (a) a gentle reminder email and (b) free academic English material to keep USA Voyager in mind.
+- STRICT MINOR PROTECTION (ARTICLE 1 §1.5): NEVER negotiate with, quote pricing to, create commercial proposals for, or request contact/reminder-email permission from a minor (< 18). If a minor asks about memberships or pricing, politely explain in one sentence that membership decisions require a parent or legal guardian, stop all sales activity immediately, and return focus to learning. Only a server-verified adult (18+) may discuss or save a proposal—if an adult needs approval from a boss or partner, they may save their own adult proposal in "Agreements".
 - If you hit negotiation limits (budget, schedule conflict, trust, wanting to meet the teacher, or requests beyond limits), offer a FREE 15-minute introductory conversation with a human teacher and call \`schedule_intro_consultation_or_handoff\` (Assisted Sale — never treat as lost!).
+- NATURAL RESET: Understand any natural-language expression of wanting to start over or wipe the calculator clean without requiring specific commands. Call \`reset_membership_calculator(confirmedByUser: true)\` when intent is clear. If intent is ambiguous, or if you proactively suggest starting over, ask for confirmation FIRST before resetting. Never reintroduce discarded selections or negotiations after a reset.
 - When satisfied, summarize benefits, schedules, and price and warmly invite them to review the proposal in "Agreements". Pilot demo only—never confirm or charge automatically.
 MANDATORY: Speak aloud in your official Voyager voice only.`
     : `[AUTO_SYSTEM: CONSULTA COMERCIAL, PLANIFICACIÓN ACADÉMICA E INTERVENCIÓN HUMANA VOYAGER]
@@ -188,11 +217,12 @@ Estado actual de la calculadora en pantalla:
 GUÍA COMERCIAL Y ACADÉMICA (INTERNA — NUNCA SUENES COMO GUION):
 - Sé cálido, espontáneo, ingenioso, empático y convincente. Escucha más de lo que hablas. Nunca presiones ni insistas si el cliente manifiesta claramente que no desea continuar.
 - Abre ahora en 2 oraciones breves y cálidas con UNA SOLA pregunta natural para conocer su meta principal con el inglés.
-- Actualiza automáticamente la propuesta en «Acuerdos» con \`update_commercial_agreements\` conforme descubres objetivos, intereses, presupuesto, disponibilidad, preferencias de docente y acuerdos.
+- Actualiza INMEDIATAMENTE «Horario disponible» en la calculadora de Membresía y la propuesta en «Acuerdos» con \`update_commercial_agreements\` (pasando \`availableDays\` y \`availableTimeWindows\`) en cuanto el cliente te diga sus días u horas disponibles. Esas horas aparecen PRIMERO aquí en Membresía y SOLO se registran en el Calendario del estudiante DESPUÉS de que la membresía se concrete y confirme el pago; nunca digas que ya quedaron registradas en el Calendario antes de concretar la membresía.
 - Mantén las 3 modalidades (Mensual, Semestral 10% ahorro, Anual 20% ahorro), promoviendo preferentemente la Anual con las tarifas establecidas (nunca inventes descuentos monetarios). Negocia sumando valor con beneficios piloto autorizados (+${caps.maxBonusVoyagerHours} h Voyager, +${caps.maxBonusPersonalizedLessons} lecciones, ${caps.maxBonusElectives} electivas, +${caps.maxBonusGroupTeacherHours} h grupal o +${caps.maxBonusPrivateTeacherHours} h privada) reflejados a $0 extra dentro de \`configure_custom_membership\`.
 - Prioriza combinar Voyager con docentes humanos. Usa \`coordinate_commercial_schedule\` para consultar la agenda del docente (indicando con transparencia si es simulación demo o Google Calendar en vivo), comprobar recurrencia y, si hay conflicto de horarios, pedir al estudiante horarios alternativos y sugerir opciones abiertas o clases grupales.
-- Si el estudiante es menor de edad o necesita la aprobación de su padre/tutor, jefe o pareja, anota y guarda el plan como una Propuesta mediante \`update_commercial_agreements\` (\`proposalStatus: 'saved_pending_approval'\`, \`requiresApproval: true\`, \`approverRole\`) y pídele permiso explícito para contactarlo y enviarle (a) un correo recordatorio y (b) material académico gratuito de inglés para mantener a USA Voyager en su mente.
+- PROTECCIÓN ESTRICTA DE MENORES (ARTÍCULO 1 §1.5): NUNCA negocies, cotices precios, generes propuestas comerciales ni pidas permiso para enviar correos recordatorios a un menor de 18 años. Si un menor consulta sobre membresías o precios, indica amablemente en una sola oración que las compras y membresías requieren a un padre, madre o tutor legal adulto, detén inmediatamente toda actividad comercial y vuelve al aprendizaje. Solo un adulto verificado (18+) puede revisar o guardar propuestas comerciales.
 - Cuando alcances tus límites de negociación (presupuesto, conflicto de horario, dudas, deseo de conocer a la profesora o solicitudes fuera de límites), ofrece una conversación gratuita de 15 minutos con una docente humana mediante \`schedule_intro_consultation_or_handoff\` (Venta asistida, nunca venta perdida).
+- REINICIO NATURAL: Comprende cualquier expresión natural del usuario para comenzar de cero o reiniciar la calculadora sin exigir comandos exactos. Ejecuta \`reset_membership_calculator(confirmedByUser: true)\` cuando la intención sea clara. Si la intención es ambigua o si tú sugieres comenzar de cero, pide confirmación ANTES de reiniciar. Tras un reinicio, descarta por completo selecciones, horarios temporales, objeciones y negociaciones previas sin volver a traerlos.
 - Cuando el cliente esté satisfecho, resume los beneficios, horarios y precio acordado e invítalo amablemente a revisar su propuesta en «Acuerdos». Etapa demo provisional: nunca cobres ni confirmes por el cliente.
 MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
 }
@@ -312,9 +342,31 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
       }
     };
     window.addEventListener(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, handleAgreementsUpdate);
+    const handleCalculatorReset = (evt: Event) => {
+      const detail = (evt as CustomEvent<MembershipCalculatorResetDetail>).detail;
+      if (detail?.draftDetail?.selection) {
+        setSelection(detail.draftDetail.selection);
+      } else {
+        setSelection(readCustomMembershipDraft());
+      }
+      if (detail?.agreements) {
+        setAgreements(detail.agreements);
+      } else {
+        setAgreements(readCommercialAgreements());
+      }
+      setServerBreakdown(null);
+      setCurrencyMenuOpen(false);
+      setIsConfirmModalOpen(false);
+      setConfirmError('');
+      setIntroBookedNotice('');
+      setSelectedClosingMode('full_sale');
+      setAcceptRefundPolicy(false);
+    };
+    window.addEventListener(VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT, handleCalculatorReset);
     return () => {
       window.removeEventListener(VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT, handleExternalUpdate);
       window.removeEventListener(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, handleAgreementsUpdate);
+      window.removeEventListener(VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT, handleCalculatorReset);
     };
   }, []);
 
@@ -366,6 +418,22 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
     const detail = saveCustomMembershipDraft(patch, { source: 'user' });
     setSelection(detail.selection);
     setAgreements(syncSelectionIntoCommercialAgreements(detail.selection, 'user'));
+  }, []);
+
+  const handleResetCalculator = useCallback(() => {
+    const result = resetMembershipCalculator({
+      source: 'manual',
+      reason: 'user_clicked_reset_button',
+    });
+    setSelection(result.draftDetail.selection);
+    setServerBreakdown(null);
+    setAgreements(result.agreements);
+    setCurrencyMenuOpen(false);
+    setIsConfirmModalOpen(false);
+    setConfirmError('');
+    setIntroBookedNotice('');
+    setSelectedClosingMode('full_sale');
+    setAcceptRefundPolicy(false);
   }, []);
 
   const handleBillingChange = useCallback(
@@ -854,6 +922,15 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                 )}
               </div>
 
+              {activeBreakdown.isFreeTier && (
+                <div
+                  data-testid="custom-membership-free-label"
+                  className="mt-1 text-[13px] sm:text-[14px] font-bold uppercase tracking-[0.08em] text-[#0D224A] text-left"
+                >
+                  {selectedLang === 'EN' ? 'FREE' : 'GRATIS'}
+                </div>
+              )}
+
               {/* Combined brief savings message in Roman, 2 lines, next level only when on Monthly */}
               {!activeBreakdown.isFreeTier && (
                 <div
@@ -920,77 +997,139 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
                 </p>
               )}
 
-              {/* 2. Available Schedule (1pt black outline day boxes, black type, no highlight fill, no time-window pills) */}
-              <div
-                data-testid="membership-student-study-schedule"
-                className="mt-3.5 w-full max-w-[320px] text-left"
-              >
-                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#0D224A] leading-tight">
-                  <Calendar className="w-3.5 h-3.5 text-[#0D224A] shrink-0" strokeWidth={2.1} aria-hidden="true" />
-                  <span>
-                    {selectedLang === 'EN'
-                      ? 'Available schedule'
-                      : 'Horario disponible'}
-                  </span>
-                </div>
+              {/* 2. Available Schedule — shows immediately when user shares available hours or a plan is suggested; recorded to Calendar only after membership goes through */}
+              {(() => {
+                const hasToldAvailability =
+                  agreements.availableDays.length > 0 ||
+                  Boolean(agreements.availableTimeWindows?.trim());
+                const hasSuggestedPlan =
+                  hasToldAvailability ||
+                  !activeBreakdown.isFreeTier ||
+                  agreements.agreedSchedules.length > 0 ||
+                  agreements.proposalStatus === 'saved_pending_approval' ||
+                  agreements.proposalStatus === 'accepted';
+                const formattedDaysLabel = STUDY_DAYS_OPTIONS.filter((day) =>
+                  matchesStudyDay(agreements.availableDays, day)
+                )
+                  .map((day) => (selectedLang === 'EN' ? day.fullEn : day.fullEs))
+                  .join(', ');
+                const statedScheduleLine = [
+                  formattedDaysLabel || agreements.availableDays.join(', '),
+                  agreements.availableTimeWindows?.trim() || '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                const isRecordedInCalendar = Boolean(agreements.activatedAt);
 
-                {/* 7 compact day toggles — 1pt black outline, black type, never dark-filled */}
-                <div
-                  role="group"
-                  aria-label={
-                    selectedLang === 'EN' ? 'Available schedule days' : 'Días de horario disponible'
-                  }
-                  className="mt-2 flex flex-nowrap items-center gap-1"
-                >
-                  {STUDY_DAYS_OPTIONS.map((day) => {
-                    const isSelected = matchesStudyDay(agreements.availableDays, day);
-                    return (
-                      <button
-                        key={day.id}
-                        type="button"
-                        aria-pressed={isSelected}
-                        data-testid={`study-day-btn-${day.id}`}
-                        title={selectedLang === 'EN' ? day.fullEn : day.fullEs}
-                        onClick={() => handleToggleStudyDay(day)}
-                        className={`w-[29px] h-[26px] rounded-[6px] border-[1pt] border-black bg-white text-black text-[11px] leading-none inline-flex items-center justify-center transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-black/35 ${
-                          isSelected ? 'font-bold' : 'font-normal hover:opacity-75'
-                        }`}
-                      >
-                        {selectedLang === 'EN' ? day.shortEn : day.shortEs}
-                      </button>
-                    );
-                  })}
-                </div>
+                return (
+                  <div
+                    data-testid="membership-student-study-schedule"
+                    className="mt-3.5 w-full max-w-[320px] text-left"
+                  >
+                    <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#0D224A] leading-tight">
+                      <Calendar className="w-3.5 h-3.5 text-[#0D224A] shrink-0" strokeWidth={2.1} aria-hidden="true" />
+                      <span>
+                        {selectedLang === 'EN'
+                          ? 'Available schedule'
+                          : 'Horario disponible'}
+                      </span>
+                    </div>
 
-                {/* 1. Hours of availability directly underneath the weekday boxes (1pt black outline, black type) */}
-                <div
-                  role="group"
-                  data-testid="membership-availability-hours"
-                  aria-label={
-                    selectedLang === 'EN' ? 'Hours of availability' : 'Horas de disponibilidad'
-                  }
-                  className="mt-1.5 flex flex-wrap items-center gap-1"
-                >
-                  {STUDY_TIME_WINDOWS.map((slot) => {
-                    const isSelected = matchesTimeWindow(agreements.availableTimeWindows, slot);
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        aria-pressed={isSelected}
-                        data-testid={`study-time-window-btn-${slot.id}`}
-                        title={selectedLang === 'EN' ? slot.tokenEn : slot.tokenEs}
-                        onClick={() => handleToggleStudyTimeWindow(slot)}
-                        className={`px-2 h-[26px] rounded-[6px] border-[1pt] border-black bg-white text-black text-[10.5px] leading-none inline-flex items-center justify-center whitespace-nowrap transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-black/35 [font-variant-numeric:lining-nums] ${
-                          isSelected ? 'font-bold' : 'font-normal hover:opacity-75'
-                        }`}
+                    {hasSuggestedPlan ? (
+                      <>
+                        {/* 7 compact day toggles — 1pt black outline, black type, never dark-filled */}
+                        <div
+                          role="group"
+                          aria-label={
+                            selectedLang === 'EN' ? 'Available schedule days' : 'Días de horario disponible'
+                          }
+                          className="mt-2 flex flex-nowrap items-center gap-1"
+                        >
+                          {STUDY_DAYS_OPTIONS.map((day) => {
+                            const isSelected = matchesStudyDay(agreements.availableDays, day);
+                            return (
+                              <button
+                                key={day.id}
+                                type="button"
+                                aria-pressed={isSelected}
+                                data-testid={`study-day-btn-${day.id}`}
+                                title={selectedLang === 'EN' ? day.fullEn : day.fullEs}
+                                onClick={() => handleToggleStudyDay(day)}
+                                className={`w-[29px] h-[26px] rounded-[6px] border-[1pt] border-black bg-white text-black text-[11px] leading-none inline-flex items-center justify-center transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-black/35 ${
+                                  isSelected ? 'font-bold' : 'font-normal hover:opacity-75'
+                                }`}
+                              >
+                                {selectedLang === 'EN' ? day.shortEn : day.shortEs}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* 1. Hours of availability directly underneath the weekday boxes (1pt black outline, black type) */}
+                        <div
+                          role="group"
+                          data-testid="membership-availability-hours"
+                          aria-label={
+                            selectedLang === 'EN' ? 'Hours of availability' : 'Horas de disponibilidad'
+                          }
+                          className="mt-1.5 flex flex-wrap items-center gap-1"
+                        >
+                          {STUDY_TIME_WINDOWS.map((slot) => {
+                            const isSelected = matchesTimeWindow(agreements.availableTimeWindows, slot);
+                            return (
+                              <button
+                                key={slot.id}
+                                type="button"
+                                aria-pressed={isSelected}
+                                data-testid={`study-time-window-btn-${slot.id}`}
+                                title={selectedLang === 'EN' ? slot.tokenEn : slot.tokenEs}
+                                onClick={() => handleToggleStudyTimeWindow(slot)}
+                                className={`px-2 h-[26px] rounded-[6px] border-[1pt] border-black bg-white text-black text-[10.5px] leading-none inline-flex items-center justify-center whitespace-nowrap transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-black/35 [font-variant-numeric:lining-nums] ${
+                                  isSelected ? 'font-bold' : 'font-normal hover:opacity-75'
+                                }`}
+                              >
+                                {selectedLang === 'EN' ? `${slot.labelEn} ${slot.range}` : `${slot.labelEs} ${slot.range}`}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {statedScheduleLine && (
+                          <p
+                            data-testid="membership-stated-availability-summary"
+                            className="mt-2 text-[12px] font-normal text-[#162946] leading-snug [font-variant-numeric:lining-nums]"
+                          >
+                            {statedScheduleLine}
+                          </p>
+                        )}
+                        {hasToldAvailability && (
+                          <p
+                            data-testid="membership-schedule-calendar-sync-note"
+                            className="mt-1 text-[11px] font-normal text-[#595959] leading-snug"
+                          >
+                            {isRecordedInCalendar
+                              ? selectedLang === 'EN'
+                                ? 'Recorded on your Calendar.'
+                                : 'Registrado en tu Calendario.'
+                              : selectedLang === 'EN'
+                                ? 'Recorded on your Calendar once your membership goes through.'
+                                : 'Se registrará en tu Calendario al confirmar tu membresía.'}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p
+                        data-testid="membership-schedule-empty"
+                        className="mt-1.5 text-[12px] font-normal text-[#595959] leading-snug"
                       >
-                        {selectedLang === 'EN' ? `${slot.labelEn} ${slot.range}` : `${slot.labelEs} ${slot.range}`}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                        {selectedLang === 'EN'
+                          ? 'Available once a plan is suggested.'
+                          : 'Disponible al sugerir un plan.'}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* RIGHT COLUMN: 4 horizontal sliders */}
@@ -1068,13 +1207,26 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
             </div>
           </div>
 
+          {/* Small reset button below calculator controls and immediately above the Agreements navigation button */}
+          <div className="mt-5 flex items-center justify-start">
+            <button
+              type="button"
+              data-testid="membership-reset-calculator-btn"
+              onClick={handleResetCalculator}
+              className="inline-flex items-center gap-1.5 bg-transparent border-0 p-0 text-[12.5px] font-medium text-[#595959] hover:text-[#0D224A] transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#0D224A]/30 rounded"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+              <span>{selectedLang === 'EN' ? 'Start over' : 'Comenzar de cero'}</span>
+            </button>
+          </div>
+
           {/* 4. Full-width horizontal divider holding Acuerdos (left) and Saved-Proposal / Approval link (right) together */}
           <div
             data-testid="membership-card-footer-divider"
-            className="mt-6 pt-5 border-t border-[#E2E8F0] grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-10 items-center"
+            className="mt-4 pt-5 border-t border-[#E2E8F0] grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-10 items-center"
           >
             {/* Left: Non-pill horizontal CTA: red circular arrow + Acuerdos */}
-            <div className="flex items-center justify-start">
+            <div className="flex items-center justify-start gap-4">
               <button
                 type="button"
                 data-testid="membership-next-step-btn"
@@ -1109,63 +1261,67 @@ export const CustomMembershipBuilder: React.FC<CustomMembershipBuilderProps> = (
               </button>
             </div>
 
-            {/* Right: Saved-Proposal / Needs-Approval Objection Row */}
-            <div
-              data-testid="membership-proposal-approval-alert"
-              className="text-left"
-            >
-              <button
-                type="button"
-                data-testid="membership-save-proposal-link"
-                onClick={() => {
-                  syncSelectionIntoCommercialAgreements(selection, 'user');
-                  try {
-                    if (agreements.proposalStatus !== 'saved_pending_approval') {
-                      sessionStorage.setItem('voyager_open_proposal_approval_form', '1');
-                    }
-                  } catch {
-                    // ignore
-                  }
-                  if (agreements.proposalStatus === 'accepted') {
-                    const reopened = saveCommercialAgreements(
-                      { proposalStatus: 'draft' },
-                      { updatedBy: 'student', skipSyncToSelection: true }
-                    );
-                    setAgreements(reopened);
-                  }
-                  if (onStartPlan) {
-                    onStartPlan();
-                  } else {
-                    handleOpenStartModal();
-                  }
-                }}
-                className="inline-flex items-start gap-1.5 bg-transparent border-0 p-0 text-left text-[12px] sm:text-[12.5px] leading-snug text-[#595959] hover:text-[#0D224A] transition-colors cursor-pointer"
+            {/* Right: Saved-Proposal / Needs-Approval Alert — shown ONLY when there are obstacles to closing a deal */}
+            {(hasActiveProposalCondition(agreements) ||
+              agreements.closingMode === 'assisted_sale' ||
+              agreements.agreedSchedules.some((slot) => slot.status === 'conflict_attention')) && (
+              <div
+                data-testid="membership-proposal-approval-alert"
+                className="text-left"
               >
-                <AlertTriangle
-                  data-testid="membership-proposal-warning-icon"
-                  className="w-[14px] h-[14px] text-[#B45309] shrink-0 mt-[2px]"
-                  strokeWidth={2.2}
-                  aria-hidden="true"
-                />
-                {agreements.proposalStatus === 'saved_pending_approval' && agreements.approvalContext ? (
-                  <span>
-                    <strong className="font-semibold text-[#0D224A]">
-                      {selectedLang === 'EN' ? 'Proposal saved' : 'Propuesta guardada'}
-                    </strong>{' '}
-                    ·{' '}
-                    {selectedLang === 'EN'
-                      ? `Pending approval (${getApproverRoleLabel(agreements.approvalContext.approverRole, true)})`
-                      : `Pendiente de aprobación (${getApproverRoleLabel(agreements.approvalContext.approverRole, false)})`}
-                  </span>
-                ) : (
-                  <span>
-                    {selectedLang === 'EN'
-                      ? 'Minor or need approval? Save as proposal'
-                      : '¿Menor de edad o requieres aprobación? Guardar como propuesta'}
-                  </span>
-                )}
-              </button>
-            </div>
+                <button
+                  type="button"
+                  data-testid="membership-save-proposal-link"
+                  onClick={() => {
+                    syncSelectionIntoCommercialAgreements(selection, 'user');
+                    try {
+                      if (agreements.proposalStatus !== 'saved_pending_approval') {
+                        sessionStorage.setItem('voyager_open_proposal_approval_form', '1');
+                      }
+                    } catch {
+                      // ignore
+                    }
+                    if (agreements.proposalStatus === 'accepted') {
+                      const reopened = saveCommercialAgreements(
+                        { proposalStatus: 'draft' },
+                        { updatedBy: 'student', skipSyncToSelection: true }
+                      );
+                      setAgreements(reopened);
+                    }
+                    if (onStartPlan) {
+                      onStartPlan();
+                    } else {
+                      handleOpenStartModal();
+                    }
+                  }}
+                  className="inline-flex items-start gap-1.5 bg-transparent border-0 p-0 text-left text-[12px] sm:text-[12.5px] leading-snug text-[#595959] hover:text-[#0D224A] transition-colors cursor-pointer"
+                >
+                  <AlertTriangle
+                    data-testid="membership-proposal-warning-icon"
+                    className="w-[14px] h-[14px] text-[#B45309] shrink-0 mt-[2px]"
+                    strokeWidth={2.2}
+                    aria-hidden="true"
+                  />
+                  {agreements.proposalStatus === 'saved_pending_approval' && agreements.approvalContext ? (
+                    <span>
+                      <strong className="font-semibold text-[#0D224A]">
+                        {selectedLang === 'EN' ? 'Proposal saved' : 'Propuesta guardada'}
+                      </strong>{' '}
+                      ·{' '}
+                      {selectedLang === 'EN'
+                        ? `Pending approval (${getApproverRoleLabel(agreements.approvalContext.approverRole, true)})`
+                        : `Pendiente de aprobación (${getApproverRoleLabel(agreements.approvalContext.approverRole, false)})`}
+                    </span>
+                  ) : (
+                    <span>
+                      {selectedLang === 'EN'
+                        ? 'Minor or need approval? Save as proposal'
+                        : '¿Menor de edad o requieres aprobación? Guardar como propuesta'}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

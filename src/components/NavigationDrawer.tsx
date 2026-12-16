@@ -25,6 +25,14 @@ import {
 import { translations } from './Translations';
 import { SavedChatSession, ActiveLessonItem } from './SavedChatsModal';
 import { UnifiedAssignment, fetchUnifiedStudentAssignments } from '../services/teacherStudentService';
+import { auth, getCachedServerAuthContext, subscribeServerAuthContext, ServerAuthContext } from '../services/firebaseAuth';
+import {
+  useAdminRoleSim,
+  resolvePassportRole,
+  SIMULATED_ROLES,
+  APPROVED_PASSPORT_ROLE_HEX,
+  type PassportRole,
+} from '../services/adminRoleSimProvider';
 
 export interface NavigationDrawerProps {
   isOpen: boolean;
@@ -48,6 +56,8 @@ export interface NavigationDrawerProps {
   cartCount?: number;
   onLoginClick?: () => void;
   onLogoutClick?: () => void;
+  onRoleSwitch?: (role: PassportRole) => void;
+  onStartOnboardingDemo?: () => void;
 }
 
 export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
@@ -72,6 +82,8 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
   cartCount = 0,
   onLoginClick,
   onLogoutClick,
+  onRoleSwitch,
+  onStartOnboardingDemo,
 }) => {
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [editingTitleText, setEditingTitleText] = useState('');
@@ -83,6 +95,24 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
 
   const [activeLessons, setActiveLessons] = useState<ActiveLessonItem[]>([]);
   const [studentAssignments, setStudentAssignments] = useState<UnifiedAssignment[]>([]);
+  const [serverAuth, setServerAuth] = useState<ServerAuthContext | null>(() => getCachedServerAuthContext());
+  const [activeSimRole, setActiveSimRole] = useAdminRoleSim();
+
+  useEffect(() => {
+    const unsub = subscribeServerAuthContext((ctx) => setServerAuth(ctx));
+    return () => unsub();
+  }, []);
+
+  const isAuthenticatedUser = Boolean(authUser || auth.currentUser);
+  const isVerifiedSuperAdmin = Boolean(
+    isAuthenticatedUser &&
+      serverAuth?.authenticated &&
+      serverAuth.isSuperAdmin &&
+      serverAuth.role === 'SUPER_ADMIN'
+  );
+  const activePassportRole: PassportRole = isAuthenticatedUser
+    ? resolvePassportRole(activeSimRole)
+    : 'student';
 
   const t = translations[selectedLang];
 
@@ -286,141 +316,308 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
         {/* ========================================================= */}
         {navView === 'main' && (
           <div className="flex flex-col h-full overflow-hidden">
-            {/* Menu List */}
+            {/* Menu List — role-specific navigation experience */}
             <div className="overflow-y-auto space-y-0.5 pr-0.5 no-scrollbar">
-              {/* Home */}
-              <button
-                type="button"
-                onClick={() => onSelectTab('home', '')}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'home' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Home className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{selectedLang === 'EN' ? 'Home' : 'Inicio'}</span>
-                </div>
-              </button>
+              {/* TEACHER ROLE NAVIGATION */}
+              {activePassportRole === 'teacher' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('teachers', '#/teachers')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'teachers' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Apple className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Teacher Portal' : 'Portal Docente'}</span>
+                    </div>
+                  </button>
 
-              {/* Citizenship */}
-              <button
-                type="button"
-                onClick={() => onSelectTab('citizenship', '#/citizenship')}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'citizenship' || rightPanelTab === 'civics' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Star className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{selectedLang === 'EN' ? 'Citizenship' : 'Ciudadanía'}</span>
-                </div>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('home', '')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'home' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Home className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Home' : 'Inicio'}</span>
+                    </div>
+                  </button>
 
-              {/* Chat */}
-              <button
-                type="button"
-                onClick={() => onSelectTab('chat', '#/chat')}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'chat' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Bot className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{selectedLang === 'EN' ? 'Chats' : 'Chats'}</span>
-                </div>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('chat', '#/chat')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'chat' || rightPanelTab === 'conversations' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Bot className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Chats' : 'Chats'}</span>
+                    </div>
+                  </button>
 
-              {/* Teachers */}
-              <button
-                type="button"
-                onClick={() => onSelectTab('teachers', '#/teachers')}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'teachers' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Apple className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{selectedLang === 'EN' ? 'Teachers' : 'Docentes'}</span>
-                </div>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('settings', '#/settings')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'settings' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Settings className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Settings' : 'Configuración'}</span>
+                    </div>
+                  </button>
+                </>
+              )}
 
-              {/* My Journey / Profile */}
-              <button
-                type="button"
-                onClick={() => onSelectTab('roadmap', '#/roadmap')}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'roadmap' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <User className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs truncate">
-                    {cleanDeduplicatedName((visitorFullName || userName || (selectedLang === 'EN' ? 'My Journey' : 'Mi Ruta')).replace(/\s*\([a-z0-9\s_-]+\)/gi, ''))}
-                  </span>
-                </div>
-              </button>
+              {/* ADMINISTRATOR ROLE NAVIGATION */}
+              {activePassportRole === 'admin' && (
+                <>
+                  {Boolean(isAuthenticatedUser && serverAuth?.authenticated && serverAuth.isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectTab('admin', '#/admin')}
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                        rightPanelTab === 'admin' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <ShieldCheck className="w-4 h-4 text-slate-500 shrink-0" />
+                        <span className="text-xs">{selectedLang === 'EN' ? 'Administration' : 'Administración'}</span>
+                      </div>
+                    </button>
+                  )}
 
-              {/* Membership */}
-              <button
-                type="button"
-                onClick={() => onSelectTab('membership', '#/membership')}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'membership' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <CircleDollarSign className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{selectedLang === 'EN' ? 'Membership' : 'Membresía'}</span>
-                </div>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('teachers', '#/teachers')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'teachers' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Apple className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Teachers' : 'Docentes'}</span>
+                    </div>
+                  </button>
 
-              {/* Shop */}
-              <button
-                type="button"
-                onClick={() => onSelectTab('shopping', '#/shop')}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'shopping' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <ShoppingCart className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{selectedLang === 'EN' ? 'Shop' : 'Tienda'}</span>
-                </div>
-                {cartCount > 0 && (
-                  <span className="bg-slate-900 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full font-mono">
-                    {cartCount}
-                  </span>
-                )}
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('home', '')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'home' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Home className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Home' : 'Inicio'}</span>
+                    </div>
+                  </button>
 
-              {/* Settings */}
-              <button
-                type="button"
-                onClick={() => onSelectTab('settings', '#/settings')}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                  rightPanelTab === 'settings' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Settings className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="text-xs">{selectedLang === 'EN' ? 'Settings' : 'Configuración'}</span>
-                </div>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('settings', '#/settings')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'settings' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Settings className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Settings' : 'Configuración'}</span>
+                    </div>
+                  </button>
+                </>
+              )}
 
-              {/* Administration (if admin) */}
-              {(authUser || (userEmail && userEmail.includes('@') && !userEmail.includes('learner@usavoyager.com')) || (typeof window !== 'undefined' && localStorage.getItem('voyager_admin_logged_in') === 'true')) && (
-                <button
-                  type="button"
-                  onClick={() => onSelectTab('admin', '#/admin')}
-                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
-                    rightPanelTab === 'admin' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <ShieldCheck className="w-4 h-4 text-slate-500 shrink-0" />
-                    <span className="text-xs">{selectedLang === 'EN' ? 'Administration' : 'Administración'}</span>
+              {/* STUDENT ROLE NAVIGATION (default experience for students, guests, and Owner/Super Admin) */}
+              {activePassportRole === 'student' && (
+                <>
+                  {/* Home */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('home', '')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'home' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Home className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Home' : 'Inicio'}</span>
+                    </div>
+                  </button>
+
+                  {/* Citizenship */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('citizenship', '#/citizenship')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'citizenship' || rightPanelTab === 'civics' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Star className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Citizenship' : 'Ciudadanía'}</span>
+                    </div>
+                  </button>
+
+                  {/* Chat */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('chat', '#/chat')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'chat' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Bot className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Chats' : 'Chats'}</span>
+                    </div>
+                  </button>
+
+                  {/* Teachers */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('teachers', '#/teachers')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'teachers' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Apple className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Teachers' : 'Docentes'}</span>
+                    </div>
+                  </button>
+
+                  {/* My Profile */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('roadmap', '#/roadmap')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'roadmap' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <User className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs truncate">
+                        {selectedLang === 'EN' ? 'My Profile' : 'Mi Perfil'}
+                      </span>
+                    </div>
+                  </button>
+
+                  {/* Membership */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('membership', '#/membership')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'membership' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <CircleDollarSign className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Membership' : 'Membresía'}</span>
+                    </div>
+                  </button>
+
+                  {/* Shop */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('shopping', '#/shop')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'shopping' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ShoppingCart className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Shop' : 'Tienda'}</span>
+                    </div>
+                    {cartCount > 0 && (
+                      <span className="bg-slate-900 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full font-mono">
+                        {cartCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Settings */}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('settings', '#/settings')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                      rightPanelTab === 'settings' ? 'bg-slate-100 text-slate-900 font-bold' : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Settings className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-xs">{selectedLang === 'EN' ? 'Settings' : 'Configuración'}</span>
+                    </div>
+                  </button>
+                </>
+              )}
+
+              {/* Role Switcher (exclusively for server-verified Super Administrator — 3 organizational roles only) */}
+              {isVerifiedSuperAdmin && (
+                <div className="pt-2 mt-1.5 border-t border-slate-100" data-testid="nav-role-switcher">
+                  <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                    {selectedLang === 'EN' ? 'Role' : 'Rol'}
                   </div>
-                </button>
+                  <div className="space-y-0.5">
+                    {(['student', 'teacher', 'admin'] as PassportRole[]).map((roleId) => {
+                      const meta = SIMULATED_ROLES[roleId];
+                      const isActive = activePassportRole === roleId;
+                      return (
+                        <button
+                          key={roleId}
+                          type="button"
+                          data-testid={`nav-role-option-${roleId}`}
+                          onClick={() => {
+                            const switched = setActiveSimRole(roleId);
+                            if (switched) {
+                              onRoleSwitch?.(roleId);
+                              onClose();
+                            }
+                          }}
+                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-slate-100 text-slate-900 font-semibold'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-normal'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              aria-hidden="true"
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: APPROVED_PASSPORT_ROLE_HEX[roleId] }}
+                            />
+                            <span className="text-xs">
+                              {selectedLang === 'EN' ? meta.labelEn : meta.labelEs}
+                            </span>
+                          </div>
+                          {isActive && <Check className="w-3.5 h-3.5 text-slate-700 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {onStartOnboardingDemo && (
+                    <div className="pt-1.5 mt-1.5 border-t border-slate-100">
+                      <button
+                        type="button"
+                        data-testid="nav-demo-onboarding-btn"
+                        onClick={() => {
+                          onStartOnboardingDemo();
+                          onClose();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left text-xs font-normal text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer"
+                      >
+                        <Compass className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <span>{selectedLang === 'EN' ? 'Onboarding Demo' : 'Demo Onboarding'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
 
               {/* Auth section */}

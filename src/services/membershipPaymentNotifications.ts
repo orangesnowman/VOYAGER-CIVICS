@@ -1,5 +1,5 @@
 import { doc, setDoc } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from './firebaseAuth';
+import { auth, db, getAuthHeaders, handleFirestoreError, OperationType } from './firebaseAuth';
 import {
   CustomMembershipPriceBreakdown,
   CustomMembershipSelection,
@@ -422,26 +422,32 @@ Administración y Facturación USA Voyager`,
     });
   }
 
-  // 5. Record receipt on backend `/api/confirm-payment` (non-blocking)
+  // 5. Record receipt on backend `/api/confirm-payment` (authenticated, server-priced)
   let serverReceiptId: string | undefined;
   try {
-    const res = await fetch('/api/confirm-payment', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        paymentIntentId: `pi_demo_${Date.now()}`,
-        customerName: studentName,
-        customerEmail: resolvedEmail,
-        cardLast4: cardLast4 || '4242',
-        cardBrand: cardBrand || 'Visa',
-        amount: bill.amount,
-        description: `${planLabel} — #${bill.invoiceNumber}`,
-        itemTitle: planLabel,
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.receiptId) serverReceiptId = String(data.receiptId);
+    if (auth.currentUser) {
+      const authHeaders = await getAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch('/api/confirm-payment', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          paymentIntentId: `pi_demo_${Date.now()}`,
+          customerName: studentName,
+          customerEmail: resolvedEmail,
+          cardLast4: cardLast4 || '4242',
+          cardBrand: cardBrand || 'Visa',
+          amount: bill.amount,
+          description: `${planLabel} — #${bill.invoiceNumber}`,
+          itemTitle: planLabel,
+          optionType: 'custom_membership',
+          customSelection: selection,
+          idempotencyKey: `bill_${bill.id}`,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.receiptId) serverReceiptId = String(data.receiptId);
+      }
     }
   } catch {
     // non-fatal in offline/demo mode

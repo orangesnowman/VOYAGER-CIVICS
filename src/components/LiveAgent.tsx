@@ -1,17 +1,63 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { SUGGESTIONS, IMMERSION_CURRICULUM } from '../constants';
 import { NycSubwayMap } from './NycSubwayMap';
-import { getAccessToken, auth, googleSignIn, logout, emailSignUp, emailSignIn } from '../services/firebaseAuth';
+import { getAccessToken, auth, googleSignIn, logout, emailSignUp, emailSignIn, fetchServerAuthContext, getCachedServerAuthContext, subscribeServerAuthContext, ServerAuthContext } from '../services/firebaseAuth';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
-import { saveUserProfile, saveOnboardingToFirestore, syncOrMigrateUserOnAuth, saveSavedChatsToFirestore, getSavedChatsFromFirestore, saveNavigationStateToFirestore, getNavigationStateFromFirestore, saveChatHistoryToFirestore, getChatHistoryFromFirestore, getLocalProfileCache, clearLocalProfileCache } from '../services/userProfileService';
+import { saveUserProfile, saveOnboardingToFirestore, syncOrMigrateUserOnAuth, saveSavedChatsToFirestore, getSavedChatsFromFirestore, saveNavigationStateToFirestore, getNavigationStateFromFirestore, saveChatHistoryToFirestore, getChatHistoryFromFirestore, getLocalProfileCache, clearLocalProfileCache, type UserProfileData } from '../services/userProfileService';
+import {
+  buildSafeFirstGreeting,
+  clearAllUserScopedClientStorage,
+  extractVerifiedFirstName,
+  readUidScopedArrayStorage,
+  readUidScopedStorage,
+  resolveVerifiedUserIdentity,
+  sanitizeVerifiedName,
+  writeUidScopedStorage,
+  type VerifiedUserIdentity,
+} from '../services/userIdentityService';
+import {
+  isReturningVoyagerUser,
+  resolveContextDomainForLocation,
+} from '../services/voyagerContextAwareness';
 import { conversationMemory } from '../domain/ConversationMemory';
 import { learningProfile } from '../domain/LearningProfile';
 import { parseAndRenderEmojis } from './VoyagerEmoji';
 import {
   VOYAGER_ASSISTANT_NAVIGATE_EVENT,
   VOYAGER_ASSISTANT_START_LESSON_EVENT,
+  VOYAGER_QUESTIONNAIRE_PROPOSAL_EVENT,
   VoiceAssistantSection,
+  type VoiceWelcomeQuestionnaireProposalPayload,
 } from '../domain/VoyagerVoiceAssistant';
+import {
+  type WelcomeQuestionnaireState,
+  type WelcomeQuestionnaireStep,
+  applyVoyagerProposalToState,
+  buildQuestionnaireLiveContextSummary,
+  buildQuestionnaireProfilePayload,
+  buildQuestionnaireStepPrompt,
+  commitApprovedStepAnswer,
+  createDemoOnboardingState,
+  createInitialQuestionnaireState,
+  formatStudentScheduleSummary,
+  formatWeeklyHoursLabel,
+  getOptionLabel,
+  getOptionsForStep,
+  isMinorAge,
+  isTrackAllowedForAge,
+  matchOptionFromText,
+  parseAgeFromText,
+  parseWeeklyHoursValue,
+  rejectQuestionnaireReview,
+  sanitizePersonalInterests,
+  shouldAutoAssignStudentForAge,
+  shouldStartWelcomeQuestionnaire,
+} from '../domain/WelcomeQuestionnaire';
+import {
+  applyVoiceAvailabilityToLocalStorage,
+  type StudentScheduleWindow,
+} from '../domain/WeeklyTimeManagement';
+import { WelcomeQuestionnaireCard } from './WelcomeQuestionnaireCard';
 
 import { ProgressDashboard } from './ProgressDashboard';
 import { RoadmapPanel } from './RoadmapPanel';
@@ -53,6 +99,13 @@ import {
   VOYAGER_ECOSYSTEM_EVENT,
   VoyagerEcosystemEventDetail,
 } from '../services/voyagerSystemContext';
+import {
+  useAdminRoleSim,
+  AdminRoleSimProvider,
+  resolvePassportRole,
+  resolveRoleExperience,
+  type PassportRole,
+} from '../services/adminRoleSimProvider';
 import { fetchUnifiedStudentAssignments, updateUnifiedAssignmentStatus, UnifiedAssignment, DEMO_ASSIGNMENTS } from '../services/teacherStudentService';
 import { getMasterLessons } from '../data/masterLessonsData';
 import { LessonClassIcon, getLessonIllustrationUrl } from './LessonClassIcon';
@@ -164,8 +217,6 @@ const getModeExplanationText = (mode: ConversationMode, lang: 'EN' | 'ES'): stri
  return "English Immersion Mode. We will speak strictly in English. This is perfect for advanced practice!";
  case 'LIVE_TRANSLATOR':
  return "Translator Mode. Speak in either English or Spanish, and I will translate it instantly for you.";
- case 'LISTEN_ONLY':
- return "Listen Only Mode. I will listen to you and provide helpful tips and corrections in the text chat without speaking.";
  default:
  return "";
  }
@@ -176,13 +227,11 @@ const getModeExplanationText = (mode: ConversationMode, lang: 'EN' | 'ES'): stri
  case 'ADAPTIVE':
  return "Modo Adaptativo. Ajustaré dinámicamente mi idioma, velocidad y apoyo según la fluidez de tus respuestas.";
  case 'BILINGUAL':
- return "Modo Bilingüe. Te responderé primero en español y luego repetiré la respuesta en inglés para ayudarte a aprender.";
+ return "Modo Bilingüe. Combinaremos práctica de inglés americano con explicaciones claras en español para ayudarte a aprender.";
  case 'AMERICAN_ENGLISH':
- return "Modo de Inmersión en Inglés. Hablaremos strictly en inglés. ¡Es perfecto para una práctica avanzada!";
+ return "Modo de Inmersión en Inglés. Hablaremos estrictamente en inglés. ¡Es perfecto para una práctica avanzada!";
  case 'LIVE_TRANSLATOR':
- return "Modo Traductor. Habla en inglés o español, y yo lo traducirá instantáneamente para ti.";
- case 'LISTEN_ONLY':
- return "Modo Escucha. Te escucharé y te daré consejos y correcciones por chat de texto sin interrumpirte hablando.";
+ return "Modo Traductor. Habla en inglés o español, y yo lo traduciré instantáneamente para ti.";
  default:
  return "";
  }
@@ -1605,8 +1654,8 @@ const PRACTICE_SCENARIOS: PracticeScenario[] = [
     category: 'GENERAL',
     nameEn: 'OPEN',
     nameEs: 'OPEN',
-    descEn: 'Free open conversation with Voyager on any topic following core guardrails.',
-    descEs: 'Conversación libre con Voyager sobre cualquier tema respetando las reglas.',
+    descEn: 'Open English conversation with Voyager on appropriate everyday or educational topics.',
+    descEs: 'Conversación abierta en inglés con Voyager sobre temas educativos o cotidianos apropiados.',
     icon: MessageSquare,
   },
   {
@@ -1720,81 +1769,81 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
     return cleanWords.join(' ');
   };
 
-  // User Account & Profile States
+  // Authoritative Auth & Verified Identity State (Single Source of Truth)
+  const [authUser, setAuthUser] = useState<FirebaseUser | null>(() => auth.currentUser);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [profileLoadedForUid, setProfileLoadedForUid] = useState<string | null>(null);
+  const [verifiedProfileDoc, setVerifiedProfileDoc] = useState<UserProfileData | null>(() => {
+    const uid = auth.currentUser?.uid || null;
+    return uid ? getLocalProfileCache(uid) : null;
+  });
+  const activeSessionUidRef = useRef<string | null>(auth.currentUser?.uid || null);
+  const lastGreetedUidRef = useRef<string | null>(null);
+
+  const verifiedIdentity: VerifiedUserIdentity = useMemo(
+    () =>
+      resolveVerifiedUserIdentity({
+        authUser,
+        profile: verifiedProfileDoc,
+        authReady,
+        profileLoadedForUid,
+      }),
+    [authUser, verifiedProfileDoc, authReady, profileLoadedForUid]
+  );
+
+  // Conversational Welcome Questionnaire state (integrated directly into CHARLA)
+  const [welcomeQuestionnaire, setWelcomeQuestionnaire] = useState<WelcomeQuestionnaireState>(() =>
+    createInitialQuestionnaireState(verifiedProfileDoc, false)
+  );
+  const [tempDemoProfile, setTempDemoProfile] = useState<Partial<UserProfileData> | null>(null);
+  const [isSavingWelcomeQuestionnaire, setIsSavingWelcomeQuestionnaire] = useState<boolean>(false);
+  const welcomeQuestionnaireRef = useRef<WelcomeQuestionnaireState>(welcomeQuestionnaire);
+  useEffect(() => {
+    welcomeQuestionnaireRef.current = welcomeQuestionnaire;
+  }, [welcomeQuestionnaire]);
+  const [voyagerSelectedIndicator, setVoyagerSelectedIndicator] = useState<{
+    step: WelcomeQuestionnaireStep;
+    value: string | number | string[] | StudentScheduleWindow[];
+  } | null>(null);
+  const voyagerSelectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // User Account & Profile States (strictly UID-scoped — guests never inherit cached account fields)
   const [userName, setUserName] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('voyager_user_account');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.name && parsed.name !== 'Estudiante' && parsed.name !== 'Learner') {
-          if (parsed.name === 'Invitado Voyager') return 'Invitado';
-          if (parsed.name === 'Guest Voyager') return 'Guest';
-          return cleanDeduplicatedName(parsed.name);
-        }
-      }
-    } catch (e) {}
-    return '';
+    const uid = auth.currentUser?.uid || null;
+    if (!uid) return '';
+    const cached = getLocalProfileCache(uid);
+    return sanitizeVerifiedName(cached?.name) || sanitizeVerifiedName(auth.currentUser?.displayName) || '';
   });
   const [userAge, setUserAge] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('voyager_user_account');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.age) return String(parsed.age);
-      }
-    } catch (e) {}
-    return '';
+    const uid = auth.currentUser?.uid || null;
+    if (!uid) return '';
+    const cached = getLocalProfileCache(uid);
+    return cached?.age ? String(cached.age) : '';
   });
   const [userEmail, setUserEmail] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('voyager_user_account');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.email && parsed.email !== 'learner@usavoyager.com') return parsed.email;
-      }
-    } catch (e) {}
-    return '';
+    const uid = auth.currentUser?.uid || null;
+    if (!uid) return '';
+    const cached = getLocalProfileCache(uid);
+    return cached?.email || auth.currentUser?.email || '';
   });
   const [userCountry, setUserCountry] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('voyager_user_account');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.country && parsed.country !== 'Desconocido' && parsed.country !== 'Unknown') return parsed.country;
-      }
-    } catch (e) {}
-    return '';
+    const uid = auth.currentUser?.uid || null;
+    if (!uid) return '';
+    const cached = getLocalProfileCache(uid);
+    return cached?.country && cached.country !== 'Desconocido' && cached.country !== 'Unknown' ? cached.country : '';
   });
   const [userLastName, setUserLastName] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('voyager_user_account');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.lastName) return cleanDeduplicatedName(parsed.lastName);
-      }
-    } catch (e) {}
-    return '';
+    const uid = auth.currentUser?.uid || null;
+    if (!uid) return '';
+    const cached = getLocalProfileCache(uid);
+    return sanitizeVerifiedName(cached?.lastName) || '';
   });
 
   const visitorFullName = useMemo(() => {
-    let raw = '';
-    if (userName && userName.trim()) {
-      const name = userName.trim();
-      if (name && name !== 'Estudiante' && name !== 'Learner') raw = name;
-    }
-    if (!raw) {
-      try {
-        const saved = localStorage.getItem('voyager_user_account');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed.name && parsed.name !== 'Estudiante' && parsed.name !== 'Learner') {
-            raw = parsed.name.trim();
-          }
-        }
-      } catch (e) {}
-    }
-    return cleanDeduplicatedName(raw);
-  }, [userName]);
+    if (!authUser?.uid) return '';
+    if (verifiedIdentity.fullName) return verifiedIdentity.fullName;
+    return sanitizeVerifiedName(userName) || '';
+  }, [authUser?.uid, verifiedIdentity.fullName, userName]);
 
   // Active guided lesson state running inside chat
   const defaultStarLessonState: ActiveGuidedLessonState = {
@@ -1813,16 +1862,10 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
     startedAt: new Date().toISOString()
   };
 
-  const [activeGuidedLesson, setActiveGuidedLesson] = useState<ActiveGuidedLessonState | null>(() => {
-    try {
-      const saved = localStorage.getItem('voyager_current_guided_lesson');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && parsed.id) return parsed;
-      }
-    } catch (e) {}
-    return null;
-  });
+  // Topic D: Never auto-hydrate a stale previous lesson onto the main landing page on mount.
+  // All prior lesson progress remains preserved in `voyager_lesson_progress_map` and `voyager_active_lessons`,
+  // and is restored immediately when the user explicitly selects or asks to resume a lesson.
+  const [activeGuidedLesson, setActiveGuidedLesson] = useState<ActiveGuidedLessonState | null>(null);
 
   const [isViewingClassDescription, setIsViewingClassDescription] = useState<boolean>(false);
 
@@ -1971,8 +2014,6 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
   setError,
   selectedLang,
   setSelectedLang,
-  isListenOnly,
-  setIsListenOnly,
   isTranslateMode,
   setIsTranslateMode,
   isBilingualMode,
@@ -1997,6 +2038,7 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
   connect,
   disconnect,
   sendText,
+  sendContextUpdate,
   stopPlayback,
   pause,
   resume,
@@ -2017,12 +2059,17 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
          return prev + separator + text;
        });
      }
-   }, { name: visitorFullName || userName, email: userEmail }, {
+   }, { uid: verifiedIdentity.uid, name: verifiedIdentity.fullName, email: verifiedIdentity.email }, {
      activeGuidedLesson,
      isSpeakingOrTtsActive: isTtsSpeaking,
      isUserTyping: inputText.trim().length > 0,
      onAutoPause: handleAutoPause,
      isNonBillableSession,
+     isMicDisabled: welcomeQuestionnaire.active && welcomeQuestionnaire.step === 'name',
+     userAge:
+       welcomeQuestionnaire.answers.ageApproved && welcomeQuestionnaire.answers.age !== null
+         ? String(welcomeQuestionnaire.answers.age)
+         : (userAge || (verifiedProfileDoc?.age ? String(verifiedProfileDoc.age) : undefined)),
    });
 
   useEffect(() => {
@@ -2233,12 +2280,12 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
       selectedLang === 'EN'
         ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
 As USA Voyager, speak directly to the student in your warm, encouraging voice.
-Briefly introduce My Lessons (where they can filter lessons by All, Teacher, Voyager, or Student and click any row to practice right away) and warmly offer to create a custom lesson tailored to any topic or goal by voice (using \`create_custom_lesson\`).
+Briefly introduce My Lessons (where they can filter lessons by All, Teacher, Voyager, or Student and click any row to practice right away) and warmly offer to create a custom lesson tailored to an appropriate educational topic or English goal by voice (using \`create_custom_lesson\`).
 Keep your opening offer concise (2-3 sentences) and end by asking which lesson or topic they would like to practice today.
 MANDATORY: Speak aloud in your official Voyager voice only.`
         : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
 Como USA Voyager, habla directamente al estudiante con tu voz oficial cálida y motivadora en español.
-Presenta brevemente Mis Lecciones (donde puede filtrar sus lecciones por Todas, Profe, Voyager o Estudiante y hacer clic en cualquier fila para practicar de inmediato) y ofrécete amablemente a crearle una lección personalizada por voz sobre cualquier tema o meta específica (usando \`create_custom_lesson\`).
+Presenta brevemente Mis Lecciones (donde puede filtrar sus lecciones por Todas, Profe, Voyager o Estudiante y hacer clic en cualquier fila para practicar de inmediato) y ofrécete amablemente a crearle una lección personalizada por voz sobre un tema educativo apropiado o meta de inglés específica (usando \`create_custom_lesson\`).
 Mantén tu ofrecimiento claro y conciso (2-3 oraciones) y termina preguntando qué lección o tema le gustaría practicar hoy.
 MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
 
@@ -2397,7 +2444,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
 
     if (scenarioId === 'open') {
       setIsNonBillableSession(false);
-      const openPrompt = `[INSTRUCCIÓN DE SISTEMA: Modo "OPEN" (Conversación Abierta - Modo Adaptativo) activado. Conversa libremente con el usuario sobre cualquier tema general que proponga en Modo Adaptativo, manteniendo tu rol como guía y tutor VOYAGER y adaptando el idioma, velocidad y apoyo según la fluidez del usuario.]`;
+      const openPrompt = `[INSTRUCCIÓN DE SISTEMA: Modo "OPEN" (Conversación Abierta - Modo Adaptativo) activado. Conversa con el usuario sobre temas cotidianos o educativos apropiados en Modo Adaptativo, manteniendo tu rol como guía y tutor VOYAGER y adaptando el idioma, velocidad y apoyo según la fluidez del usuario. Cumple estrictamente la Enmienda 1.10 (neutralidad educativa y salvaguardas de contenido no anulables): si surge un tema inapropiado o prohibido, redirige con respeto y sin juzgar hacia la práctica de inglés.]`;
       if (isConnected) {
         sendText(openPrompt);
       } else {
@@ -2564,8 +2611,8 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
        return Compass;
      case 'LIVE_TRANSLATOR':
        return Languages;
-     case 'LISTEN_ONLY':
-       return Headphones;
+     case 'ENGLISH_ASSESSMENT':
+       return Compass;
      case 'SPANISH':
      default:
        return EspIcon;
@@ -2776,61 +2823,88 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     try {
       const result = await googleSignIn();
       if (result?.user) {
-        setAuthUser(result.user);
-        const directPhoto = result?.user?.photoURL || '';
-        if (directPhoto) {
-          setAdminPhotoUrl(directPhoto);
-          setAdminImgError(false);
-          try {
-            localStorage.setItem('voyager_admin_photo_url', directPhoto);
-          } catch (e) {}
+        const uid = result.user.uid;
+        // Disconnect any prior Guest or different-account WebSocket immediately so sessions never mix
+        if (activeSessionUidRef.current !== uid) {
+          if (isConnected) {
+            try { disconnect(); } catch {}
+          }
+          clearAllUserScopedClientStorage();
+          conversationMemory.resetForAccountBoundary(uid);
+          learningProfile.resetForAccountBoundary(uid);
+          setChatMessages([]);
+          setSavedChats([]);
+          setActiveGuidedLesson(null);
+          activeSessionUidRef.current = uid;
+          hasSpokenPageWelcomeRef.current = false;
+          lastGreetedUidRef.current = null;
         }
 
-        const synced = await syncOrMigrateUserOnAuth(result.user);
-        const rawEmail = (synced?.email || result?.user?.email || '').toLowerCase().trim();
-        const isAdminUser = rawEmail === 'theorangesnowman@gmail.com';
-        const finalEmail = isAdminUser ? 'theorangesnowman@gmail.com' : rawEmail;
-        const finalName = isAdminUser ? 'Federico Sandoval (Admin)' : (synced?.name || result?.user?.displayName || 'Google Learner');
+        setAuthUser(result.user);
+        setAuthReady(true);
+        setProfileLoadedForUid(null);
 
-        const photoURL = result?.user?.photoURL || synced?.photoURL || synced?.avatarUrl || directPhoto || '';
+        const verifiedCtx = await fetchServerAuthContext(result.user, true);
+        const synced = await syncOrMigrateUserOnAuth(result.user);
+        setVerifiedProfileDoc(synced);
+        setProfileLoadedForUid(uid);
+
+        const resolved = resolveVerifiedUserIdentity({
+          authUser: result.user,
+          profile: synced,
+          authReady: true,
+          profileLoadedForUid: uid,
+        });
+
+        const finalEmail = verifiedCtx?.email || resolved.email || (result.user.email || '').toLowerCase().trim();
+        const finalName = resolved.fullName || '';
+        const photoURL = resolved.photoURL || '';
 
         setUserName(finalName);
+        setUserLastName(resolved.lastName || '');
         setUserEmail(finalEmail);
         if (photoURL) {
           setAdminPhotoUrl(photoURL);
           setAdminImgError(false);
-          try {
-            localStorage.setItem('voyager_admin_photo_url', photoURL);
-          } catch (e) {}
         }
 
+        const needsWelcomeQuestionnaire = shouldStartWelcomeQuestionnaire(synced);
         try {
-          const mergedProfile = {
+          const mergedProfile: Partial<UserProfileData> = {
             ...synced,
-            name: finalName,
+            uid,
+            ...(finalName ? { name: finalName } : {}),
+            ...(resolved.firstName ? { firstName: resolved.firstName } : {}),
+            ...(resolved.lastName ? { lastName: resolved.lastName } : {}),
             email: finalEmail,
-            role: isAdminUser ? 'ADMIN' : (synced.role || 'STUDENT'),
-            isAdmin: isAdminUser,
-            adminId: isAdminUser ? 'ADMIN-VOYAGER-001' : undefined,
-            provider: 'google',
-            photoURL: photoURL,
+            provider: 'Google',
+            photoURL,
             avatarUrl: photoURL,
-            onboardingCompleted: true,
+            onboardingCompleted: needsWelcomeQuestionnaire ? false : (synced.onboardingCompleted ?? true),
+            ...(needsWelcomeQuestionnaire ? { welcomeQuestionnaireCompleted: false } : {}),
             loginTime: new Date().toISOString()
           };
-          saveUserProfile(result.user.uid, mergedProfile);
-          localStorage.setItem('voyager_user_account', JSON.stringify(mergedProfile));
+          await saveUserProfile(uid, mergedProfile);
+          setVerifiedProfileDoc((prev) => ({ ...(prev || {}), ...mergedProfile } as UserProfileData));
           window.dispatchEvent(new Event('voyager_profile_updated'));
         } catch (e) {}
 
+        AdminRoleSimProvider.resetToDefault();
         setAuthModalMode(null);
         setOnboardingStep(0);
-        setRightPanelTab('roadmap');
+        if (needsWelcomeQuestionnaire) {
+          setWelcomeQuestionnaire(createInitialQuestionnaireState(synced, true));
+          setRightPanelTab('chat');
+        } else {
+          setWelcomeQuestionnaire((prev) => (prev.active ? { ...prev, active: false } : prev));
+          setRightPanelTab('roadmap');
+          setRoadmapSubTab('welcome');
+        }
         setHasInteracted(true);
         setAuthNotification(
-          isAdminUser
-            ? (selectedLang === 'EN' ? `Google Admin Session Activated! Welcome, Federico Sandoval!` : `¡Sesión de Admin con Google Activada! ¡Bienvenido, Federico Sandoval!`)
-            : (selectedLang === 'EN' ? `Logged in with Google as ${finalName}!` : `¡Sesión iniciada con Google como ${finalName}!`)
+          resolved.firstName
+            ? (selectedLang === 'EN' ? `Welcome, ${resolved.firstName}!` : `¡Bienvenido, ${resolved.firstName}!`)
+            : (selectedLang === 'EN' ? 'Signed in with Google successfully!' : '¡Sesión iniciada con Google!')
         );
         setTimeout(() => {
           setAuthNotification(null);
@@ -2843,85 +2917,102 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     }
   };
   const handlePerformEmailAuth = async (isRegisterVal: boolean, nameVal: string, emailVal: string, passVal: string) => {
-    if (!emailVal) return;
-    const normEmail = emailVal.trim().toLowerCase();
-    const isAdminTarget = normEmail === 'theorangesnowman@gmail.com' || normEmail === 'theorangesnowman';
+    if (!emailVal || !passVal) return;
 
-    const isAdminUser = isAdminTarget && passVal === 'Lucas26!';
+    const finalEmail = emailVal.includes('@') ? emailVal.trim() : emailVal.trim().toLowerCase().replace(/[^a-z0-9]/g, "") + "@usavoyager.com";
+    const sanitizedInputName = sanitizeVerifiedName(nameVal) || '';
 
-    if (!isRegisterVal && isAdminTarget && passVal !== 'Lucas26!') {
+    let authedUser: FirebaseUser;
+    try {
+      if (isRegisterVal) {
+        authedUser = await emailSignUp(finalEmail, passVal, sanitizedInputName);
+      } else {
+        authedUser = await emailSignIn(finalEmail, passVal);
+      }
+    } catch (authErr: any) {
+      console.warn('Firebase Auth email operation error:', authErr?.code || authErr?.message || 'auth_failed');
       setAuthNotification(
-        selectedLang === 'EN' 
-          ? 'Incorrect password. Only Federico Sandoval (Lucas26!) has Admin access.' 
-          : 'Contraseña incorrecta. Solo Federico Sandoval (Lucas26!) tiene acceso de Administrador.'
+        selectedLang === 'EN'
+          ? 'Invalid email or password. Please verify your credentials and try again.'
+          : 'Correo o contraseña incorrectos. Verifica tus credenciales e intenta de nuevo.'
       );
       return;
     }
 
-    const finalEmail = emailVal.includes('@') ? emailVal.trim() : emailVal.trim().toLowerCase().replace(/[^a-z0-9]/g, "") + "@usavoyager.com";
-    const finalName = isAdminUser 
-      ? 'Federico Sandoval (Admin)' 
-      : (nameVal.trim() || userName || (selectedLang === 'EN' ? 'Learner' : 'Estudiante'));
-
-    const existingPhoto = auth.currentUser?.photoURL 
-      || localStorage.getItem('voyager_admin_photo_url') 
-      || '';
-
-    try {
-      if (isRegisterVal) {
-        await emailSignUp(finalEmail, passVal, finalName);
-      } else {
-        await emailSignIn(finalEmail, passVal);
+    const uid = authedUser.uid;
+    if (activeSessionUidRef.current !== uid) {
+      if (isConnected) {
+        try { disconnect(); } catch {}
       }
-    } catch (authErr: any) {
-      console.warn('Firebase Auth email operation error:', authErr);
-      const rawErrorMsg = authErr?.code ? `${authErr.code}: ${authErr.message}` : (authErr?.message || String(authErr));
-      setAuthNotification(rawErrorMsg);
-      return;
+      clearAllUserScopedClientStorage();
+      conversationMemory.resetForAccountBoundary(uid);
+      learningProfile.resetForAccountBoundary(uid);
+      setChatMessages([]);
+      setSavedChats([]);
+      setActiveGuidedLesson(null);
+      activeSessionUidRef.current = uid;
+      hasSpokenPageWelcomeRef.current = false;
+      lastGreetedUidRef.current = null;
     }
 
-    setUserName(finalName);
-    setUserEmail(finalEmail);
-    if (existingPhoto) {
-      setAdminPhotoUrl(existingPhoto);
+    setAuthUser(authedUser);
+    setAuthReady(true);
+    setProfileLoadedForUid(null);
+
+    await fetchServerAuthContext(authedUser, true);
+    const synced = await syncOrMigrateUserOnAuth(authedUser);
+    const preferredSeedName = sanitizeVerifiedName(synced?.name) || sanitizeVerifiedName(authedUser.displayName) || sanitizedInputName;
+    const needsWelcomeQuestionnaire = isRegisterVal || shouldStartWelcomeQuestionnaire(synced);
+    const updatedProfile = await saveUserProfile(uid, {
+      ...synced,
+      uid,
+      ...(preferredSeedName ? { name: preferredSeedName } : {}),
+      email: authedUser.email || finalEmail,
+      provider: 'Email',
+      photoURL: authedUser.photoURL || synced?.photoURL || '',
+      avatarUrl: authedUser.photoURL || synced?.avatarUrl || '',
+      isRegister: isRegisterVal,
+      onboardingCompleted: needsWelcomeQuestionnaire ? false : (synced?.onboardingCompleted ?? true),
+      ...(needsWelcomeQuestionnaire ? { welcomeQuestionnaireCompleted: false } : {}),
+      loginTime: new Date().toISOString()
+    });
+    setVerifiedProfileDoc(updatedProfile);
+    setProfileLoadedForUid(uid);
+
+    const resolved = resolveVerifiedUserIdentity({
+      authUser: authedUser,
+      profile: updatedProfile,
+      authReady: true,
+      profileLoadedForUid: uid,
+    });
+
+    setUserName(resolved.fullName || '');
+    setUserLastName(resolved.lastName || '');
+    setUserEmail(resolved.email || authedUser.email || finalEmail);
+    if (resolved.photoURL) {
+      setAdminPhotoUrl(resolved.photoURL);
       setAdminImgError(false);
     }
-    try {
-      const existingCache = getLocalProfileCache() || {};
-      const updatedProfile = {
-        ...existingCache,
-        name: finalName,
-        email: finalEmail,
-        password: passVal,
-        role: isAdminUser ? 'ADMIN' : 'LEARNER',
-        isAdmin: isAdminUser,
-        adminId: isAdminUser ? 'ADMIN-VOYAGER-001' : undefined,
-        provider: 'email',
-        photoURL: existingPhoto || existingCache?.photoURL || undefined,
-        avatarUrl: existingPhoto || existingCache?.avatarUrl || undefined,
-        isRegister: isRegisterVal,
-        onboardingCompleted: true,
-        loginTime: new Date().toISOString()
-      };
-      saveUserProfile(auth.currentUser?.uid || '', updatedProfile);
-      localStorage.setItem('voyager_user_account', JSON.stringify(updatedProfile));
-      if (existingPhoto) {
-        localStorage.setItem('voyager_admin_photo_url', existingPhoto);
-      }
-      window.dispatchEvent(new Event('voyager_profile_updated'));
-    } catch (e) {}
+    window.dispatchEvent(new Event('voyager_profile_updated'));
 
+    AdminRoleSimProvider.resetToDefault();
     setAuthModalMode(null);
     setOnboardingStep(0);
-    setRightPanelTab('roadmap');
+    if (needsWelcomeQuestionnaire) {
+      setWelcomeQuestionnaire(createInitialQuestionnaireState(updatedProfile, true));
+      setRightPanelTab('chat');
+    } else {
+      setWelcomeQuestionnaire((prev) => (prev.active ? { ...prev, active: false } : prev));
+      setRightPanelTab('roadmap');
+    }
     setHasInteracted(true);
-    const msg = isAdminUser
-      ? (selectedLang === 'EN' ? `Administrative Session Activated! Welcome, Federico Sandoval!` : `¡Sesión Administrativa Activada! Bienvenido, Federico Sandoval!`)
-      : isRegisterVal
-      ? (selectedLang === 'EN' 
-          ? `Account created! Verification email sent to ${finalEmail}. (Check inbox or Spam folder).` 
+    const msg = isRegisterVal
+      ? (selectedLang === 'EN'
+          ? `Account created! Verification email sent to ${finalEmail}. (Check inbox or Spam folder).`
           : `¡Cuenta creada! Se envió un correo de verificación a ${finalEmail}. (Revisa tu bandeja de entrada o Spam).`)
-      : (selectedLang === 'EN' ? `Welcome back, ${finalName}!` : `¡Bienvenido de nuevo, ${finalName}!`);
+      : resolved.firstName
+      ? (selectedLang === 'EN' ? `Welcome back, ${resolved.firstName}!` : `¡Bienvenido de nuevo, ${resolved.firstName}!`)
+      : (selectedLang === 'EN' ? 'Welcome back!' : '¡Bienvenido de nuevo!');
     setAuthNotification(msg);
     setTimeout(() => {
       setAuthNotification(null);
@@ -2962,15 +3053,12 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
   }, [visitorFullName, userName, userEmail]);
 
   const [savedChats, setSavedChats] = useState<SavedChatSession[]>(() => {
-    try {
-      const saved = localStorage.getItem('voyager_saved_chats');
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return [];
+    return readUidScopedArrayStorage<SavedChatSession>('voyager_saved_chats', auth.currentUser?.uid);
   });
 
   const uniqueDeliberateChatsCount = useMemo(() => {
-    const deliberate = savedChats.filter(c => c.isDeliberatelySaved !== false);
+    const safeChats = Array.isArray(savedChats) ? savedChats : [];
+    const deliberate = safeChats.filter(c => c.isDeliberatelySaved !== false);
     const titles = new Set<string>();
     deliberate.forEach(c => {
       const key = (c.lessonId || (c.title || '').trim().toLowerCase()).replace(/\.+$/, '');
@@ -3204,18 +3292,13 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     });
   }, [selectedLang, setChatMessages, persistPerLessonProgress, isConnected, sendText]);
 
-  const [authUser, setAuthUser] = useState<FirebaseUser | null>(() => auth.currentUser);
-
   const [adminPhotoUrl, setAdminPhotoUrl] = useState<string>(() => {
     try {
+      const uid = auth.currentUser?.uid || null;
+      if (!uid) return '';
       if (auth.currentUser?.photoURL) return auth.currentUser.photoURL;
-      const saved = localStorage.getItem('voyager_user_account');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed?.photoURL || parsed?.avatarUrl) return parsed.photoURL || parsed.avatarUrl;
-      }
-      const adminSaved = localStorage.getItem('voyager_admin_photo_url');
-      if (adminSaved) return adminSaved;
+      const scoped = getLocalProfileCache(uid);
+      if (scoped?.photoURL || scoped?.avatarUrl) return scoped.photoURL || scoped.avatarUrl || '';
     } catch (e) {}
     return '';
   });
@@ -3270,40 +3353,44 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     };
   }, [authUser?.uid, authUser?.email, userEmail, isConversationalMenuOpen]);
 
+  const [serverAuth, setServerAuth] = useState<ServerAuthContext | null>(() => getCachedServerAuthContext());
+
+  useEffect(() => {
+    const unsub = subscribeServerAuthContext((ctx) => {
+      setServerAuth(ctx);
+    });
+    return () => unsub();
+  }, []);
+
+  const [activeSimRole] = useAdminRoleSim();
+
   const isLoggedIn = useMemo(() => {
     return Boolean(authUser || auth.currentUser);
   }, [authUser]);
 
   const isCurrentUserAdmin = useMemo(() => {
     if (!isLoggedIn) return false;
-    const rawEmail = (authUser?.email || userEmail || '').toLowerCase().trim();
-    if (rawEmail === 'theorangesnowman@gmail.com' || rawEmail.startsWith('theorangesnowman')) {
-      return true;
-    }
-    const rawName = (userName || '').toLowerCase().trim();
-    if (rawName.includes('federico') || rawName.includes('admin')) {
-      return true;
-    }
-    try {
-      const saved = localStorage.getItem('voyager_user_account');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        const savedEmail = (parsed?.email || '').toLowerCase().trim();
-        if (parsed?.isAdmin || parsed?.role === 'ADMIN' || savedEmail === 'theorangesnowman@gmail.com' || savedEmail.startsWith('theorangesnowman')) {
-          return true;
-        }
-      }
-    } catch (e) {}
-    return false;
-  }, [isLoggedIn, authUser, userEmail, userName]);
+    return Boolean(serverAuth?.authenticated && serverAuth.isAdmin);
+  }, [isLoggedIn, serverAuth]);
+
+  // Passport color & role experience are exclusively bound to organizational role
+  // (Student=Blue, Teacher=Burgundy, Administrator=Forest Green), completely independent of membership plans.
+  // Federico (Owner & Super Administrator) defaults to 'student' (Blue passport).
+  const activePassportRole: PassportRole = useMemo(() => {
+    if (!isLoggedIn) return 'student';
+    return resolvePassportRole(activeSimRole);
+  }, [isLoggedIn, activeSimRole]);
 
   const handleProfilePictureClick = () => {
     if (!isLoggedIn) {
       handleGoogleLogin();
       return;
     }
-    if (isCurrentUserAdmin) {
+    if (activePassportRole === 'admin' && isCurrentUserAdmin) {
+      setAdminViewMode('admin');
       setRightPanelTab('admin');
+    } else if (activePassportRole === 'teacher') {
+      setRightPanelTab('teachers');
     } else {
       setRightPanelTab('roadmap');
       setRoadmapSubTab('welcome');
@@ -3329,14 +3416,23 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     try {
       await logout();
     } catch (e) {}
+    activeSessionUidRef.current = null;
+    lastGreetedUidRef.current = null;
+    hasSpokenPageWelcomeRef.current = false;
+    setTempDemoProfile(null);
     setAuthUser(null);
-    setUserName(selectedLang === 'EN' ? 'Learner' : 'Estudiante');
+    setVerifiedProfileDoc(null);
+    setProfileLoadedForUid(null);
+    setUserName('');
     setUserEmail('');
     setUserLastName('');
     setUserCountry('');
     setUserAge('');
     setUserPassword('');
     setAdminPhotoUrl('');
+    setChatMessages([]);
+    setSavedChats([]);
+    setActiveGuidedLesson(null);
     setSelectedGoal(null);
     setSelectedLevel(null);
     setSelectedProfSubGoal(null);
@@ -3352,24 +3448,22 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     setChosenStartMode(null);
     setExplanationCountdown(null);
     setShowReviewScreen(false);
+    conversationMemory.resetForAccountBoundary(null);
+    learningProfile.resetForAccountBoundary(null);
     clearLocalProfileCache();
-    try {
-      localStorage.removeItem('voyager_user_account');
-      localStorage.removeItem('voyager_admin_photo_url');
-      localStorage.removeItem('voyager_admin_logged_in');
-      localStorage.removeItem('voyager_onboarding_completed');
-      localStorage.removeItem('voyager_temp_active_session');
-    } catch (e) {}
+    AdminRoleSimProvider.resetToDefault();
     setAuthNotification(selectedLang === 'EN' ? 'Session closed successfully.' : '¡Sesión cerrada con éxito!');
     setTimeout(() => setAuthNotification(null), 3500);
     window.dispatchEvent(new Event('voyager_profile_updated'));
     setRightPanelTab('home');
     window.location.hash = '';
-  }, [isConnected, disconnect, selectedLang]);
+  }, [isConnected, disconnect, selectedLang, setChatMessages]);
 
   const dynamicPassportName = useMemo(() => {
     if (rightPanelTab === 'admin') {
-      return 'FEDERICO SANDOVAL';
+      return verifiedIdentity.fullName
+        ? verifiedIdentity.fullName.toUpperCase()
+        : (selectedLang === 'EN' ? 'ADMINISTRATOR' : 'ADMINISTRADOR');
     }
     if (rightPanelTab === 'teachers') {
       return selectedLang === 'EN' ? 'MASTERS' : 'DOCENTES';
@@ -3410,54 +3504,23 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     if (activeScenarioId === 'vida_diaria' || activeScenarioId === 'daily_life') {
       return 'GUÍA';
     }
-    if (authUser?.displayName && authUser.displayName.trim()) {
-      return authUser.displayName.trim().toUpperCase();
-    }
-    if (auth.currentUser?.displayName && auth.currentUser.displayName.trim()) {
-      return auth.currentUser.displayName.trim().toUpperCase();
-    }
-    if (visitorFullName && visitorFullName.trim()) {
-      return visitorFullName.trim().toUpperCase();
-    }
-    if (userName && userName.trim() && userName !== 'Estudiante' && userName !== 'Learner') {
-      return userName.trim().toUpperCase();
+    if (verifiedIdentity.fullName) {
+      return verifiedIdentity.fullName.toUpperCase();
     }
     return 'VOYAGER USA';
-  }, [rightPanelTab, activeScenarioId, authUser, visitorFullName, userName, selectedLang]);
+  }, [rightPanelTab, activeScenarioId, verifiedIdentity.fullName, selectedLang]);
 
   const dynamicPassportTitle = useMemo(() => {
     if (rightPanelTab === 'admin') {
-      return 'ADMINISTRADOR';
+      return selectedLang === 'EN' ? 'ADMINISTRATOR' : 'ADMINISTRADOR';
     }
     if (rightPanelTab === 'teachers') {
+      if (activePassportRole === 'teacher') {
+        return selectedLang === 'EN' ? 'TEACHER' : 'DOCENTE';
+      }
       return selectedLang === 'EN' ? 'TEACHERS' : 'DOCENTES';
     }
     if (rightPanelTab === 'roadmap' || rightPanelTab === 'welcome' || rightPanelTab === 'profile') {
-      let firstName = '';
-      if (authUser?.displayName && authUser.displayName.trim()) {
-        firstName = authUser.displayName.trim().split(' ')[0];
-      } else if (auth.currentUser?.displayName && auth.currentUser.displayName.trim()) {
-        firstName = auth.currentUser.displayName.trim().split(' ')[0];
-      } else if (visitorFullName && visitorFullName.trim()) {
-        firstName = visitorFullName.trim().split(' ')[0];
-      } else if (userName && userName.trim() && userName !== 'Estudiante' && userName !== 'Learner') {
-        firstName = userName.trim().split(' ')[0];
-      } else {
-        try {
-          const saved = localStorage.getItem('voyager_user_account');
-          if (saved) {
-            const parsed = JSON.parse(saved);
-            if (parsed.firstName && parsed.firstName.trim()) {
-              firstName = parsed.firstName.trim().replace(/\(Admin\)/gi, '').split(/\s+/)[0];
-            } else if (parsed.name && parsed.name.trim() && parsed.name !== 'Estudiante' && parsed.name !== 'Learner') {
-              firstName = parsed.name.trim().replace(/\(Admin\)/gi, '').split(/\s+/)[0];
-            }
-          }
-        } catch (e) {}
-      }
-      if (firstName) {
-        return firstName.toUpperCase();
-      }
       return selectedLang === 'EN' ? 'MY PROFILE' : 'MI PERFIL';
     }
     if (rightPanelTab === 'certificates') {
@@ -3497,70 +3560,39 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       return 'VIDA DIARIA';
     }
     return 'CHARLAS';
-  }, [rightPanelTab, activeScenarioId, selectedLang, authUser, visitorFullName, userName]);
+  }, [rightPanelTab, activeScenarioId, selectedLang, activePassportRole, authUser, visitorFullName, userName]);
 
   const dynamicStudentFullName = useMemo(() => {
-    let first = '';
-    let last = '';
-
-    try {
-      const saved = localStorage.getItem('voyager_user_account');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.firstName && parsed.firstName.trim()) {
-          first = parsed.firstName.replace(/\(Admin\)/gi, '').trim();
-        }
-        if (parsed.lastName && parsed.lastName.trim()) {
-          last = parsed.lastName.replace(/\(Admin\)/gi, '').trim();
-        }
-        if (!first && parsed.name && parsed.name.trim() && parsed.name !== 'Estudiante' && parsed.name !== 'Learner') {
-          const parts = parsed.name.replace(/\(Admin\)/gi, '').trim().split(/\s+/);
-          first = parts[0] || '';
-          if (parts.length > 1) last = parts.slice(1).join(' ');
-        }
-      }
-    } catch (e) {}
-
-    if (!first) {
-      const displayName = authUser?.displayName || auth.currentUser?.displayName || visitorFullName || (userName !== 'Estudiante' && userName !== 'Learner' ? userName : '');
-      if (displayName && displayName.trim()) {
-        const parts = displayName.replace(/\(Admin\)/gi, '').trim().split(/\s+/);
-        first = parts[0] || '';
-        if (parts.length > 1) last = parts.slice(1).join(' ');
-      }
+    if (!authUser?.uid) return '';
+    if (verifiedIdentity.fullName) {
+      return verifiedIdentity.fullName.toUpperCase();
     }
-
-    if (!first) first = 'FEDERICO';
-    if (!last) last = 'SANDOVAL';
-
-    if (first && last && first.toLowerCase().endsWith(last.toLowerCase())) {
-      first = first.slice(0, first.toLowerCase().lastIndexOf(last.toLowerCase())).trim();
-    }
-
-    const full = `${first} ${last}`.trim().replace(/\s+/g, ' ');
-    return full.toUpperCase();
-  }, [authUser, visitorFullName, userName, profileUpdateTrigger]);
+    const scoped = getLocalProfileCache(authUser.uid);
+    const cachedFull = sanitizeVerifiedName(
+      scoped?.firstName && scoped?.lastName
+        ? `${scoped.firstName} ${scoped.lastName}`
+        : (scoped?.name || scoped?.firstName)
+    );
+    return cachedFull ? cachedFull.toUpperCase() : '';
+  }, [authUser?.uid, verifiedIdentity.fullName, profileUpdateTrigger]);
 
   const triggerHeaderOralReport = () => {
     setHasInteracted(true);
-    let studentName = dynamicStudentFullName || 'Federico Sandoval';
+    let studentName = verifiedIdentity.fullName || (selectedLang === 'EN' ? 'Student' : 'Estudiante');
     let level = 'Intermedio';
     let studyHours = '5 hr/wk';
     let goal = 'Travel & Daily Conversation';
     let interests = 'Viajes, tecnología, música';
 
-    try {
-      const saved = localStorage.getItem('voyager_user_account');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.englishLevel || parsed.cefrLevel || parsed.levelEstimate) {
-          level = parsed.englishLevel || parsed.cefrLevel || parsed.levelEstimate;
-        }
-        if (parsed.timePerWeek) studyHours = parsed.timePerWeek;
-        if (parsed.learningGoal || parsed.goal) goal = parsed.learningGoal || parsed.goal;
-        if (parsed.interests) interests = parsed.interests;
+    const scoped = authUser?.uid ? getLocalProfileCache(authUser.uid) : null;
+    if (scoped) {
+      if (scoped.englishLevel || scoped.cefrLevel || scoped.levelEstimate) {
+        level = scoped.englishLevel || scoped.cefrLevel || scoped.levelEstimate || level;
       }
-    } catch (e) {}
+      if (scoped.timePerWeek) studyHours = scoped.timePerWeek;
+      if (scoped.learningGoal || scoped.goal) goal = scoped.learningGoal || scoped.goal || goal;
+      if (scoped.interests) interests = scoped.interests;
+    }
 
     const storedAcc = getStoredStudentAccount();
     const livePlanSpec = getMembershipPlanSpec(storedAcc?.plan);
@@ -3701,29 +3733,19 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
   useEffect(() => {
     const syncPhoto = () => {
       try {
-        if (!auth.currentUser) {
+        const currentUid = auth.currentUser?.uid || null;
+        if (!currentUid) {
           setAdminPhotoUrl('');
-          localStorage.removeItem('voyager_admin_photo_url');
           return;
         }
         if (auth.currentUser?.photoURL) {
           setAdminPhotoUrl(auth.currentUser.photoURL);
           setAdminImgError(false);
-          localStorage.setItem('voyager_admin_photo_url', auth.currentUser.photoURL);
           return;
         }
-        const saved = localStorage.getItem('voyager_user_account');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed.photoURL || parsed.avatarUrl) {
-            setAdminPhotoUrl(parsed.photoURL || parsed.avatarUrl);
-            setAdminImgError(false);
-            return;
-          }
-        }
-        const adminSaved = localStorage.getItem('voyager_admin_photo_url');
-        if (adminSaved) {
-          setAdminPhotoUrl(adminSaved);
+        const scoped = getLocalProfileCache(currentUid);
+        if (scoped?.photoURL || scoped?.avatarUrl) {
+          setAdminPhotoUrl(scoped.photoURL || scoped.avatarUrl || '');
           setAdminImgError(false);
         }
       } catch (e) {}
@@ -3731,82 +3753,95 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
     syncPhoto();
 
     const unsubAuth = onAuthStateChanged(auth, async (u) => {
+      const nextUid = u?.uid || null;
+      const prevUid = activeSessionUidRef.current;
+
+      // Account boundary transition (guest -> user, user -> guest/expired, or User A -> User B):
+      // Disconnect any active WebSocket and isolate all client-side state before loading the next account.
+      if (prevUid !== nextUid) {
+        if (isConnectedRef.current) {
+          try { disconnect(); } catch {}
+        }
+        hasSpokenPageWelcomeRef.current = false;
+        lastGreetedUidRef.current = null;
+        activeSessionUidRef.current = nextUid;
+        conversationMemory.resetForAccountBoundary(nextUid);
+        learningProfile.resetForAccountBoundary(nextUid);
+        if (prevUid !== null || nextUid === null) {
+          clearAllUserScopedClientStorage();
+        }
+        setChatMessages([]);
+        setSavedChats([]);
+        setActiveGuidedLesson(null);
+      }
+
       setAuthUser(u);
+      setAuthReady(true);
+
       if (u) {
         setOnboardingStep(0);
+        setProfileLoadedForUid(null);
         if (u?.photoURL) {
           setAdminPhotoUrl(u.photoURL);
           setAdminImgError(false);
-          try {
-            localStorage.setItem('voyager_admin_photo_url', u.photoURL);
-          } catch (e) {}
         }
-        const rawEmail = (u.email || '').toLowerCase().trim();
-        const isUserAdmin = rawEmail === 'theorangesnowman@gmail.com' || rawEmail.startsWith('theorangesnowman');
-        if (isUserAdmin) {
-          setUserName('Federico Sandoval (Admin)');
-          setUserEmail('theorangesnowman@gmail.com');
-        } else if (u.displayName) {
-          setUserName(u.displayName);
-        }
+        await fetchServerAuthContext(u);
         if (u.email) {
-          setUserEmail(isUserAdmin ? 'theorangesnowman@gmail.com' : u.email);
+          setUserEmail(u.email);
         }
         try {
           const syncedProfile = await syncOrMigrateUserOnAuth(u);
-          const effectiveName = isUserAdmin ? 'Federico Sandoval (Admin)' : (syncedProfile.name || u.displayName || 'Learner');
-          const effectiveEmail = isUserAdmin ? 'theorangesnowman@gmail.com' : (syncedProfile.email || u.email || '');
-          setUserName(effectiveName);
-          setUserEmail(effectiveEmail);
-          const effectivePhoto = syncedProfile?.photoURL || syncedProfile?.avatarUrl || u?.photoURL;
-          if (effectivePhoto) {
-            setAdminPhotoUrl(effectivePhoto);
+          // Abort if auth state changed while profile was loading
+          if (auth.currentUser?.uid !== u.uid) return;
+
+          setVerifiedProfileDoc(syncedProfile);
+          setProfileLoadedForUid(u.uid);
+
+          const resolved = resolveVerifiedUserIdentity({
+            authUser: u,
+            profile: syncedProfile,
+            authReady: true,
+            profileLoadedForUid: u.uid,
+          });
+
+          setUserName(resolved.fullName || '');
+          setUserLastName(resolved.lastName || '');
+          setUserEmail(resolved.email || u.email || '');
+          if (syncedProfile.age) setUserAge(String(syncedProfile.age));
+          if (syncedProfile.country) setUserCountry(syncedProfile.country);
+          if (resolved.photoURL) {
+            setAdminPhotoUrl(resolved.photoURL);
             setAdminImgError(false);
-            try {
-              localStorage.setItem('voyager_admin_photo_url', effectivePhoto);
-            } catch (e) {}
           }
-          try {
-            const currentAccount = {
-              ...syncedProfile,
-              name: effectiveName,
-              firstName: syncedProfile?.firstName || (isUserAdmin ? 'Federico' : (syncedProfile?.name ? syncedProfile.name.split(' ')[0] : 'Estudiante')),
-              lastName: syncedProfile?.lastName || (isUserAdmin ? 'Sandoval' : (syncedProfile?.name ? syncedProfile.name.split(' ').slice(1).join(' ') : '')),
-              country: (syncedProfile?.country && syncedProfile.country !== 'No especificado' && syncedProfile.country !== 'Not specified') ? syncedProfile.country : 'Guatemala',
-              age: syncedProfile?.age ?? (isUserAdmin ? 63 : undefined),
-              email: effectiveEmail,
-              role: isUserAdmin ? 'ADMIN' : (syncedProfile?.role || 'STUDENT'),
-              isAdmin: isUserAdmin,
-              adminId: isUserAdmin ? 'ADMIN-VOYAGER-001' : undefined,
-              provider: 'google',
-              photoURL: effectivePhoto || undefined,
-              avatarUrl: effectivePhoto || undefined,
-              onboardingCompleted: true,
-              loginTime: new Date().toISOString()
-            };
-            localStorage.setItem('voyager_user_account', JSON.stringify(currentAccount));
-            window.dispatchEvent(new Event('voyager_profile_updated'));
-          } catch (e) {}
-          const remoteChats = await getSavedChatsFromFirestore(u.uid);
-          if (remoteChats && remoteChats.length > 0) {
-            setSavedChats(remoteChats);
-            try {
-              localStorage.setItem('voyager_saved_chats', JSON.stringify(remoteChats));
-            } catch (e) {}
+          window.dispatchEvent(new Event('voyager_profile_updated'));
+
+          if (shouldStartWelcomeQuestionnaire(syncedProfile)) {
+            setWelcomeQuestionnaire(createInitialQuestionnaireState(syncedProfile, true));
+            setRightPanelTab('chat');
+            setOnboardingStep(0);
           } else {
-            const localSaved = localStorage.getItem('voyager_saved_chats');
-            if (localSaved) {
-              try {
-                const parsed = JSON.parse(localSaved);
-                if (parsed.length > 0) {
-                  await saveSavedChatsToFirestore(u.uid, parsed);
-                }
-              } catch (e) {}
+            setWelcomeQuestionnaire((prev) => (prev.active ? { ...prev, active: false } : prev));
+          }
+
+          // Restore Saved Chats strictly scoped to this UID
+          const remoteChats = await getSavedChatsFromFirestore(u.uid);
+          if (auth.currentUser?.uid !== u.uid) return;
+          if (Array.isArray(remoteChats) && remoteChats.length > 0) {
+            setSavedChats(remoteChats);
+            writeUidScopedStorage('voyager_saved_chats', u.uid, remoteChats);
+          } else {
+            const uidScopedSaved = readUidScopedStorage<any[]>('voyager_saved_chats', u.uid);
+            if (Array.isArray(uidScopedSaved) && uidScopedSaved.length > 0) {
+              setSavedChats(uidScopedSaved);
+              await saveSavedChatsToFirestore(u.uid, uidScopedSaved);
+            } else {
+              setSavedChats([]);
             }
           }
 
           // Restore Navigation State (scenario, language, mode) while ensuring refresh defaults to Homepage
           const navState = await getNavigationStateFromFirestore(u.uid);
+          if (auth.currentUser?.uid !== u.uid) return;
           if (navState) {
             if (navState.lastScenarioId) {
               setActiveScenarioId(navState.lastScenarioId);
@@ -3824,29 +3859,39 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
             setRightPanelTab('home');
           }
 
-          // Restore Recent Chat History Transcript
+          // Restore Recent Chat History strictly scoped to this UID
           const remoteHistory = await getChatHistoryFromFirestore(u.uid);
+          if (auth.currentUser?.uid !== u.uid) return;
           if (remoteHistory && remoteHistory.length > 0) {
             setChatMessages(prev => (prev.length === 0 ? remoteHistory : prev));
-            try {
-              localStorage.setItem('voyager_chat_history', JSON.stringify(remoteHistory));
-            } catch (e) {}
+            writeUidScopedStorage('voyager_chat_history', u.uid, remoteHistory);
           } else {
-            const localHistory = localStorage.getItem('voyager_chat_history');
-            if (localHistory) {
-              try {
-                const parsed = JSON.parse(localHistory);
-                if (parsed.length > 0) {
-                  setChatMessages(prev => (prev.length === 0 ? parsed : prev));
-                  await saveChatHistoryToFirestore(u.uid, parsed);
-                }
-              } catch (e) {}
+            const uidScopedHistory = readUidScopedStorage<any[]>('voyager_chat_history', u.uid);
+            if (uidScopedHistory && uidScopedHistory.length > 0) {
+              setChatMessages(prev => (prev.length === 0 ? uidScopedHistory : prev));
+              await saveChatHistoryToFirestore(u.uid, uidScopedHistory);
             }
           }
         } catch (e) {
           console.warn('Profile sync on auth change note:', e);
+          if (auth.currentUser?.uid === u.uid) {
+            // Mark ready even on offline/timeout so neutral or Firebase Auth fallback works cleanly
+            setVerifiedProfileDoc(getLocalProfileCache(u.uid));
+            setProfileLoadedForUid(u.uid);
+          }
         }
       } else {
+        // Signed out or expired session -> clear all user-bound identity state and open New Client Onboarding practice
+        setVerifiedProfileDoc(null);
+        setProfileLoadedForUid(null);
+        setWelcomeQuestionnaire(createDemoOnboardingState());
+        setChatMessages(prev => prev.filter(m => m.id !== 'welcome_home'));
+        setUserName('');
+        setUserLastName('');
+        setUserEmail('');
+        setUserCountry('');
+        setUserAge('');
+        setAdminPhotoUrl('');
         syncPhoto();
       }
     });
@@ -3869,12 +3914,15 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
     } catch (e) {}
   }, [rightPanelTab, activeScenarioId]);
 
-  // Lightweight session recovery cache (sessionStorage/localStorage temporary cache)
+  // Lightweight UID-scoped session recovery cache (never persists unscoped user transcripts)
   useEffect(() => {
     if (!chatMessages || chatMessages.length === 0) return;
+    const uid = authUser?.uid || auth.currentUser?.uid || null;
+    if (!uid) return;
     try {
-      localStorage.setItem('voyager_chat_history', JSON.stringify(chatMessages.slice(-50)));
+      writeUidScopedStorage('voyager_chat_history', uid, chatMessages.slice(-50));
       sessionStorage.setItem('voyager_temp_active_session', JSON.stringify({
+        uid,
         messages: chatMessages.slice(-50),
         secondsElapsed,
         tab: rightPanelTab,
@@ -3882,7 +3930,7 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
         updatedAt: Date.now()
       }));
     } catch (e) {}
-  }, [chatMessages, secondsElapsed, rightPanelTab, activeScenarioId]);
+  }, [chatMessages, secondsElapsed, rightPanelTab, activeScenarioId, authUser?.uid]);
 
   // Helper to flush current session state to Firestore ONLY on significant events (End session, pause, bookmark)
   const flushSessionStateToFirestore = useCallback(async (customDuration?: number) => {
@@ -3937,11 +3985,17 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
           localStorage.setItem('voyager_saved_chats', JSON.stringify(updated));
           await saveSavedChatsToFirestore(uid, updated);
         }
+
+        // Update the single in-place learner summary with a concise non-transcript focus note.
+        // Existing chatHistory and savedChats remain separate and untouched.
+        const focusLabel = activeGuidedLesson?.title || scenarioName || 'English conversation';
+        const mins = Math.max(1, Math.round(sessionDuration / 60));
+        conversationMemory.addConversationSummary(`Practiced ${focusLabel} (${mins} min)`);
       }
     } catch (e) {
       console.warn('Error flushing session state to Firestore:', e);
     }
-  }, [chatMessages, secondsElapsed, rightPanelTab, activeScenarioId, citizenshipMode, selectedLang, savedChats, authUser]);
+  }, [chatMessages, secondsElapsed, rightPanelTab, activeScenarioId, activeGuidedLesson, citizenshipMode, selectedLang, savedChats, authUser]);
 
   // Window unload listener to flush session before tab close
   useEffect(() => {
@@ -4314,12 +4368,19 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
       } catch (e) {}
     }
 
+    // Suppress generic page-welcome marketing pitch and duplicate tab-entry prompt when launching a class
+    hasSpokenPageWelcomeRef.current = true;
+    justStartedGuidedLessonRef.current = lessonId;
+
     // Switch right panel to chat so the student enters the lesson workspace
     setRightPanelTab('chat');
     setIsLiveVoiceActive(false);
     setIsNavMenuOpen(false);
 
-    // Initial concise, natural learning introduction tailored to the selected lesson
+    // Clean trailing punctuation so the objective never produces double periods ("..")
+    const cleanObjective = (effectiveObjective || displayLessonTitle).trim().replace(/[.!?]+$/, '');
+
+    // Initial concise, basic class introduction tailored strictly to the selected lesson
     let shortIntroduction: string;
     if (isStarInterview) {
       shortIntroduction = selectedLang === 'EN'
@@ -4327,8 +4388,8 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
         : "¡Te doy la bienvenida! Vamos a practicar tu entrevista de trabajo usando el método STAR. Cuéntame sobre una situación difícil o desafiante que hayas enfrentado en el trabajo y cómo la resolviste.";
     } else {
       shortIntroduction = selectedLang === 'EN'
-        ? `Welcome to "${displayLessonTitle}"! Today's goal is: ${effectiveObjective}. Let's jump right into the first exercise. To start, how would you begin in this situation?`
-        : `¡Te doy la bienvenida a "${displayLessonTitle}"! Nuestro objetivo hoy es: ${effectiveObjective}. Comencemos directamente con el primer ejercicio. Para empezar, ¿cómo iniciarías en esta situación?`;
+        ? `Welcome to "${displayLessonTitle}"! Today's goal is: ${cleanObjective}. Let's jump right into the first exercise. To start, how would you begin in this situation?`
+        : `¡Te doy la bienvenida a "${displayLessonTitle}"! Nuestro objetivo hoy es: ${cleanObjective}. Comencemos directamente con el primer ejercicio. Para empezar, ¿cómo iniciarías en esta situación?`;
     }
 
     // Set single concise introductory question so student can begin practicing immediately
@@ -4348,19 +4409,33 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
     // Notify connected (and active/unpaused) Gemini Live session with full strict lesson instructions
     if (isConnected && !isPaused) {
       const strictLessonPrompt = ConversationModePolicy.getLessonSystemInstructions(guidedState, selectedLang);
-      sendText(`${strictLessonPrompt}\n\n[IMMEDIATE ACTION: The student just entered "${displayLessonTitle}". Do NOT engage in casual small talk. Immediately lead the class by speaking this focused opening question or an equivalent direct exercise prompt for "${displayLessonTitle}": "${shortIntroduction}"]`);
+      sendText(`${strictLessonPrompt}\n\n[IMMEDIATE ACTION: The student just entered "${displayLessonTitle}". Stick strictly to the basics of this class. Do NOT include any app marketing pitch (such as "Voyager USA es tu pasaporte..."), platform overview, Student Profile greeting, or casual small talk. Immediately lead the class by speaking ONLY this concise opening: "${shortIntroduction}"]`);
     }
 
     triggerToast(selectedLang === 'EN' ? `📖 Lesson Loaded: "${displayLessonTitle}"` : `📖 Lección Cargada: "${displayLessonTitle}"`);
   }, [selectedLang, isConnected, isPaused, sendText, setChatMessages, activeGuidedLesson, lessonElapsedSeconds, persistPerLessonProgress, readLessonProgressMap]);
 
   const handleExitGuidedLesson = useCallback(() => {
+    if (activeGuidedLesson?.id) {
+      const totalSecs = Math.max(60, (activeGuidedLesson.estimatedMinutes || 60) * 60);
+      const timePct = Math.min(100, Math.round((lessonElapsedSeconds / totalSecs) * 100));
+      const pct = Math.min(100, Math.max(0, activeGuidedLesson.progressPercentage || 0, timePct));
+      persistPerLessonProgress(activeGuidedLesson.id, lessonElapsedSeconds, pct);
+    }
     setActiveGuidedLesson(null);
     try {
       localStorage.removeItem('voyager_current_guided_lesson');
     } catch (e) {}
+    if (isConnected) {
+      sendContextUpdate({
+        domain: resolveContextDomainForLocation({ activeTab: rightPanelTab, hasExplicitActiveLesson: false }),
+        activeTab: rightPanelTab,
+        clearActiveLesson: true,
+        selectedLang,
+      });
+    }
     triggerToast(selectedLang === 'EN' ? 'Exited guided lesson. Your progress is saved.' : 'Saliste de la lección. Tu progreso está guardado.');
-  }, [selectedLang]);
+  }, [activeGuidedLesson, lessonElapsedSeconds, persistPerLessonProgress, isConnected, sendContextUpdate, rightPanelTab, selectedLang]);
 
   const handleCompleteGuidedLesson = useCallback(async () => {
     if (!activeGuidedLesson) return;
@@ -4431,8 +4506,13 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
     triggerToast(selectedLang === 'EN' ? `🎉 Lesson Completed: "${lessonTitle}" (100%)` : `🎉 ¡Lección Completada: "${lessonTitle}" (100%)!`);
   }, [activeGuidedLesson, selectedLang, isConnected, sendText]);
 
- // Auto-sync user profile & contact info to localStorage and PERFIL dynamically
+ // Auto-sync legacy wizard fields ONLY when legacy onboardingStep > 0 is explicitly active.
+ // Never auto-write during the CHARLA Welcome Questionnaire (requires explicit user approval)
+ // and never inject hardcoded fallback ages (such as 63) or force onboardingCompleted=true.
  useEffect(() => {
+ if (onboardingStep === 0) return;
+ if (welcomeQuestionnaireRef.current.active) return;
+ if (verifiedProfileDoc?.onboardingCompleted === false) return;
  if (!userName.trim() && !userEmail.trim() && !userCountry && !userAge) return;
 
  const mapLevelEstimate = (lvl: typeof selectedLevel) => {
@@ -4512,22 +4592,19 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
  const rawCombined = firstN ? (lastN ? `${firstN} ${lastN}` : firstN) : '';
  const computedName = cleanDeduplicatedName(rawCombined || parsed.name || (selectedLang === 'EN' ? 'Learner' : 'Estudiante'));
 
- const derivedRole = (() => {
-   const emailCheck = (userEmail.trim() || parsed.email || "").toLowerCase();
-   if (emailCheck === "theorangesnowman@gmail.com" || parsed.isAdmin) return "ADMIN";
-   if (selectedGoal === "DOCENTES" || parsed.category === "Docente" || parsed.category === "Teacher") return "TEACHER";
-   return "STUDENT";
- })();
+ const parsedAge = userAge.trim() ? parseInt(userAge.trim(), 10) : NaN;
+ const validAge =
+   Number.isFinite(parsedAge) && parsedAge >= 5 && parsedAge <= 120
+     ? parsedAge
+     : (typeof parsed.age === 'number' && Number.isFinite(parsed.age) ? parsed.age : undefined);
 
- let u = {
+ let u: Record<string, any> = {
  ...parsed,
- role: derivedRole,
  name: computedName || (selectedLang === 'EN' ? 'Learner' : 'Estudiante'),
  firstName: firstN || parsed.firstName,
  lastName: lastN || parsed.lastName,
  email: userEmail.trim() || parsed.email || 'learner@usavoyager.com',
- password: userPassword.trim() || parsed.password,
- age: userAge.trim() ? parseInt(userAge.trim()) : (parsed.age ?? 63),
+ ...(validAge !== undefined ? { age: validAge } : {}),
  country: userCountry.trim() || parsed.country || 'Guatemala',
  category: getCategoryText() || parsed.category || (selectedLang === 'EN' ? 'Student' : 'Estudiante'),
  education: getEducationText() || parsed.education || (selectedLang === 'EN' ? 'University' : 'Universidad'),
@@ -4536,17 +4613,16 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
  timePerWeek: parsed.timePerWeek || '5 hr/wk',
  interests: getInterestsText() || parsed.interests || (selectedLang === 'EN' ? 'Travel, technology, music' : 'Viajes, tecnología, música'),
  completedDays: parsed.completedDays || [1],
- plan: parsed.plan || 'PRO',
- onboardingCompleted: true
+ plan: parsed.plan || 'FREE',
  };
   const isDifferent = Object.keys(u).some(k => {
     if (k === 'updatedAt' || k === 'createdAt' || k === 'loginTime') return false;
     return JSON.stringify((u as any)[k]) !== JSON.stringify(parsed[k]);
   });
-  if (isDifferent) {
-    saveUserProfile(auth.currentUser?.uid || '', u);
+  if (isDifferent && auth.currentUser?.uid) {
+    saveUserProfile(auth.currentUser.uid, u);
   }
- }, [userName, userLastName, userAge, userCountry, userEmail, userPassword, selectedGoal, selectedLevel, selectedProfSubGoal, selectedProfInterest, selectedSchoolLevel, selectedAcademicGoal, selectedViajanteSubGoal, selectedDocenteProfile, selectedDocenteGoal, selectedLang]);
+ }, [onboardingStep, verifiedProfileDoc?.onboardingCompleted, userName, userLastName, userAge, userCountry, userEmail, userPassword, selectedGoal, selectedLevel, selectedProfSubGoal, selectedProfInterest, selectedSchoolLevel, selectedAcademicGoal, selectedViajanteSubGoal, selectedDocenteProfile, selectedDocenteGoal, selectedLang]);
 
  useEffect(() => {
  if (!hasVisitedShopping && rightPanelTab !== 'shopping') return;
@@ -4591,19 +4667,7 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
  }
  }, [hasVisitedShopping, rightPanelTab]);
 
- useEffect(() => {
- if (typeof window === 'undefined' || !window.speechSynthesis) return;
- const updateVoices = () => {
- setVoices(window.speechSynthesis.getVoices());
- };
- updateVoices();
- window.speechSynthesis.onvoiceschanged = updateVoices;
- return () => {
- if (window.speechSynthesis) {
- window.speechSynthesis.onvoiceschanged = null;
- }
- };
- }, []);
+ // Exclusive Gemini Live Puck voice policy (Article 1 §1.3): browser speechSynthesis voices are never enumerated or invoked.
 
  // Leads inline form states
  const [inlineFormStep, setInlineFormStep] = useState<'details' | 'services'>('details');
@@ -4625,6 +4689,7 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
  const [inlineLeadSuccess, setInlineLeadSuccess] = useState<boolean>(false);
 
  const chatEndRef = useRef<HTMLDivElement>(null);
+ const homeChatEndRef = useRef<HTMLDivElement>(null);
 
   // Particle visualizer canvas refs & loop
   const particleCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -4858,23 +4923,29 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
  return () => cancelAnimationFrame(animationFrameId);
  }, []);
 
- // Auto-scroll chat
- useEffect(() => {
-   const scrollToBottom = () => {
-     if (chatEndRef.current) {
-       try {
-         chatEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
-       } catch {
-         // fallback
-       }
-       if (chatEndRef.current.parentElement) {
-         chatEndRef.current.parentElement.scrollTo({
-           top: chatEndRef.current.parentElement.scrollHeight,
-           behavior: 'smooth'
-         });
-       }
-     }
-   };
+  // Auto-scroll chat
+  useEffect(() => {
+    const scrollTargetToBottom = (refEl: HTMLDivElement | null) => {
+      if (!refEl) return;
+      try {
+        refEl.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      } catch {
+        // fallback
+      }
+      if (refEl.parentElement) {
+        refEl.parentElement.scrollTo({
+          top: refEl.parentElement.scrollHeight,
+          behavior: 'smooth'
+        });
+      }
+    };
+
+    const scrollToBottom = () => {
+      scrollTargetToBottom(chatEndRef.current);
+      if (rightPanelTab === 'home') {
+        scrollTargetToBottom(homeChatEndRef.current);
+      }
+    };
 
    scrollToBottom();
    const timer1 = setTimeout(scrollToBottom, 80);
@@ -4938,14 +5009,135 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
 
   const hasSpokenPageWelcomeRef = useRef<boolean>(false);
   const welcomeSpeechTimeoutRef = useRef<any>(null);
+  const justStartedGuidedLessonRef = useRef<string | null>(null);
+  const activeGuidedLessonRef = useRef<ActiveGuidedLessonState | null>(activeGuidedLesson);
+  activeGuidedLessonRef.current = activeGuidedLesson;
 
-  // Play spoken welcome message on page load using Voyager's live AI voice or browser TTS fallback
+  // First Interaction Protocol:
+  // Wait for Firebase Auth AND Firestore profile validation for the current UID before speaking
+  // any personalized greeting. If profile loading is slow or name is missing, greet neutrally
+  // without ever inventing, guessing, or using another user's name.
   useEffect(() => {
-    const playWelcomeSpeech = (force: boolean = false) => {
-      if (hasSpokenPageWelcomeRef.current && !force) return;
+    // Do not attempt any welcome speech while auth or authenticated profile is still loading
+    if (!authReady || !verifiedIdentity.isProfileReady) {
+      return;
+    }
 
-      const welcomeText = translations[selectedLang].welcomeMsg;
-      const welcomePrompt = `[INSTRUCCIÓN DE SISTEMA MANDATORIA: Saluda al usuario inmediatamente en tu voz natural de Voyager en español. Di claramente: "${welcomeText}". No agregues texto adicional.]`;
+    const identityKey = verifiedIdentity.uid || '__guest__';
+
+    const computeHomeWelcomeText = () => {
+      let hasLessonHistory = false;
+      try {
+        const rawActiveLessons = localStorage.getItem('voyager_active_lessons');
+        if (rawActiveLessons) {
+          const parsedLessons = JSON.parse(rawActiveLessons);
+          if (Array.isArray(parsedLessons) && parsedLessons.length > 0) hasLessonHistory = true;
+        }
+        if (!hasLessonHistory) {
+          const rawProgressMap = localStorage.getItem('voyager_lesson_progress_map');
+          if (rawProgressMap) {
+            const parsedMap = JSON.parse(rawProgressMap);
+            if (parsedMap && typeof parsedMap === 'object' && Object.keys(parsedMap).length > 0) {
+              hasLessonHistory = true;
+            }
+          }
+        }
+      } catch (e) {}
+
+      const returningUser = isReturningVoyagerUser({
+        isAuthenticated: verifiedIdentity.status === 'verified',
+        profile: verifiedProfileDoc,
+        savedChatsCount: Array.isArray(savedChats) ? savedChats.length : 0,
+        previousConversationsCount: conversationMemory.getPreviousConversations().length,
+        hasLessonHistory,
+      });
+
+      const isGuestVisitor = verifiedIdentity.status !== 'verified';
+      return !isGuestVisitor
+        ? buildSafeFirstGreeting({
+            identity: verifiedIdentity,
+            selectedLang,
+            role: activePassportRole,
+            isReturningUser: returningUser,
+          })
+        : welcomeQuestionnaireRef.current.active
+          ? buildQuestionnaireStepPrompt('name', welcomeQuestionnaireRef.current.answers, 'ES')
+          : translations.ES.welcomeMsg;
+    };
+
+    const seedHomeWelcomeMessage = (welcomeText: string) => {
+      setChatMessages(prev => {
+        const hasLiveHomeMessages = prev.some(m => m.tab === 'home' && m.id !== 'welcome_home');
+        if (hasLiveHomeMessages) return prev;
+        const existingWelcome = prev.find(m => m.id === 'welcome_home');
+        if (existingWelcome && existingWelcome.text === welcomeText) return prev;
+        const filtered = prev.filter(m => m.id !== 'welcome_home');
+        return [
+          ...filtered,
+          {
+            id: 'welcome_home',
+            sender: 'splash',
+            text: welcomeText,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            timeMs: Date.now(),
+            tab: 'home',
+          },
+        ];
+      });
+    };
+
+    // Only seed a static welcome fallback for non-onboarding authenticated home views;
+    // during guest/onboarding sessions, wait for Voyager's live greeting so two greetings NEVER appear.
+    const isGuestOrOnboardingHome =
+      verifiedIdentity.status !== 'verified' || welcomeQuestionnaireRef.current.active;
+    if (isGuestOrOnboardingHome) {
+      setChatMessages(prev =>
+        prev.some(m => m.id === 'welcome_home')
+          ? prev.filter(m => m.id !== 'welcome_home')
+          : prev
+      );
+    } else {
+      seedHomeWelcomeMessage(computeHomeWelcomeText());
+    }
+
+    const playWelcomeSpeech = (force: boolean = false) => {
+      if ((hasSpokenPageWelcomeRef.current && lastGreetedUidRef.current === identityKey) && !force) return;
+      if (welcomeQuestionnaireRef.current.active && welcomeQuestionnaireRef.current.step !== 'name') {
+        hasSpokenPageWelcomeRef.current = true;
+        lastGreetedUidRef.current = identityKey;
+        return;
+      }
+      if (activeGuidedLessonRef.current || justStartedGuidedLessonRef.current) {
+        hasSpokenPageWelcomeRef.current = true;
+        lastGreetedUidRef.current = identityKey;
+        return;
+      }
+
+      const isGuestVisitor = verifiedIdentity.status !== 'verified';
+      const onboardingStep1Text = buildQuestionnaireStepPrompt('name', createDemoOnboardingState().answers, 'ES');
+      const roleWelcomeText = isGuestVisitor ? onboardingStep1Text : computeHomeWelcomeText();
+      if (!isGuestVisitor) {
+        seedHomeWelcomeMessage(roleWelcomeText);
+      }
+
+      const nameAccuracyRule = verifiedIdentity.firstName
+        ? (selectedLang === 'EN'
+            ? `Use ONLY the verified first name "${verifiedIdentity.firstName}". NEVER pronounce or substitute any other name.`
+            : `Usa ÚNICAMENTE el nombre verificado "${verifiedIdentity.firstName}". NUNCA pronuncies ni sustituyas otro nombre.`)
+        : (selectedLang === 'EN'
+            ? 'Do NOT invent, guess, or mention any personal name.'
+            : 'NO inventes, adivines ni menciones ningún nombre personal.');
+
+      const landingBoundaryRule =
+        selectedLang === 'EN'
+          ? 'The user has just entered the Main Landing Page and has NOT selected a lesson. Give a warm, natural, open-ended welcome and DO NOT assume or suggest continuing a previous lesson.'
+          : 'El usuario acaba de ingresar a la página principal y NO ha seleccionado ninguna lección. Da una bienvenida cálida, natural y abierta, y NO asumas ni sugieras continuar una lección anterior.';
+
+      const welcomePrompt = isGuestVisitor
+        ? `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA (VOZ DESACTIVADA EN EL PASO DE NOMBRE): Habla en español natural y cercano con tu voz de Voyager. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA en español ("bo-ya-her" ni "vo-ya-her"). NO inventes nombres, NO enseñes inglés todavía y NO pidas hacer clic en Google por ahora; estamos practicando el onboarding de un nuevo cliente. Di exactamente esta bienvenida breve: "Soy Voyager, tu tutor de inglés. Puedes hablarme o escribir. Por favor pon tu nombre completo para que quede correcto en las casillas de abajo y toca \"Confirmar nombre\"." NO digas "La voz se activará automáticamente para las demás preguntas" ni menciones que la voz se activará después, NO agregues "¿Cómo te llamas?" al final, NO digas "¡Perfecto, anotado!" y NO pases a la edad todavía.]`
+        : selectedLang === 'EN'
+          ? `[MANDATORY SYSTEM INSTRUCTION — MAIN LANDING PAGE WELCOME: Greet the user immediately in your natural Voyager voice in English (always pronounce "Voyager" in crisp American English "VOY-uh-jer"). ${nameAccuracyRule} ${landingBoundaryRule} Deliver a warm, conversational greeting such as: "${roleWelcomeText}". Keep it concise and open-ended.]`
+          : `[INSTRUCCIÓN DE SISTEMA MANDATORIA — BIENVENIDA EN PÁGINA PRINCIPAL: Saluda al usuario inmediatamente en tu voz natural de Voyager en español. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA con fonética española ("bo-ya-her" ni "vo-ya-her"). ${nameAccuracyRule} ${landingBoundaryRule} Ofrece un saludo cálido y conversacional como: "${roleWelcomeText}". Manténlo breve y abierto.]`;
 
       if (typeof window !== 'undefined' && window.speechSynthesis) {
         try {
@@ -4954,22 +5146,23 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
       }
 
       hasSpokenPageWelcomeRef.current = true;
+      lastGreetedUidRef.current = identityKey;
+      const targetLang: 'EN' | 'ES' = isGuestVisitor ? 'ES' : selectedLang;
       if (isConnected) {
         sendText(welcomePrompt);
       } else {
-        connect(welcomePrompt, force, selectedLang);
+        connect(welcomePrompt, force, targetLang);
       }
     };
 
-    // 1. Attempt automatic connection/welcome on load
+    // 1. Attempt automatic connection/welcome ONLY after identity is verified/ready
     const loadTimer = setTimeout(() => {
       playWelcomeSpeech();
-    }, 500);
+    }, 350);
 
     // 2. User interaction fallback to trigger connection audio context if blocked by browser autoplay policy
     const handleUserInteraction = () => {
-      if (!hasSpokenPageWelcomeRef.current) {
-        hasSpokenPageWelcomeRef.current = true;
+      if (!hasSpokenPageWelcomeRef.current || lastGreetedUidRef.current !== identityKey) {
         playWelcomeSpeech(true);
       }
       window.removeEventListener('pointerdown', handleUserInteraction);
@@ -4991,7 +5184,7 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
       window.removeEventListener('keydown', handleUserInteraction);
       window.removeEventListener('click', handleUserInteraction);
     };
-  }, [selectedLang, isConnected, connect, sendText]);
+  }, [authReady, verifiedIdentity, activePassportRole, selectedLang, isConnected, connect, sendText]);
 
   // Speak explanation when arriving at the Teacher, Profile, or Settings section
   useEffect(() => {
@@ -5001,8 +5194,25 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
   }
 
  // 2. Speak welcome explanation for the new tab section (resuming audio for the new context)
- if (rightPanelTab === 'home' && activeMode !== 'ADAPTIVE') {
- switchMode('ADAPTIVE', 'ES');
+ if (rightPanelTab === 'home') {
+   if (activeMode !== 'ADAPTIVE') {
+     switchMode('ADAPTIVE', 'ES');
+   }
+ }
+ // Topic D: Leaving an active lesson in chat (returning to home or navigating to Membership / another section)
+ // cleanly exits the active lesson lock while preserving 100% of the lesson's saved progress & educational memory.
+ if (
+   rightPanelTab !== 'chat' &&
+   lastVisitedTabRef.current &&
+   lastVisitedTabRef.current !== rightPanelTab &&
+   activeGuidedLessonRef.current?.id
+ ) {
+   const outgoing = activeGuidedLessonRef.current;
+   const totalSecs = Math.max(60, (outgoing.estimatedMinutes || 60) * 60);
+   const timePct = Math.min(100, Math.round((lessonElapsedSeconds / totalSecs) * 100));
+   const pct = Math.min(100, Math.max(0, outgoing.progressPercentage || 0, timePct));
+   persistPerLessonProgress(outgoing.id, lessonElapsedSeconds, pct);
+   setActiveGuidedLesson(null);
  }
  if (rightPanelTab === 'civics' && lastVisitedTabRef.current !== 'civics') {
  resume();
@@ -5046,8 +5256,9 @@ Leave behind any previous chat or English lesson—you are now strictly acting a
 Your role here:
 1. Immediately recognize that the user is in the Membership section and warmly offer to help formulate a custom plan tailored to their goals, schedule, and budget (also noting they can review their Proposal, Payment, and Invoices here, and that discussing membership never deducts practice minutes).
 2. If they accept, ask naturally one question at a time (goals, budget, schedule), promote consistent 6-to-12 month learning, actively recommend combining Voyager with human teachers, promote Annual (20% savings) alongside Semiannual (10% savings) and Monthly using established rates (never invent monetary discounts; add value via authorized complimentary pilot benefits at $0 extra).
-3. Update the calculator sliders live via \`configure_custom_membership\`, keep the Agreements proposal letterhead synced via \`update_commercial_agreements\`, and ALWAYS verify teacher class dates against the teacher's calendar via \`coordinate_commercial_schedule\`—if there is a schedule conflict, warmly let the student know and ask for alternative days or times. Offer a free 15-minute intro consultation with a human teacher via \`schedule_intro_consultation_or_handoff\` when appropriate.
+3. Update the calculator sliders live via \`configure_custom_membership\`, IMMEDIATELY record the user's stated available days/hours into Membership's "Available schedule" ("Horario disponible") and "Agreements" via \`update_commercial_agreements\` (passing \`availableDays\` and \`availableTimeWindows\`—never claim they were added to the Calendar yet, since they are only recorded on the Calendar after the membership goes through), and ALWAYS verify teacher class dates against the teacher's calendar via \`coordinate_commercial_schedule\`—if there is a schedule conflict, warmly let the student know and ask for alternative days or times. Offer a free 15-minute intro consultation with a human teacher via \`schedule_intro_consultation_or_handoff\` when appropriate.
 4. APPROVAL-PENDING PROPOSALS (MINOR / BOSS / PARTNER): If the student is a minor or needs approval from a parent/guardian, boss, or partner/spouse, reassure them warmly that we will note and save their plan as an official Proposal (\`update_commercial_agreements\` with \`proposalStatus: 'saved_pending_approval'\`, \`requiresApproval: true\`, and \`approverRole\`). Then explicitly ask their permission to contact them to send (a) a gentle reminder email and (b) free academic English material to keep USA Voyager top of mind—and record their answer in \`update_commercial_agreements\`. Never be pushy; pilot mode has zero real charges.
+5. NATURAL CALCULATOR RESET: Understand any natural way the user expresses wanting to start over or clear the calculator (no specific keywords needed). Call \`reset_membership_calculator(confirmedByUser: true)\` when intent is clear; if ambiguous or if you proactively suggest starting over, ALWAYS ask for confirmation first. Never bring back discarded selections or negotiations after a reset.
 MANDATORY IMMEDIATE ACTION: Speak aloud in your official Voyager voice ONLY this warm welcome offer (do not add extra preamble): "${membershipWelcomeSpeech}"`
      : `[AUTO_SYSTEM: LLEGADA A LA SECCIÓN ÚNICA DE MEMBRESÍA]
 [NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
@@ -5056,8 +5267,9 @@ Deja atrás cualquier conversación previa o lección de inglés; a partir de es
 Tu rol aquí:
 1. Reconoce explícitamente que el usuario llegó a la sección de Membresía y ofrécele con calidez tu ayuda para formular juntos un plan personalizado según sus metas, tiempo disponible y presupuesto (mencionando que también puede revisar aquí su Propuesta, Pago y Facturas, y que conversar sobre su membresía nunca descuenta minutos de práctica).
 2. Si acepta, conversa de forma natural haciendo una pregunta a la vez (objetivos, presupuesto, horarios), promueve la constancia de 6 a 12 meses, recomienda combinar Voyager con docentes humanos, y promueve preferentemente la modalidad Anual (20% de ahorro) junto con Semestral (10% de ahorro) y Mensual usando las tarifas establecidas (nunca inventes descuentos monetarios; agrega valor con beneficios piloto de cortesía a $0 extra).
-3. Modifica los deslizadores en vivo con \`configure_custom_membership\`, mantén sincronizada la propuesta de «Acuerdos» con \`update_commercial_agreements\` y SIEMPRE verifica las fechas de clase contra la agenda del docente con \`coordinate_commercial_schedule\`: si hay un conflicto de horarios, infórmalo con calidez y pídele al estudiante horarios alternativos. Ofrece la consulta gratuita de 15 minutos con un docente mediante \`schedule_intro_consultation_or_handoff\` cuando convenga.
+3. Modifica los deslizadores en vivo con \`configure_custom_membership\`, registra INMEDIATAMENTE los días y horas disponibles del usuario en «Horario disponible» de Membresía y en «Acuerdos» con \`update_commercial_agreements\` (pasando \`availableDays\` y \`availableTimeWindows\`—nunca digas que ya se guardaron en el Calendario, pues solo se registran en el Calendario después de que se concrete la membresía), y SIEMPRE verifica las fechas de clase contra la agenda del docente con \`coordinate_commercial_schedule\`: si hay un conflicto de horarios, infórmalo con calidez y pídele al estudiante horarios alternativos. Ofrece la consulta gratuita de 15 minutos con un docente mediante \`schedule_intro_consultation_or_handoff\` cuando convenga.
 4. PROPUESTAS QUE REQUIEREN APROBACIÓN (MENOR / JEFE / PAREJA): Si el estudiante es menor de edad o necesita la aprobación de su jefe, pareja o padre/tutor, dile con tranquilidad que guardaremos su plan como una Propuesta oficial (\`update_commercial_agreements\` con \`proposalStatus: 'saved_pending_approval'\`, \`requiresApproval: true\` y \`approverRole\`). Después pídele permiso explícito para contactarlo y enviarle (a) un correo recordatorio amable y (b) material académico gratuito de inglés para mantener a USA Voyager presente en su mente, y registra su autorización en \`update_commercial_agreements\`. Nunca presiones; en modo piloto no hay cobros reales.
+5. REINICIO NATURAL DE LA CALCULADORA: Comprende cualquier forma natural en que el usuario exprese que desea comenzar de cero o limpiar la calculadora (sin exigir comandos específicos). Ejecuta \`reset_membership_calculator(confirmedByUser: true)\` cuando la intención sea clara; si es ambigua o si tú sugieres comenzar de cero, pide SIEMPRE confirmación primero. Tras un reinicio, nunca vuelvas a traer selecciones ni negociaciones descartadas.
 ACCIÓN INMEDIATA OBLIGATORIA: Habla en voz alta únicamente con tu voz oficial de Voyager diciendo con naturalidad: "${membershipWelcomeSpeech}"`;
 
    if (isConnected) {
@@ -5133,11 +5345,17 @@ Acción inmediata: Saluda al estudiante en voz alta con tu voz natural de Voyage
   }
  } else if ((rightPanelTab === 'roadmap' || rightPanelTab === 'welcome' || rightPanelTab === 'profile' || rightPanelTab === 'student') && lastVisitedTabRef.current !== rightPanelTab) {
  resume();
- const profileModePrompt = `[INSTRUCCIÓN DE SISTEMA CRÍTICA Y MANDATORIA: El usuario ha ingresado a su PERFIL DE ESTUDIANTE / PANEL DE ESTADÍSTICAS.
-1. Cambia tu modo conversacional inmediatamente a español.
-2. Tu único rol en esta sección es dar orientación sobre el perfil. Explica brevemente que el perfil muestra su progreso, nivel de inglés, habilidades y estadísticas, y PÁRATE AHÍ.
-3. REGLA INQUEBRANTABLE: Queda ESTRICTAMENTE PROHIBIDO iniciar lecciones, sugerir practicar, dar clases de inglés o proponer ejercicios. Si el usuario desea practicar, él lo pedirá o irá a la sección de lecciones.
-4. Habla en voz alta ÚNICAMENTE este saludo corto de orientación en tu voz natural de Voyager: "Bienvenido a tu perfil. En este espacio encuentras el resumen de tu progreso, tu nivel de inglés, tus habilidades y tus estadísticas. Este panel es solo para orientación. Si deseas practicar o tomar una lección, puedes pedírmelo o ir a la sección de lecciones."]`;
+ const profileModePrompt = selectedLang === 'EN'
+ ? `[SYSTEM INSTRUCTION: The user has entered their STUDENT PROFILE / PROGRESS DASHBOARD.
+1. Keep responding in clear English (respecting the user's selected UI language).
+2. Your role here is orientation: briefly explain that the profile displays their progress, English level, skills, and constructive grades/statistics.
+3. Do not start unsolicited lessons or exercises unless the student asks.
+4. Speak aloud in your natural Voyager voice: "Welcome to your profile. Here you can review your progress, English level, skills, and statistics. If you would like me to explain any grade or start practicing a lesson, just let me know."]`
+ : `[INSTRUCCIÓN DE SISTEMA: El usuario ha ingresado a su PERFIL DE ESTUDIANTE / PANEL DE ESTADÍSTICAS.
+1. Responde en español claro (respetando el idioma de interfaz seleccionado).
+2. Tu rol aquí es de orientación: explica brevemente que el perfil muestra su progreso, nivel de inglés, habilidades y calificaciones/estadísticas constructivas.
+3. No inicies lecciones ni ejercicios no solicitados a menos que el estudiante lo pida.
+4. Habla en voz alta con tu voz natural de Voyager: "Te doy la bienvenida a tu perfil. Aquí encuentras el resumen de tu progreso, tu nivel de inglés, tus habilidades y tus estadísticas. Si deseas que te explique alguna calificación o comenzar una lección, solo dímelo."]`;
 
  if (isConnected) {
  sendText(profileModePrompt);
@@ -5145,8 +5363,8 @@ Acción inmediata: Saluda al estudiante en voz alta con tu voz natural de Voyage
  } else if (rightPanelTab === 'settings' && lastVisitedTabRef.current !== 'settings') {
  resume();
  const speech = selectedLang === 'EN'
- ? "Welcome to the Settings panel! Here you can configure the interface language, select translation and subtitle modes, toggle text-only listen-only mode, adjust voice speech rates, set your daily practice goals, and customize pedagogical feedback levels."
- : "Bienvenido al panel de Configuración. Aquí puedes configurar el idioma de la interfaz, elegir los modos de traducción y subtítulos, activar el modo de solo escucha sin audio, ajustar la velocidad de reproducción de voz de Voyager, establecer tus metas de práctica diarias y personalizar el nivel de feedback pedagógico.";
+ ? "Welcome to the Settings panel! Here you can configure the interface language, select conversation and translation modes, adjust voice speech speed, set your daily practice goals, and customize pedagogical feedback levels."
+ : "Te doy la bienvenida al panel de Configuración. Aquí puedes configurar el idioma de la interfaz, elegir los modos de conversación y traducción, ajustar la velocidad de voz de Voyager, establecer tus metas de práctica diarias y personalizar el nivel de retroalimentación pedagógica.";
 
  if (isConnected) {
  sendText(`[SYSTEM INSTRUCTION: Please speak aloud the following welcome message in your natural voice. Do not write any text in the transcript or chat, just speak this message: "${speech}"]`);
@@ -5158,26 +5376,30 @@ Acción inmediata: Saluda al estudiante en voz alta con tu voz natural de Voyage
  localStorage.setItem('voyager_has_visited_chat', 'true');
  }
 
- const studentFirstName = (visitorFullName || userName || 'Federico').trim().split(' ')[0] || 'Federico';
+ const studentFirstName = verifiedIdentity.status === 'verified' && verifiedIdentity.firstName ? verifiedIdentity.firstName : '';
 
  let speech = '';
  if (!hasVisitedChatBefore) {
  speech = selectedLang === 'EN'
- ? `Hello ${studentFirstName}! Welcome to your Conversation Index. Here you can explore your assigned chats, saved topics, and completed sessions. Choose any conversation to start practicing with me.`
- : `¡Hola ${studentFirstName}! Bienvenido a tu Índice de Charlas. Aquí puedes explorar tus charlas asignadas, tus temas guardados y las sesiones completadas. Elige cualquier charla para comenzar a conversar conmigo.`;
+ ? `${studentFirstName ? `Hello ${studentFirstName}! ` : 'Hello! '}Welcome to your Conversation Index. Here you can explore your assigned chats, saved topics, and completed sessions. Choose any conversation to start practicing with me.`
+ : `${studentFirstName ? `¡Hola, ${studentFirstName}! ` : '¡Hola! '}Te doy la bienvenida a tu Índice de Charlas. Aquí puedes explorar tus charlas asignadas, tus temas guardados y las sesiones completadas. Elige cualquier charla para comenzar a conversar conmigo.`;
  } else {
  speech = selectedLang === 'EN'
- ? `Welcome back, ${studentFirstName}! Let's continue practicing our conversations.`
- : `¡Hola ${studentFirstName}! Bienvenido de vuelta a tus charlas. Sigamos practicando inglés donde lo dejamos.`;
+ ? `${studentFirstName ? `Welcome back, ${studentFirstName}! ` : 'Welcome back! '}What would you like to practice or talk about today?`
+ : `${studentFirstName ? `¡Hola, ${studentFirstName}! ` : '¡Hola! '}Qué gusto verte de nuevo en tus charlas. ¿Sobre qué te gustaría practicar o conversar hoy?`;
  }
 
  if (isConnected) {
  // Restore active conversation mode prompt
- const activeMode = isAdaptiveMode ? 'ADAPTIVE' : isEnglishOnlyMode ? 'AMERICAN_ENGLISH' : isSpanishOnlyMode ? 'SPANISH' : isBilingualMode ? 'BILINGUAL' : isTranslateMode ? 'LIVE_TRANSLATOR' : isListenOnly ? 'LISTEN_ONLY' : 'ADAPTIVE';
+ const activeMode = isAdaptiveMode ? 'ADAPTIVE' : isEnglishOnlyMode ? 'AMERICAN_ENGLISH' : isSpanishOnlyMode ? 'SPANISH' : isBilingualMode ? 'BILINGUAL' : isTranslateMode ? 'LIVE_TRANSLATOR' : 'ADAPTIVE';
  const restorePrompt = ConversationModePolicy.getDynamicModeSwitchPrompt(activeMode);
  if (rightPanelTab === 'chat' && activeGuidedLesson) {
-   const lessonLockPrompt = ConversationModePolicy.getLessonSystemInstructions(activeGuidedLesson, selectedLang);
-   sendText(`${restorePrompt ? `${restorePrompt}\n\n` : ''}${lessonLockPrompt}`);
+   if (justStartedGuidedLessonRef.current === activeGuidedLesson.id) {
+     justStartedGuidedLessonRef.current = null;
+   } else {
+     const lessonLockPrompt = ConversationModePolicy.getLessonSystemInstructions(activeGuidedLesson, selectedLang);
+     sendText(`${restorePrompt ? `${restorePrompt}\n\n` : ''}${lessonLockPrompt}`);
+   }
  } else {
    if (restorePrompt) {
      sendText(restorePrompt);
@@ -5244,16 +5466,12 @@ Reglas esenciales:
  } else if (rightPanelTab === 'admin' && lastVisitedTabRef.current !== 'admin') {
  resume();
 
- const savedAdmin = localStorage.getItem('voyager_user_account');
- let parsedAdmin: any = {};
- if (savedAdmin) {
-   try { parsedAdmin = JSON.parse(savedAdmin); } catch (e) {}
- }
- const rawAdmin = parsedAdmin.displayName || parsedAdmin.name || userName || 'Federico';
- const adminName = rawAdmin.replace(/\s*\(.*?\)/g, '').trim().split(' ')[0] || 'Federico';
+ const verifiedAdminFirst = verifiedIdentity.status === 'verified' ? verifiedIdentity.firstName : null;
+ const adminGreetingPrefixEn = verifiedAdminFirst ? `Hello, ${verifiedAdminFirst}!` : 'Hello!';
+ const adminGreetingPrefixEs = verifiedAdminFirst ? `¡Hola, ${verifiedAdminFirst}!` : '¡Hola!';
  const speech = selectedLang === 'EN'
- ? `Hello, ${adminName}! Welcome to the USA Voyager Admin Portal. As your business intelligence AI partner, I am ready to review system metrics, student diagnostics, or business economics. What would you like to focus on today?`
- : `¡Hola, ${adminName}! Bienvenido al Portal de Administración de USA Voyager. Como tu socio de inteligencia de negocios, estoy listo para revisar métricas del sistema, diagnósticos de estudiantes o economía del negocio. ¿En qué deseas enfocarte hoy?`;
+ ? `${adminGreetingPrefixEn} Welcome to the USA Voyager Admin Portal. As your business intelligence AI partner, I am ready to review system metrics, student diagnostics, or business economics. What would you like to focus on today?`
+ : `${adminGreetingPrefixEs} Te doy la bienvenida al Portal de Administración de USA Voyager. Como tu socio de inteligencia de negocios, estoy listo para revisar métricas del sistema, diagnósticos de estudiantes o economía del negocio. ¿En qué deseas enfocarte hoy?`;
 
  setChatMessages(prev => {
  if (prev.some(m => m.id === 'welcome_admin')) return prev;
@@ -5270,9 +5488,10 @@ Reglas esenciales:
  ];
  });
 
- const adminSystemInstructions = `[INSTRUCCIÓN DE SISTEMA: Estás actuando como el Asesor de Inteligencia de Negocios y Portal de Administración de USA Voyager para ${adminName}.
+ const adminTargetLabel = verifiedAdminFirst || 'el administrador verificado';
+ const adminSystemInstructions = `[INSTRUCCIÓN DE SISTEMA: Estás actuando como el Asesor de Inteligencia de Negocios y Portal de Administración de USA Voyager para ${adminTargetLabel}.
 Eres un socio de inteligencia ejecutiva, estratégico, claro y conciso.
-Tu objetivo es ayudar a ${adminName} a revisar métricas de plataforma, retención de estudiantes, docentes, ingresos por país y diagnósticos del sistema.
+Tu objetivo es ayudar a ${adminTargetLabel} a revisar métricas de plataforma, retención de estudiantes, docentes, ingresos por país y diagnósticos del sistema.
 Escucha activamente la voz del administrador y responde con datos y análisis claros.]`;
 
  if (isConnected) {
@@ -5288,8 +5507,842 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
  if (rightPanelTab !== 'membership') {
    membershipArrivalGreetedRef.current = false;
  }
+ // Synchronize authoritative server-side ContextDomain and lesson boundary on tab/section transitions
+ if (isConnected) {
+   const hasExplicitLessonInChat = rightPanelTab === 'chat' && Boolean(activeGuidedLesson);
+   const domainForTab = resolveContextDomainForLocation({
+     activeTab: rightPanelTab,
+     hasExplicitActiveLesson: hasExplicitLessonInChat,
+   });
+   sendContextUpdate({
+     domain: domainForTab,
+     activeTab: rightPanelTab,
+     selectedLang,
+     clearActiveLesson: !hasExplicitLessonInChat,
+     ...((rightPanelTab === 'chat' || rightPanelTab === 'home') && welcomeQuestionnaireRef.current.active
+       ? {
+           customContextSummary: buildQuestionnaireLiveContextSummary(
+             welcomeQuestionnaireRef.current,
+             selectedLang
+           ),
+           ...(welcomeQuestionnaireRef.current.answers.ageApproved && welcomeQuestionnaireRef.current.answers.age !== null
+             ? { clientAgeHint: welcomeQuestionnaireRef.current.answers.age }
+             : {}),
+         }
+       : {}),
+     ...(hasExplicitLessonInChat && activeGuidedLesson
+       ? {
+           activeLessonTitle: activeGuidedLesson.title,
+           activeLessonId: activeGuidedLesson.id,
+           activeLessonLevel: activeGuidedLesson.level,
+           activeLessonObjective: activeGuidedLesson.objective,
+           activeLessonInstructions: activeGuidedLesson.instructions,
+         }
+       : {}),
+   });
+ }
  lastVisitedTabRef.current = rightPanelTab;
- }, [rightPanelTab, selectedLang, isConnected, isEnglishOnlyMode, isSpanishOnlyMode, isBilingualMode, isTranslateMode, isListenOnly]);
+ }, [rightPanelTab, selectedLang, isConnected, isEnglishOnlyMode, isSpanishOnlyMode, isBilingualMode, isTranslateMode, activeGuidedLesson, sendContextUpdate]);
+
+ // Conversational Welcome Questionnaire handlers (integrated in CHARLA)
+ const syncQuestionnaireContextToSession = useCallback(
+   (nextState: WelcomeQuestionnaireState, extra?: { verifiedDisplayName?: string; userGoal?: string; userLevel?: string }) => {
+     if (!isConnectedRef.current) return;
+     const approvedAge = nextState.answers.ageApproved ? nextState.answers.age : null;
+     const typedFullName = [nextState.answers.firstName, nextState.answers.lastName].filter(Boolean).join(' ').trim();
+     const resolvedDisplayName =
+       extra?.verifiedDisplayName !== undefined
+         ? extra.verifiedDisplayName
+         : nextState.isDemoMode
+           ? typedFullName
+           : typedFullName || undefined;
+     sendContextUpdate({
+       ...(approvedAge !== null && isMinorAge(approvedAge) ? { domain: 'EDUCATION_CHAT' } : {}),
+       customContextSummary: nextState.active
+         ? buildQuestionnaireLiveContextSummary(nextState, selectedLang)
+         : '',
+       ...(approvedAge !== null ? { clientAgeHint: approvedAge } : {}),
+       ...(resolvedDisplayName !== undefined ? { verifiedDisplayName: resolvedDisplayName } : {}),
+       ...(extra?.userGoal !== undefined
+         ? { userGoal: extra.userGoal }
+         : nextState.isDemoMode
+           ? { userGoal: '' }
+           : {}),
+       ...(extra?.userLevel !== undefined
+         ? { userLevel: extra.userLevel }
+         : nextState.isDemoMode
+           ? { userLevel: '' }
+           : {}),
+     });
+   },
+   [selectedLang, sendContextUpdate]
+ );
+
+ const cueVoyagerForQuestionnaireStep = useCallback(
+   (nextState: WelcomeQuestionnaireState, confirmedLabel?: string, skipDuplicateAck = false) => {
+     if (!isConnectedRef.current || !nextState.active) return;
+     const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
+     const nextPrompt = buildQuestionnaireStepPrompt(nextState.step, nextState.answers, lang);
+     const nextOptions = getOptionsForStep(nextState.step, nextState.answers.age);
+     const optionsHint =
+       nextOptions.length > 0
+         ? ` Briefly describe these exact options aloud so the user can tell you which one to pick: ${nextOptions
+             .map((o) => (lang === 'ES' ? `${o.labelES}${o.descriptionES ? ` (${o.descriptionES})` : ''}` : `${o.labelEN}${o.descriptionEN ? ` (${o.descriptionEN})` : ''}`))
+             .join('; ')}.`
+         : '';
+     const typedFirst = (nextState.answers.firstName || '').trim();
+     const nameRule = typedFirst
+       ? `Address the user ONLY as "${typedFirst}" — NEVER use any other name or prior account name.`
+       : 'Do NOT invent or use any account name.';
+     const approvedAge = nextState.answers.ageApproved ? nextState.answers.age : null;
+     const ageRule =
+       approvedAge !== null && isMinorAge(approvedAge)
+         ? `Approved age is ${approvedAge} (MINOR <18): immediately use warm, encouraging, age-appropriate language and strict minor protections.`
+         : approvedAge !== null
+           ? `Approved age is ${approvedAge}: adapt your tone, vocabulary, and examples to this age immediately.`
+           : '';
+     const profileOnlyRule =
+       'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): Do NOT teach English, do NOT ask open-ended tutoring or topic questions (e.g. never ask what they want to practice today), do NOT mention prior goals/travel history, and do NOT go off-topic. Max 1–2 short sentences.';
+
+     if (nextState.step === 'review_approval') {
+       sendText(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE REVIEW: ${profileOnlyRule} ${nameRule} The user just confirmed "${confirmedLabel || 'their answer'}". All profile questions are answered. Briefly invite them in ${lang === 'ES' ? 'Spanish' : 'English'} to review their summary on screen and approve to save or edit any answer. ${ageRule}]`
+       );
+       return;
+     }
+
+     if (nextState.step === 'completed') {
+       sendText(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE COMPLETED: ${profileOnlyRule} ${nameRule} ${nextState.isDemoMode ? 'The Demo Onboarding profile summary was approved (no real profile modified).' : 'The user explicitly approved and saved their profile.'} Briefly confirm their profile is ready in ${lang === 'ES' ? 'Spanish' : 'English'} using their name (${typedFirst}). ${ageRule}]`
+       );
+       return;
+     }
+
+     if (nextState.step === 'student_weekly_time') {
+       sendText(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (student_weekly_time): ${profileOnlyRule} ${nameRule} The user just confirmed "${confirmedLabel || 'their answer'}". Ask ONLY this exact question in ${lang === 'ES' ? 'Spanish' : 'English'} (do NOT collect specific days or times in this step): "${nextPrompt}". Accept a simple number or range, confirm the total back, and tell them they can change it later. ${ageRule}]`
+       );
+       return;
+     }
+
+     if (nextState.step === 'student_schedule') {
+       const weeklyConfirmNote =
+         nextState.answers.studentWeeklyHours !== null
+           ? lang === 'ES'
+             ? ` First confirm their total weekly availability (${formatWeeklyHoursLabel(nextState.answers.studentWeeklyHours, 'ES')}) and tell them they can change it later.`
+             : ` First confirm their total weekly availability (${formatWeeklyHoursLabel(nextState.answers.studentWeeklyHours, 'EN')}) and tell them they can change it later.`
+           : '';
+       sendText(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (student_schedule): ${profileOnlyRule} ${nameRule}${weeklyConfirmNote} Then ask ONLY this single question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}". Allow different times per day and multiple blocks per day; provide child-friendly follow-ups if they are unsure; then show the weekly schedule with total weekly hours for confirmation against availability and say they can change it later. ${ageRule}]`
+       );
+       return;
+     }
+
+     if (nextState.step === 'english_level') {
+       sendText(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (english_level): ${profileOnlyRule} ${nameRule} The user just confirmed "${confirmedLabel || 'their answer'}". Ask ONLY: "${nextPrompt}" with ONLY these exact 4 options (NO A1–C2 labels, NO "No estoy seguro", NO extra descriptions): ${nextOptions.map((o) => (lang === 'ES' ? o.labelES : o.labelEN)).join(', ')}. ${ageRule}]`
+       );
+       return;
+     }
+
+     const ackInstruction = skipDuplicateAck
+       ? `You ALREADY said a short acknowledgment for "${confirmedLabel || 'their answer'}" — do NOT repeat "¡Perfecto!" or repeat the user's name again. Go straight into noting "${confirmedLabel || 'their answer'}" briefly if helpful and asking ONLY this exact next profile question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".`
+       : `The user just confirmed "${confirmedLabel || 'their answer'}". Briefly acknowledge once (never repeat "¡Perfecto!" or the user's name twice) and ask ONLY this exact next profile question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".`;
+
+     sendText(
+       `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (${nextState.step}): ${profileOnlyRule} ${nameRule} ${ackInstruction}${optionsHint} ${ageRule}]`
+     );
+   },
+   [isLoggedIn, selectedLang, sendText]
+ );
+
+ const appendQuestionnairePromptLog = useCallback(
+   (step: WelcomeQuestionnaireStep, answersSnapshot: WelcomeQuestionnaireState['answers']) => {
+     const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
+     const qText = buildQuestionnaireStepPrompt(step, answersSnapshot, lang);
+     if (!qText) return;
+     const targetTab = rightPanelTab === 'home' ? 'home' : 'chat';
+     setChatMessages((prev) => {
+       const last = prev[prev.length - 1];
+       if (last && last.sender === 'voyager' && last.text === qText && last.tab === targetTab) return prev;
+       return [
+         ...prev,
+         {
+           id: `welcome_q_prompt_${step}_${Date.now()}`,
+           sender: 'voyager',
+           text: qText,
+           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+           timeMs: Date.now(),
+           tab: targetTab,
+         },
+       ];
+     });
+   },
+   [isLoggedIn, rightPanelTab, selectedLang, setChatMessages]
+ );
+
+ const handleQuestionnaireConfirmName = useCallback(
+   (firstName: string, lastName: string) => {
+     const cleanedFirst = firstName.trim();
+     const cleanedLast = lastName.trim();
+     if (!cleanedFirst) return;
+     const fullName = [cleanedFirst, cleanedLast].filter(Boolean).join(' ');
+     const current = welcomeQuestionnaireRef.current;
+     if (!current.isDemoMode) {
+       setUserName(fullName);
+       setUserLastName(cleanedLast);
+     }
+     addUserMessage(fullName);
+
+     const nextState = commitApprovedStepAnswer(current, 'name', {
+       firstName: cleanedFirst,
+       lastName: cleanedLast,
+     });
+     setWelcomeQuestionnaire(nextState);
+     syncQuestionnaireContextToSession(nextState, { verifiedDisplayName: fullName });
+     if (isConnectedRef.current) {
+       cueVoyagerForQuestionnaireStep(nextState, fullName);
+     } else {
+       appendQuestionnairePromptLog(nextState.step, nextState.answers);
+     }
+   },
+   [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, syncQuestionnaireContextToSession]
+ );
+
+ const handleQuestionnaireConfirmAge = useCallback(
+   (age: number, fromVoiceTool = false) => {
+     const clamped = Math.max(5, Math.min(120, Math.floor(age)));
+     const current = welcomeQuestionnaireRef.current;
+     if (!current.isDemoMode) {
+       setUserAge(String(clamped));
+     }
+     const ageDisplay = (isLoggedIn ? selectedLang : 'ES') === 'ES' ? `${clamped} años` : `${clamped} years old`;
+     if (!fromVoiceTool) {
+       addUserMessage(ageDisplay);
+     }
+
+     const nextState = commitApprovedStepAnswer(current, 'age', clamped);
+     setWelcomeQuestionnaire(nextState);
+     syncQuestionnaireContextToSession(nextState);
+     // Age updates trigger a server policy boundary reconnect; cueVoyagerForQuestionnaireStep is queued & flushed cleanly right after reconnect
+     if (isConnectedRef.current) {
+       cueVoyagerForQuestionnaireStep(nextState, ageDisplay, fromVoiceTool);
+     } else {
+       appendQuestionnairePromptLog(nextState.step, nextState.answers);
+     }
+   },
+   [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
+ );
+
+  const handleQuestionnaireSelectOption = useCallback(
+    (step: WelcomeQuestionnaireStep, optionId: string, fromVoiceTool = false) => {
+      const current = welcomeQuestionnaireRef.current;
+      if (step === 'track' && !isTrackAllowedForAge(optionId, current.answers.age)) {
+        return;
+      }
+      const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
+      const label = getOptionLabel(step, optionId, lang);
+      if (!fromVoiceTool && label) {
+        addUserMessage(label);
+      }
+      const nextState = commitApprovedStepAnswer(current, step, optionId);
+      setWelcomeQuestionnaire(nextState);
+      syncQuestionnaireContextToSession(nextState);
+      if (!fromVoiceTool) {
+        if (isConnectedRef.current) {
+          cueVoyagerForQuestionnaireStep(nextState, label || optionId);
+        } else {
+          appendQuestionnairePromptLog(nextState.step, nextState.answers);
+        }
+      }
+    },
+    [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
+  );
+
+  const handleQuestionnaireConfirmInterests = useCallback(
+    (interests: string[], fromVoiceTool = false) => {
+      const cleaned = sanitizePersonalInterests(interests);
+      if (cleaned.length === 0) return;
+      const label = cleaned.join(', ');
+      if (!fromVoiceTool && label) {
+        addUserMessage(label);
+      }
+      const nextState = commitApprovedStepAnswer(
+        welcomeQuestionnaireRef.current,
+        'personal_interests',
+        cleaned
+      );
+      setWelcomeQuestionnaire(nextState);
+      syncQuestionnaireContextToSession(nextState);
+      if (!fromVoiceTool) {
+        if (isConnectedRef.current) {
+          cueVoyagerForQuestionnaireStep(nextState, label);
+        } else {
+          appendQuestionnairePromptLog(nextState.step, nextState.answers);
+        }
+      }
+    },
+    [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, syncQuestionnaireContextToSession]
+  );
+
+  const handleQuestionnaireConfirmWeeklyTime = useCallback(
+    (hours: number, fromVoiceTool = false) => {
+      const clamped = Math.max(1, Math.min(40, Math.round(hours)));
+      const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
+      const label = formatWeeklyHoursLabel(clamped, lang);
+      if (!fromVoiceTool && label) {
+        addUserMessage(label);
+      }
+      const nextState = commitApprovedStepAnswer(
+        welcomeQuestionnaireRef.current,
+        'student_weekly_time',
+        clamped
+      );
+      setWelcomeQuestionnaire(nextState);
+      syncQuestionnaireContextToSession(nextState);
+      if (!fromVoiceTool) {
+        if (isConnectedRef.current) {
+          cueVoyagerForQuestionnaireStep(nextState, label);
+        } else {
+          const confirmText =
+            lang === 'ES'
+              ? `Perfecto, anotamos ${label}. Puedes cambiarlo después.`
+              : `Great, we recorded ${label}. You can change it later.`;
+          const targetTab = rightPanelTab === 'home' ? 'home' : 'chat';
+          setChatMessages((prev) => [
+            ...prev,
+            {
+              id: `welcome_q_confirm_hours_${Date.now()}`,
+              sender: 'voyager',
+              text: confirmText,
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              timeMs: Date.now(),
+              tab: targetTab,
+            },
+          ]);
+          appendQuestionnairePromptLog(nextState.step, nextState.answers);
+        }
+      }
+    },
+    [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, isLoggedIn, rightPanelTab, selectedLang, setChatMessages, syncQuestionnaireContextToSession]
+  );
+
+  const handleQuestionnaireConfirmSchedule = useCallback(
+    (windows: StudentScheduleWindow[], fromVoiceTool = false) => {
+      const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
+      const label = formatStudentScheduleSummary(windows, lang);
+      if (!fromVoiceTool && label) {
+        addUserMessage(label);
+      }
+      const nextState = commitApprovedStepAnswer(
+        welcomeQuestionnaireRef.current,
+        'student_schedule',
+        windows
+      );
+      setWelcomeQuestionnaire(nextState);
+      syncQuestionnaireContextToSession(nextState);
+      if (!fromVoiceTool) {
+        if (isConnectedRef.current) {
+          cueVoyagerForQuestionnaireStep(nextState, label);
+        } else {
+          appendQuestionnairePromptLog(nextState.step, nextState.answers);
+        }
+      }
+    },
+    [addUserMessage, appendQuestionnairePromptLog, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
+  );
+
+  const handleQuestionnaireApproveAndSaveAll = useCallback(async () => {
+    const current = welcomeQuestionnaireRef.current;
+    if (!current.active || isSavingWelcomeQuestionnaire) return;
+
+    const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
+    const payload = buildQuestionnaireProfilePayload(
+      current.answers,
+      current.isDemoMode ? null : verifiedProfileDoc,
+      lang
+    );
+
+    const enabledScheduleDays = Array.isArray(current.answers.studentSchedule)
+      ? current.answers.studentSchedule
+          .filter((w) => w && w.enabled)
+          .map((w) => ({
+            dayOfWeek: w.dayOfWeek,
+            enabled: true,
+            startTime: w.startTime,
+            endTime: w.endTime,
+            repeats: w.repeats !== false,
+          }))
+      : [];
+
+    // Demo Onboarding Mode: create a temporary in-memory profile (never touches real Firestore account) and open MI PERFIL
+    if (current.isDemoMode) {
+      if (enabledScheduleDays.length > 0) {
+        // Persist into isolated demo_temp_profile availability key only (omit weeklyGoalHours so real voyager_user_account is untouched)
+        applyVoiceAvailabilityToLocalStorage('demo_temp_profile', {
+          replaceAllDays: true,
+          days: enabledScheduleDays,
+        });
+      }
+      const tempProfile: Partial<UserProfileData> = {
+        ...payload,
+        studentId: 'DEMO-TEMP',
+        email: '',
+        createdAt: new Date().toISOString(),
+      };
+      const completedDemoState: WelcomeQuestionnaireState = {
+        ...current,
+        active: true,
+        step: 'completed',
+        pendingProposal: null,
+        reviewRejected: false,
+        demoSavedPreview: tempProfile,
+        savedAt: new Date().toISOString(),
+      };
+      setTempDemoProfile(tempProfile);
+      setWelcomeQuestionnaire(completedDemoState);
+      syncQuestionnaireContextToSession(completedDemoState, {
+        verifiedDisplayName: payload.name || undefined,
+        userGoal: payload.goal || undefined,
+        userLevel: payload.levelEstimate || undefined,
+      });
+      cueVoyagerForQuestionnaireStep(completedDemoState, 'Aprobado (Demo)');
+      setRoadmapSubTab('welcome');
+      setRightPanelTab('roadmap');
+      return;
+    }
+
+    const uid = auth.currentUser?.uid || authUser?.uid || verifiedProfileDoc?.uid || null;
+
+    setIsSavingWelcomeQuestionnaire(true);
+    try {
+      let savedProfile: UserProfileData = {
+        ...(verifiedProfileDoc || {}),
+        ...payload,
+      };
+      if (uid) {
+        savedProfile = await saveUserProfile(uid, payload);
+      }
+      if (enabledScheduleDays.length > 0) {
+        const storageKey = authUser?.email || savedProfile.email || savedProfile.name || 'student';
+        applyVoiceAvailabilityToLocalStorage(storageKey, {
+          weeklyGoalHours: current.answers.studentWeeklyHours ?? undefined,
+          replaceAllDays: true,
+          days: enabledScheduleDays,
+        });
+      }
+      setVerifiedProfileDoc(savedProfile);
+      if (savedProfile.name) setUserName(savedProfile.name);
+      if (typeof savedProfile.lastName === 'string') setUserLastName(savedProfile.lastName);
+      if (typeof savedProfile.age === 'number') setUserAge(String(savedProfile.age));
+      window.dispatchEvent(new Event('voyager_profile_updated'));
+
+     const completedState: WelcomeQuestionnaireState = {
+       ...current,
+       active: false,
+       step: 'completed',
+       pendingProposal: null,
+       reviewRejected: false,
+       savedAt: new Date().toISOString(),
+     };
+     setWelcomeQuestionnaire(completedState);
+     syncQuestionnaireContextToSession(completedState, {
+       verifiedDisplayName: savedProfile.name || undefined,
+       userGoal: savedProfile.goal || undefined,
+       userLevel: savedProfile.levelEstimate || undefined,
+     });
+     cueVoyagerForQuestionnaireStep(completedState, 'Aprobado');
+
+     const completionMsg = buildQuestionnaireStepPrompt('completed', current.answers, lang);
+     const targetTab = rightPanelTab === 'home' ? 'home' : 'chat';
+     setChatMessages((prev) => [
+       ...prev,
+       {
+         id: `welcome_q_done_${Date.now()}`,
+         sender: 'voyager',
+         text: completionMsg,
+         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+         timeMs: Date.now(),
+         tab: targetTab,
+       },
+     ]);
+   } finally {
+     setIsSavingWelcomeQuestionnaire(false);
+   }
+ }, [
+   authUser?.uid,
+   cueVoyagerForQuestionnaireStep,
+   isLoggedIn,
+   isSavingWelcomeQuestionnaire,
+   rightPanelTab,
+   selectedLang,
+   setChatMessages,
+   syncQuestionnaireContextToSession,
+   verifiedProfileDoc,
+ ]);
+
+ const handleStartOnboardingDemo = useCallback(() => {
+   const demoState = createDemoOnboardingState();
+   const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
+   const targetTab = isLoggedIn ? 'chat' : 'home';
+
+   // 1. Erase ALL previous live audio & Gemini session memory by tearing down any active WebSocket session
+   voyagerVoice.silenceAll();
+   stopPlayback();
+   const wasConnected = isConnectedRef.current;
+   if (wasConnected) {
+     disconnect();
+   }
+
+   // 2. Reset local questionnaire & transcript state to a completely blank slate
+   setActiveGuidedLesson(null);
+   setCurrentBookmarkedChatId(null);
+   setOnboardingStep(0);
+   setIsLiveVoiceActive(false);
+   setTempDemoProfile(null);
+   setWelcomeQuestionnaire(demoState);
+   if (isLoggedIn) {
+     setChatMessages([]);
+     setRightPanelTab('chat');
+     setHasInteracted(true);
+   } else {
+     setChatMessages((prev) => prev.filter((m) => m.tab !== 'home'));
+     setRightPanelTab('home');
+   }
+
+   const step1Prompt = buildQuestionnaireStepPrompt('name', demoState.answers, lang);
+   const demoOpeningCue =
+     lang === 'ES'
+       ? `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA (VOZ DESACTIVADA EN EL PASO DE NOMBRE): Esta es una sesión completamente nueva sin memoria previa. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA en español ("bo-ya-her" ni "vo-ya-her"). En este momento NO estás enseñando inglés ni ofreciendo lecciones, ejercicios ni temas externos; tu ÚNICA tarea es crear el perfil del usuario paso a paso con las preguntas del cuestionario. Sé breve (1–2 frases). Di exactamente esta bienvenida del Paso 1: "Soy Voyager, tu tutor de inglés. Puedes hablarme o escribir. Por favor pon tu nombre completo para que quede correcto en las casillas de abajo y toca \"Confirmar nombre\"." NO digas "La voz se activará automáticamente para las demás preguntas" ni menciones que la voz se activará después, NO agregues "¿Cómo te llamas?" al final, NO digas "¡Perfecto, anotado!" y NO pases a la edad hasta que el usuario escriba su nombre y apellido y toque Confirmar nombre.]`
+       : `[PROFILE-CREATION-ONLY — WELCOME QUESTIONNAIRE DEMO IN CHARLA (VOICE DISABLED ON NAME STEP): This is a completely fresh session with zero prior memory. Always pronounce "Voyager" in crisp American English ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/). Right now you are NOT teaching English or offering lessons, exercises, or unrelated topics; your ONLY job is to build the user's profile step by step through the questionnaire. Keep it concise (1–2 sentences). Deliver Step 1: "${step1Prompt}". Do NOT mention voice activating automatically for remaining questions, do NOT append "What is your name?", do NOT say "Got it!", and do NOT move to Age until the user types both first and last name and taps Confirm name.]`;
+
+   // 3. Spin up a brand-new Gemini Live session with zero memory of prior answers
+   const launchFreshSession = () => {
+     connect(demoOpeningCue, true, lang);
+     setTimeout(() => {
+       if (targetTab === 'home') {
+         homeChatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+       } else {
+         chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+       }
+     }, 80);
+   };
+
+   if (wasConnected) {
+     setTimeout(launchFreshSession, 200);
+   } else {
+     launchFreshSession();
+   }
+ }, [connect, disconnect, isLoggedIn, selectedLang, setChatMessages, stopPlayback]);
+
+ const handleExitOnboardingDemo = useCallback(() => {
+   const closedState = createInitialQuestionnaireState(verifiedProfileDoc, false);
+   setTempDemoProfile(null);
+   setWelcomeQuestionnaire(closedState);
+   voyagerVoice.silenceAll();
+   stopPlayback();
+   if (isConnectedRef.current) {
+     disconnect();
+   }
+   if (!isLoggedIn) {
+     setChatMessages((prev) => [
+       ...prev.filter((m) => m.tab !== 'home'),
+       {
+         id: `home_welcome_guest_${Date.now()}`,
+         sender: 'voyager',
+         text: translations.ES.welcomeMsg,
+         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+         timeMs: Date.now(),
+         tab: 'home',
+       },
+     ]);
+   }
+ }, [disconnect, isLoggedIn, setChatMessages, stopPlayback, verifiedProfileDoc]);
+
+ const handleQuestionnaireRejectSaveAll = useCallback(() => {
+   const updated = rejectQuestionnaireReview(welcomeQuestionnaireRef.current);
+   setWelcomeQuestionnaire(updated);
+   syncQuestionnaireContextToSession(updated);
+ }, [syncQuestionnaireContextToSession]);
+
+  const handleQuestionnaireApprovePending = useCallback(() => {
+    const pending = welcomeQuestionnaireRef.current.pendingProposal;
+    if (!pending) return;
+    if (pending.step === 'age' && typeof pending.value === 'number') {
+      handleQuestionnaireConfirmAge(pending.value);
+    } else if (pending.step === 'personal_interests' && Array.isArray(pending.value)) {
+      handleQuestionnaireConfirmInterests(pending.value as string[]);
+    } else if (pending.step === 'student_weekly_time' && typeof pending.value === 'number') {
+      handleQuestionnaireConfirmWeeklyTime(pending.value);
+    } else if (pending.step === 'student_schedule' && Array.isArray(pending.value)) {
+      handleQuestionnaireConfirmSchedule(pending.value as StudentScheduleWindow[]);
+    } else if (typeof pending.value === 'string') {
+      handleQuestionnaireSelectOption(pending.step, pending.value);
+    }
+  }, [
+    handleQuestionnaireConfirmAge,
+    handleQuestionnaireConfirmInterests,
+    handleQuestionnaireConfirmSchedule,
+    handleQuestionnaireConfirmWeeklyTime,
+    handleQuestionnaireSelectOption,
+  ]);
+
+  const handleQuestionnaireDismissPending = useCallback(() => {
+    setWelcomeQuestionnaire((prev) => ({ ...prev, pendingProposal: null }));
+  }, []);
+
+  const handleQuestionnaireEditStep = useCallback((step: WelcomeQuestionnaireStep) => {
+    setWelcomeQuestionnaire((prev) => {
+      const targetStep: WelcomeQuestionnaireStep =
+        step === 'track' && shouldAutoAssignStudentForAge(prev.answers.age)
+          ? 'student_school_level'
+          : step;
+      const nextAnswers = { ...prev.answers };
+      if (targetStep === 'name') nextAnswers.nameConfirmedByTyping = false;
+      if (targetStep === 'age') nextAnswers.ageApproved = false;
+      const updated: WelcomeQuestionnaireState = {
+        ...prev,
+        step: targetStep,
+        answers: nextAnswers,
+        pendingProposal: null,
+        reviewRejected: false,
+      };
+      syncQuestionnaireContextToSession(updated);
+      return updated;
+    });
+  }, [syncQuestionnaireContextToSession]);
+
+  // Listen for Voyager voice/tool proposals inside CHARLA:
+  // - Never overwrites typed name
+  // - For AGE: ALWAYS requires Voyager to repeat the age aloud and wait for explicit user confirmation (shouldConfirmPending === true)
+  // - For other steps (track, goals, interests, weekly time, schedule, English level): shows green checkmark briefly and advances cleanly
+  useEffect(() => {
+    const onProposal = (e: Event) => {
+      const detail = (e as CustomEvent<VoiceWelcomeQuestionnaireProposalPayload>).detail;
+      const current = welcomeQuestionnaireRef.current;
+      if (!detail || !current.active) return;
+
+      const { nextState, shouldConfirmPending, shouldFinalizeAll } = applyVoyagerProposalToState(
+        current,
+        detail
+      );
+
+      if (shouldFinalizeAll) {
+        void handleQuestionnaireApproveAndSaveAll();
+        return;
+      }
+
+      // Never allow voice tool to advance Step 1 (first + last name must be typed)
+      if (current.step === 'name') {
+        return;
+      }
+
+      const pending = nextState.pendingProposal || current.pendingProposal;
+      // Age and Weekly Schedule MUST NEVER auto-commit on first voice mention:
+      // - Age: Voyager repeats the exact age aloud first and waits for confirmation.
+      // - Weekly Schedule: Voyager shows the schedule + total weekly hours and prompts confirmation against availability before saving.
+      const canAutoConfirm =
+        Boolean(pending) &&
+        (pending!.step === 'age' || pending!.step === 'student_schedule'
+          ? shouldConfirmPending
+          : shouldConfirmPending || detail.approvePending !== false);
+
+      if (pending && canAutoConfirm) {
+        if (voyagerSelectTimerRef.current) {
+          clearTimeout(voyagerSelectTimerRef.current);
+        }
+        setVoyagerSelectedIndicator({ step: pending.step, value: pending.value });
+        voyagerSelectTimerRef.current = setTimeout(() => {
+          setVoyagerSelectedIndicator(null);
+          voyagerSelectTimerRef.current = null;
+          if (pending.step === 'age' && typeof pending.value === 'number') {
+            handleQuestionnaireConfirmAge(pending.value, true);
+          } else if (pending.step === 'personal_interests' && Array.isArray(pending.value)) {
+            handleQuestionnaireConfirmInterests(pending.value as string[], true);
+          } else if (pending.step === 'student_weekly_time' && typeof pending.value === 'number') {
+            handleQuestionnaireConfirmWeeklyTime(pending.value, true);
+          } else if (pending.step === 'student_schedule' && Array.isArray(pending.value)) {
+            handleQuestionnaireConfirmSchedule(pending.value as StudentScheduleWindow[], true);
+          } else if (typeof pending.value === 'string') {
+            handleQuestionnaireSelectOption(pending.step, pending.value, true);
+          }
+        }, 800);
+        return;
+      }
+
+      if (nextState !== current) {
+        setWelcomeQuestionnaire(nextState);
+        syncQuestionnaireContextToSession(nextState);
+      }
+    };
+
+    window.addEventListener(VOYAGER_QUESTIONNAIRE_PROPOSAL_EVENT, onProposal);
+    return () => window.removeEventListener(VOYAGER_QUESTIONNAIRE_PROPOSAL_EVENT, onProposal);
+  }, [
+    handleQuestionnaireApproveAndSaveAll,
+    handleQuestionnaireConfirmAge,
+    handleQuestionnaireConfirmInterests,
+    handleQuestionnaireConfirmSchedule,
+    handleQuestionnaireConfirmWeeklyTime,
+    handleQuestionnaireSelectOption,
+    syncQuestionnaireContextToSession,
+  ]);
+
+ // Scroll smoothly inside CHARLA or Home Demo when Welcome Questionnaire step or proposal updates
+ useEffect(() => {
+   if ((rightPanelTab === 'chat' || rightPanelTab === 'home') && welcomeQuestionnaire.active) {
+     setTimeout(() => {
+       if (rightPanelTab === 'home') {
+         homeChatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+       } else {
+         chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+       }
+     }, 60);
+   }
+ }, [rightPanelTab, welcomeQuestionnaire.active, welcomeQuestionnaire.step, welcomeQuestionnaire.pendingProposal]);
+
+ // Allow voice transcripts asking explicitly for the onboarding questionnaire demo to launch it cleanly
+ const lastVoiceDemoTriggerIdRef = useRef<string | null>(null);
+ useEffect(() => {
+   if (welcomeQuestionnaire.active) return;
+   if (rightPanelTab !== 'home' && rightPanelTab !== 'chat') return;
+   const lastMsg = chatMessages[chatMessages.length - 1];
+   if (!lastMsg || lastMsg.sender !== 'user' || lastMsg.id === lastVoiceDemoTriggerIdRef.current) return;
+   const normalized = (lastMsg.text || '')
+     .toLowerCase()
+     .normalize('NFD')
+     .replace(/[\u0300-\u036f]/g, '');
+   const asksForOnboardingDemo =
+     /\bdemo\b.*\b(cuestionario|onboarding|preguntas|questions|questionnaire)\b/.test(normalized) ||
+     /\b(cuestionario|onboarding|preguntas|questions|questionnaire)\b.*\bdemo\b/.test(normalized) ||
+     /\b(probar|iniciar|empezar|start|try)\b.*\b(cuestionario|onboarding)\b/.test(normalized);
+   if (asksForOnboardingDemo) {
+     lastVoiceDemoTriggerIdRef.current = lastMsg.id;
+     handleStartOnboardingDemo();
+   }
+ }, [chatMessages, handleStartOnboardingDemo, rightPanelTab, welcomeQuestionnaire.active]);
+
+ // Route open-ended chat text directly into the active Welcome Questionnaire (in CHARLA or Home Demo)
+ const tryHandleWelcomeQuestionnaireText = useCallback(
+   (rawText: string): boolean => {
+     if (rightPanelTab !== 'chat' && rightPanelTab !== 'home') return false;
+     const trimmed = rawText.trim();
+     if (!trimmed) return false;
+     const current = welcomeQuestionnaireRef.current;
+
+     if (!current.active) {
+       const normalized = trimmed.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+       const asksForOnboardingDemo =
+         /\bdemo\b.*\b(cuestionario|onboarding|preguntas|questions|questionnaire)\b/.test(normalized) ||
+         /\b(cuestionario|onboarding|preguntas|questions|questionnaire)\b.*\bdemo\b/.test(normalized) ||
+         /\b(probar|iniciar|empezar|start|try)\b.*\b(cuestionario|onboarding)\b/.test(normalized);
+       if (asksForOnboardingDemo) {
+         handleStartOnboardingDemo();
+         return true;
+       }
+       return false;
+     }
+
+     if (current.step === 'name') {
+       const parts = trimmed.split(/\s+/).filter(Boolean);
+       const firstName = parts[0] || '';
+       const lastName = parts.slice(1).join(' ');
+       if (firstName && lastName) {
+         handleQuestionnaireConfirmName(firstName, lastName);
+         return true;
+       }
+       return false;
+     }
+
+     if (current.step === 'age') {
+       const lower = trimmed.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+       if (
+         current.pendingProposal?.step === 'age' &&
+         typeof current.pendingProposal.value === 'number' &&
+         /^(si|yes|correcto|exacto|asi es|afirmativo|ok|dale|claro|confirmar|aprobar)\b/.test(lower)
+       ) {
+         handleQuestionnaireConfirmAge(current.pendingProposal.value);
+         return true;
+       }
+       const parsedAge = parseAgeFromText(trimmed);
+       if (parsedAge !== null) {
+         handleQuestionnaireConfirmAge(parsedAge);
+         return true;
+       }
+       return false;
+     }
+
+     if (current.step === 'personal_interests') {
+       const splitRaw = trimmed
+         .split(/[,;\n]+|\s+(?:y|and)\s+/i)
+         .map((item) => item.trim())
+         .filter(Boolean);
+       const cleaned = sanitizePersonalInterests(splitRaw);
+       if (cleaned.length > 0) {
+         handleQuestionnaireConfirmInterests(cleaned);
+         return true;
+       }
+       return false;
+     }
+
+     if (current.step === 'student_weekly_time') {
+       const parsedHours = parseWeeklyHoursValue(trimmed);
+       if (parsedHours !== null) {
+         handleQuestionnaireConfirmWeeklyTime(parsedHours);
+         return true;
+       }
+       return false;
+     }
+
+     if (current.step === 'student_schedule') {
+       const lower = trimmed.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+       if (
+         current.pendingProposal?.step === 'student_schedule' &&
+         Array.isArray(current.pendingProposal.value) &&
+         /^(si|yes|correcto|exacto|asi es|afirmativo|ok|dale|claro|confirmar|aprobar|guardar|perfecto)\b/.test(lower)
+       ) {
+         handleQuestionnaireConfirmSchedule(current.pendingProposal.value as StudentScheduleWindow[]);
+         return true;
+       }
+       return false;
+     }
+
+     if (current.step === 'review_approval') {
+       const lower = trimmed.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+       if (/^(si|yes|aprobar|approve|guardar|save|confirmar|confirm|ok|listo|dale|perfecto)\b/.test(lower)) {
+         addUserMessage(trimmed);
+         void handleQuestionnaireApproveAndSaveAll();
+         return true;
+       }
+       if (/^(no|rechazar|reject|cancelar|cancel|todavia no|espera)\b/.test(lower)) {
+         addUserMessage(trimmed);
+         handleQuestionnaireRejectSaveAll();
+         return true;
+       }
+       return false;
+     }
+
+     const matched = matchOptionFromText(current.step, trimmed, current.answers.age);
+     if (matched) {
+       handleQuestionnaireSelectOption(current.step, matched.id);
+       return true;
+     }
+
+     return false;
+   },
+   [
+     addUserMessage,
+     handleQuestionnaireApproveAndSaveAll,
+     handleQuestionnaireConfirmAge,
+     handleQuestionnaireConfirmInterests,
+     handleQuestionnaireConfirmName,
+     handleQuestionnaireConfirmWeeklyTime,
+     handleQuestionnaireRejectSaveAll,
+     handleQuestionnaireSelectOption,
+     handleStartOnboardingDemo,
+     rightPanelTab,
+   ]
+ );
 
  const getOnboardingStepTitle = (step: number, lang: 'EN' | 'ES') => {
  switch (step) {
@@ -5346,23 +6399,35 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
          }
        } catch (e) {}
      }
-     if (authUser || auth.currentUser || completed || isLoggedIn) {
-       setOnboardingStep(0);
-     } else {
-       setOnboardingStep(1);
-     }
+     // Always keep legacy separate-page wizard disabled (onboarding is now integrated in the chat flow)
+     setOnboardingStep(0);
      setRightPanelTab('home');
      setChosenStartMode(null);
      setExplanationCountdown(null);
      setIsFadingMascot(false);
-     connect(undefined, true)?.catch(() => {
-       speakText(translations[selectedLang].welcomeMsg);
-     });
-     setTimeout(() => {
-       if (!isConnected) {
-         speakText(translations[selectedLang].welcomeMsg);
+     const isGuestConnect = !(authUser || auth.currentUser || completed || isLoggedIn);
+     if (isGuestConnect) {
+       const activeDemo = welcomeQuestionnaireRef.current.active
+         ? welcomeQuestionnaireRef.current
+         : createDemoOnboardingState();
+       if (!welcomeQuestionnaireRef.current.active) {
+         setWelcomeQuestionnaire(activeDemo);
        }
-     }, 1500);
+       const stepPrompt = buildQuestionnaireStepPrompt(activeDemo.step, activeDemo.answers, 'ES');
+       const cleanCue = activeDemo.step === 'name'
+         ? `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA (VOZ DESACTIVADA EN EL PASO DE NOMBRE): Habla en español natural y cercano con tu voz de Voyager. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA en español ("bo-ya-her" ni "vo-ya-her"). NO inventes nombres, NO enseñes inglés todavía y NO pidas hacer clic en Google por ahora; estamos practicando el onboarding de un nuevo cliente. Di exactamente esta bienvenida breve: "Soy Voyager, tu tutor de inglés. Puedes hablarme o escribir. Por favor pon tu nombre completo para que quede correcto en las casillas de abajo y toca \"Confirmar nombre\"." NO digas "La voz se activará automáticamente para las demás preguntas" ni menciones que la voz se activará después, NO agregues "¿Cómo te llamas?" al final, NO digas "¡Perfecto, anotado!" y NO pases a la edad todavía.]`
+         : `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA: Habla en español natural y cercano con tu voz de Voyager. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA en español ("bo-ya-her" ni "vo-ya-her"). Pregunta únicamente el paso actual: "${stepPrompt}".]`;
+       connect(cleanCue, true, 'ES')?.catch(() => {});
+     } else {
+       connect(undefined, true)?.catch(() => {
+         speakText(translations[selectedLang].welcomeMsg);
+       });
+       setTimeout(() => {
+         if (!isConnected) {
+           speakText(translations[selectedLang].welcomeMsg);
+         }
+       }, 1500);
+     }
      resetReminderTimer();
    }, 400);
  };
@@ -5391,20 +6456,24 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
    }
  };
 
- // Mode click handler
+ // Mode click handler (onboarding preview only; live session mode updates flow through useConversationEngine)
  const handleModeSelection = (modeId: ConversationMode) => {
  setChosenStartMode(modeId);
- resetReminderTimer(); // Reset reminder timer so they get a fresh 15 seconds after selecting a mode
- 
- // Speak explanation of the selected mode
+ resetReminderTimer();
+
+ if (onboardingStep <= 0) return;
+
  let explanation = '';
  if (selectedLang === 'EN') {
  switch (modeId) {
+ case 'ADAPTIVE':
+ explanation = "In Adaptive mode, I automatically balance American English and helpful Spanish support to match your level.";
+ break;
  case 'SPANISH':
  explanation = "In Spanish mode, we will chat mostly in Spanish to answer your questions and explain idioms.";
  break;
  case 'BILINGUAL':
- explanation = "In Bilingual mode, I will respond first in Spanish and then repeat in English to help you build connections.";
+ explanation = "In Bilingual mode, we will blend American English practice with clear Spanish explanations.";
  break;
  case 'AMERICAN_ENGLISH':
  explanation = "In English mode, we will converse and practice strictly and only in American English.";
@@ -5412,17 +6481,17 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
  case 'LIVE_TRANSLATOR':
  explanation = "In Translator mode, I will instantly translate whatever you say between English and Spanish.";
  break;
- case 'LISTEN_ONLY':
- explanation = "In Listen mode, I will listen to your pronunciation and provide silent text corrections without speaking.";
- break;
  }
  } else {
  switch (modeId) {
+ case 'ADAPTIVE':
+ explanation = "En el modo adaptivo, equilibro automáticamente inglés americano y apoyo en español según tu nivel.";
+ break;
  case 'SPANISH':
  explanation = "En el modo español, conversaremos principalmente en español para responder tus preguntas y explicarte modismos.";
  break;
  case 'BILINGUAL':
- explanation = "En el modo bilingüe, te responderé primero en español y luego repetiré la idea en inglés para ayudarte a asociar ambos idiomas.";
+ explanation = "En el modo bilingüe, combinaremos práctica de inglés americano con explicaciones claras en español.";
  break;
  case 'AMERICAN_ENGLISH':
  explanation = "En el modo de inglés, conversaremos y practicaremos de forma estricta y únicamente en inglés americano.";
@@ -5430,16 +6499,11 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
  case 'LIVE_TRANSLATOR':
  explanation = "En el modo traductor, traduciré de forma instantánea todo lo que digas entre inglés y español.";
  break;
- case 'LISTEN_ONLY':
- explanation = "En el modo de escucha, escucharé tu pronunciación y te ofreceré correcciones por texto de manera silenciosa.";
- break;
  }
  }
- 
- if (explanation) {
- if (isConnected) {
+
+ if (explanation && isConnected) {
  sendText(`[SYSTEM INSTRUCTION: Please speak aloud the following text in your natural voice. Do not write any scores, tags, or explanations, just say this phrase clearly: "${explanation}"]`);
- }
  }
  };
 
@@ -5461,7 +6525,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
       if (selectedGoal === 'ESTUDIO') {
         const schoolText = selectedSchoolLevel ? ` (${selectedSchoolLevel})` : '';
         if (selectedAcademicGoal === 'PASS_EXAM') return `Academic: Pasar un Examen${schoolText}`;
-        if (selectedAcademicGoal === 'ACADEMIC_SUCCESS') return `Academic: Éxito Académico${schoolText}`;
+        if (selectedAcademicGoal === 'ACADEMIC_SUCCESS') return `Academic: Mejores calificaciones${schoolText}`;
         if (selectedAcademicGoal === 'STUDY_ABROAD') return `Academic: Estudiar en el Extranjero${schoolText}`;
         if (selectedAcademicGoal === 'IMPROVE_CONVERSATION') return `Academic: Mejorar Conversación${schoolText}`;
         if (selectedAcademicGoal === 'GENERAL_KNOWLEDGE') return `Academic: Cultura General${schoolText}`;
@@ -5613,7 +6677,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
 
  const greetingPrompt = ConversationModePolicy.getSystemInstructionsForMode(modeToUse, {
  selectedLang,
- userName,
+ userName: verifiedIdentity.fullName || undefined,
  userAge,
  userCountry,
  usState,
@@ -5623,7 +6687,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
  userRole
  });
  const onboardingWelcomePrompt = `[SYSTEM INSTRUCTION: Crucial Onboarding First Greeting. Speak aloud and write in the chat a warm welcome message in Spanish:
-1. Greet the student in grammatically correct SINGULAR Spanish: "¡Bienvenido, [Nombre]!" (e.g., "¡Bienvenido, Federico!") or "¡Bienvenida, [Nombre]!" or "¡Hola! Te doy la bienvenida a Voyager." NEVER use plural "¡Bienvenidos!" when addressing a single person.
+1. Greet the student in grammatically correct SINGULAR Spanish using ONLY their verified name if present ("¡Bienvenido, [Nombre]!" / "¡Bienvenida, [Nombre]!") or a friendly neutral greeting ("¡Hola! Te doy la bienvenida a Voyager.") if no verified name is present. NEVER invent or substitute a name, and NEVER use plural "¡Bienvenidos!" when addressing a single person.
 2. ALWAYS pronounce the name "Voyager" in natural American English ("VOY-uh-jer"), NEVER with Spanish phonetics.
 3. Remind them that you have placed them in Spanish mode ("Modo Español").
 4. Explain that you did this so you can explain to them clearly how the app works.
@@ -5647,24 +6711,15 @@ ${greetingPrompt}`;
  setChatMessages([]); // Clear system option explanations from chat history
  resume();
 
- const saved = localStorage.getItem('voyager_user_account');
- let userGoal = undefined;
- let userLevel = undefined;
- let userRole = undefined;
- let usState = undefined;
- if (saved) {
- try {
- const parsed = JSON.parse(saved);
- userGoal = parsed.goal;
- userLevel = parsed.levelEstimate;
- userRole = parsed.role;
- usState = parsed.usState || parsed.state;
- } catch (e) {}
- }
+ const scoped = authUser?.uid ? getLocalProfileCache(authUser.uid) : null;
+ const userGoal = scoped?.goal;
+ const userLevel = scoped?.levelEstimate;
+ const userRole = scoped?.role;
+ const usState = scoped?.usState || scoped?.state;
 
  const greetingPrompt = ConversationModePolicy.getSystemInstructionsForMode(modeToUse, {
  selectedLang,
- userName,
+ userName: verifiedIdentity.fullName || undefined,
  userAge,
  userCountry,
  usState,
@@ -5674,7 +6729,7 @@ ${greetingPrompt}`;
  userRole
  });
  const onboardingWelcomePrompt = `[SYSTEM INSTRUCTION: Crucial Onboarding First Greeting. Speak aloud and write in the chat a warm welcome message in Spanish:
-1. Greet the student in grammatically correct SINGULAR Spanish: "¡Bienvenido, [Nombre]!" (e.g., "¡Bienvenido, Federico!") or "¡Bienvenida, [Nombre]!" or "¡Hola! Te doy la bienvenida a Voyager." NEVER use plural "¡Bienvenidos!" when addressing a single person.
+1. Greet the student in grammatically correct SINGULAR Spanish using ONLY their verified name if present ("¡Bienvenido, [Nombre]!" / "¡Bienvenida, [Nombre]!") or a friendly neutral greeting ("¡Hola! Te doy la bienvenida a Voyager.") if no verified name is present. NEVER invent or substitute a name, and NEVER use plural "¡Bienvenidos!" when addressing a single person.
 2. ALWAYS pronounce the name "Voyager" in natural American English ("VOY-uh-jer"), NEVER with Spanish phonetics.
 3. Remind them that you have placed them in Spanish mode ("Modo Español").
 4. Explain that you did this so you can explain to them clearly how the app works.
@@ -5730,10 +6785,6 @@ ${greetingPrompt}`;
   };
 
  const handleRedoOnboarding = () => {
-   disconnect();
-   if (typeof window !== "undefined" && window.speechSynthesis) {
-     window.speechSynthesis.cancel();
-   }
    setSelectedGoal(null);
    setSelectedLevel(null);
    setSelectedProfSubGoal(null);
@@ -5743,13 +6794,11 @@ ${greetingPrompt}`;
    setSelectedViajanteSubGoal(null);
    setSelectedDocenteProfile(null);
    setSelectedDocenteGoal(null);
-   setHasInteracted(false);
-   setHasClickedConnect(true);
-   setOnboardingStep(1);
-   setRightPanelTab('home');
+   setOnboardingStep(0);
    setChosenStartMode(null);
    setExplanationCountdown(null);
    setShowReviewScreen(false);
+   handleStartOnboardingDemo();
  };
 
   const handlePlayButtonClick = () => {
@@ -5764,9 +6813,6 @@ ${greetingPrompt}`;
       handleStartConversation();
     } else if (isPaused) {
       resume();
-      if (typeof window !== "undefined" && window.speechSynthesis && window.speechSynthesis.paused) {
-        window.speechSynthesis.resume();
-      }
       if (rightPanelTab === 'home') {
         setRightPanelTab("chat");
       }
@@ -6336,48 +7382,33 @@ ${greetingPrompt}`;
   );
 
   const isMiPerfilPassport = rightPanelTab === 'roadmap';
-  const localProfileCacheForPassport = getLocalProfileCache() as any;
-  const passportStudentId = isLoggedIn ? (localProfileCacheForPassport?.studentId || 'STU-001') : '';
+  const localProfileCacheForPassport = authUser?.uid ? (getLocalProfileCache(authUser.uid) as any) : null;
+  const passportStudentId = tempDemoProfile
+    ? 'DEMO-TEMP'
+    : isLoggedIn
+      ? (localProfileCacheForPassport?.studentId || 'STU-001')
+      : '';
   const passportSurname = (() => {
+    if (rightPanelTab === 'admin') {
+      return dynamicStudentFullName || '';
+    }
+    if (rightPanelTab === 'teachers' && activePassportRole === 'teacher') {
+      return dynamicStudentFullName || '';
+    }
     if (rightPanelTab === 'membership') {
       if (!isLoggedIn) return selectedLang === 'EN' ? 'GUEST' : 'INVITADO';
-      return (dynamicStudentFullName || 'FEDERICO').trim().split(/\s+/)[0] || 'FEDERICO';
+      return verifiedIdentity.firstName ? verifiedIdentity.firstName.toUpperCase() : '';
+    }
+    if (rightPanelTab === 'roadmap') {
+      if (tempDemoProfile?.name) return tempDemoProfile.name.toUpperCase();
+      if (!isLoggedIn) return selectedLang === 'EN' ? 'GUEST' : 'INVITADO';
+      return dynamicStudentFullName || '';
     }
     if (!isLoggedIn) return '';
     if (rightPanelTab === 'chat') return dynamicStudentFullName;
-    if (rightPanelTab !== 'roadmap') return '';
-    const extractSurname = (full?: string | null) => {
-      if (!full || !full.trim()) return '';
-      const cleaned = full.trim().replace(/\(Admin\)/gi, '').trim();
-      const parts = cleaned.split(/\s+/).filter(Boolean);
-      return parts.length > 1 ? parts.slice(1).join(' ') : '';
-    };
-    let surname =
-      (localProfileCacheForPassport?.lastName && String(localProfileCacheForPassport.lastName).trim()) ||
-      extractSurname(localProfileCacheForPassport?.name) ||
-      extractSurname(authUser?.displayName) ||
-      extractSurname(auth.currentUser?.displayName) ||
-      extractSurname(visitorFullName) ||
-      (userName && userName !== 'Estudiante' && userName !== 'Learner' ? extractSurname(userName) : '');
-    if (!surname) {
-      try {
-        const saved = localStorage.getItem('voyager_user_account');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed.lastName && String(parsed.lastName).trim()) {
-            surname = String(parsed.lastName).trim().replace(/\(Admin\)/gi, '').trim();
-          } else if (parsed.name && parsed.name !== 'Estudiante' && parsed.name !== 'Learner') {
-            surname = extractSurname(parsed.name);
-          }
-        }
-      } catch (e) {}
-    }
-    if (!surname && dynamicPassportTitle === 'FEDERICO') {
-      surname = 'SANDOVAL';
-    }
-    return surname ? surname.toUpperCase() : '';
+    return '';
   })();
-  const [roadmapMessagingUnreadCount, setRoadmapMessagingUnreadCount] = useState<number>(5);
+  const [roadmapMessagingUnreadCount, setRoadmapMessagingUnreadCount] = useState<number>(0);
 
   useEffect(() => {
     const handleUnreadChange = (event: Event) => {
@@ -6482,37 +7513,88 @@ ${greetingPrompt}`;
     };
   }, [scrollToProfileSection, handleStartLessonInChat]);
 
-  // Single source of truth for Passport color tier driven directly by the user's live membership plan:
-  // FREE -> TOURIST (Ultra-Dark Burgundy), BASIC -> RESIDENT (Ultra-Dark Hunter Green), PRO -> CITIZEN (Existing Navy Blue)
-  const activePassportPlan: NormalizedPlanId = useMemo(() => {
-    try {
-      const saved = typeof window !== 'undefined' ? localStorage.getItem('voyager_user_account') : null;
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed === 'object') {
-          if (parsed.plan && String(parsed.plan).trim()) {
-            return normalizeMembershipPlan(parsed.plan);
-          }
-          const isStoredAdmin = Boolean(
-            parsed.isAdmin ||
-            String(parsed.email || '').toLowerCase() === 'theorangesnowman@gmail.com'
-          );
-          return isStoredAdmin ? 'PRO' : 'FREE';
-        }
-      }
-    } catch (e) {}
-    if (isCurrentUserAdmin) {
-      return 'PRO';
-    }
-    return 'FREE';
-  }, [profileUpdateTrigger, authUser, isCurrentUserAdmin]);
-
-  // Keep document root data-passport-tier in sync so single passport cover & portaled menus inherit CSS variables immediately
+  // Keep document root data-passport-role in sync so the Passport cover & index-card tints
+  // exclusively reflect organizational role (Student=Blue, Teacher=Burgundy, Administrator=Forest Green),
+  // completely independent of membership tiers (Tourist, Resident, Citizen).
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.documentElement.dataset.passportTier = activePassportPlan;
+      delete document.documentElement.dataset.passportTier;
+      document.documentElement.dataset.passportRole = activePassportRole;
     }
-  }, [activePassportPlan]);
+  }, [activePassportRole]);
+
+  // Synchronize dashboard, greeting, navigation context, and Voyager voice context whenever
+  // an authorized Super Administrator switches between Student, Teacher, and Administrator roles
+  // without altering underlying account identity or server authorization.
+  const prevPassportRoleRef = useRef<PassportRole>(activePassportRole);
+  useEffect(() => {
+    const previousRole = prevPassportRoleRef.current;
+    if (previousRole === activePassportRole) return;
+    prevPassportRoleRef.current = activePassportRole;
+
+    if (!isLoggedIn) return;
+
+    const roleExp = resolveRoleExperience(
+      activePassportRole,
+      selectedLang,
+      verifiedIdentity.firstName || ''
+    );
+
+    // Pre-mark lastVisitedTabRef so the tab arrival effect does not speak a duplicate generic greeting
+    lastVisitedTabRef.current = roleExp.defaultTab;
+
+    if (activePassportRole === 'admin') {
+      setAdminViewMode('admin');
+      setRightPanelTab('admin');
+    } else if (activePassportRole === 'teacher') {
+      setRightPanelTab('teachers');
+    } else {
+      setRightPanelTab('roadmap');
+      setRoadmapSubTab('welcome');
+    }
+
+    if (typeof window !== 'undefined') {
+      window.location.hash = roleExp.defaultHash;
+    }
+    if (isLiveFullScreen) {
+      setIsLiveFullScreen(false);
+    }
+
+    // Preserve any in-progress lesson and exit active lesson lock when switching organizational roles
+    if (activeGuidedLessonRef.current?.id) {
+      const outgoing = activeGuidedLessonRef.current;
+      const totalSecs = Math.max(60, (outgoing.estimatedMinutes || 60) * 60);
+      const timePct = Math.min(100, Math.round((lessonElapsedSeconds / totalSecs) * 100));
+      const pct = Math.min(100, Math.max(0, outgoing.progressPercentage || 0, timePct));
+      persistPerLessonProgress(outgoing.id, lessonElapsedSeconds, pct);
+      setActiveGuidedLesson(null);
+    }
+
+    if (isConnected) {
+      stopPlayback();
+      resume();
+      sendContextUpdate({
+        domain: roleExp.contextDomain,
+        activeTab: roleExp.defaultTab,
+        selectedLang,
+        verifiedDisplayName: verifiedIdentity.fullName,
+        clearActiveLesson: true,
+      });
+      sendText(roleExp.systemContextPrompt);
+    }
+  }, [
+    activePassportRole,
+    isLoggedIn,
+    selectedLang,
+    verifiedIdentity.firstName,
+    verifiedIdentity.fullName,
+    isLiveFullScreen,
+    isConnected,
+    stopPlayback,
+    resume,
+    sendContextUpdate,
+    sendText,
+  ]);
 
   // Real matte US Passport buckram/bookcloth cover surface driven dynamically by --passport-bg & --passport-glow
   const passportCoverSurfaceStyle: React.CSSProperties = {
@@ -6705,9 +7787,9 @@ ${greetingPrompt}`;
  {/* Layout Grid with Exact Image 1 Proportions (1.587 : 1 aspect ratio, 2fr : 3fr) */}
  <div className="grid grid-cols-1 md:grid-cols-[2fr_3fr] gap-0 w-full max-w-7xl md:aspect-[1.587/1] max-h-[min(96dvh,840px)] items-stretch justify-center mx-auto">
  
- {/* Left Side (Column 1): The Passport (Unified Real Matte Bookcloth US Passport Cover across all membership tiers) */}
+ {/* Left Side (Column 1): The Passport (Unified Real Matte Bookcloth US Passport Cover by organizational role) */}
   <div
-    data-passport-tier={activePassportPlan}
+    data-passport-role={activePassportRole}
     className="hidden md:flex md:col-span-1 rounded-[16px] sm:rounded-[24px] md:rounded-[32px] p-[var(--voyager-panel-gutter)] flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-full min-h-[380px] sm:min-h-[420px] md:min-h-0 bg-[var(--passport-bg)] border border-[var(--passport-border)] transition-colors duration-500 ease-out"
     style={passportCoverSurfaceStyle}
   >
@@ -6863,7 +7945,7 @@ ${greetingPrompt}`;
  </div>
 
   {/* Bottom Button Panel */}
-  <div className="pb-0 w-full relative z-40 flex flex-col items-center justify-center gap-2.5">
+  <div className={`${rightPanelTab === 'home' ? 'pb-2 sm:pb-3 md:pb-3' : 'pb-0'} w-full relative z-40 flex flex-col items-center justify-center gap-2.5`}>
     {rightPanelTab === 'home' && (
       /* Name and Avatar at the bottom for Homepage (adapted to Passport Gold & Silver borders) */
       <div className="flex flex-col items-center justify-center text-center animate-fade-in mb-0 z-50 pointer-events-auto">
@@ -6872,24 +7954,46 @@ ${greetingPrompt}`;
           onClick={handleProfilePictureClick}
           data-testid="passport-home-login-btn"
           className="flex flex-col items-center justify-center group cursor-pointer focus:outline-none border-0 p-0 z-50 pointer-events-auto"
-          title={!isLoggedIn ? (selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google') : isCurrentUserAdmin ? (selectedLang === 'EN' ? 'Open Admin Panel' : 'Abrir Panel de Administración') : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')}
-          aria-label={!isLoggedIn ? (selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google') : isCurrentUserAdmin ? (selectedLang === 'EN' ? 'Open Admin Panel' : 'Abrir Panel de Administración') : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')}
+          title={
+            !isLoggedIn
+              ? (selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google')
+              : activePassportRole === 'admin'
+                ? (selectedLang === 'EN' ? 'Open Admin Panel' : 'Abrir Panel de Administración')
+                : activePassportRole === 'teacher'
+                  ? (selectedLang === 'EN' ? 'Open Teacher Portal' : 'Abrir Portal Docente')
+                  : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')
+          }
+          aria-label={
+            !isLoggedIn
+              ? (selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google')
+              : activePassportRole === 'admin'
+                ? (selectedLang === 'EN' ? 'Open Admin Panel' : 'Abrir Panel de Administración')
+                : activePassportRole === 'teacher'
+                  ? (selectedLang === 'EN' ? 'Open Teacher Portal' : 'Abrir Portal Docente')
+                  : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')
+          }
         >
           {!isLoggedIn ? (
             <div
               data-testid="passport-home-google-icon"
-              className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#2458A8] hover:bg-[#2E6BC4] border-0 shadow-none flex items-center justify-center transition-all duration-300 group-hover:scale-105 active:scale-95"
+              className="w-[77px] h-[77px] sm:w-[84px] sm:h-[84px] rounded-full bg-black/45 hover:bg-black/55 border-0 shadow-none flex items-center justify-center transition-all duration-300 group-hover:scale-105 active:scale-95"
             >
               <svg
                 viewBox="0 0 48 48"
-                className="w-6 h-6 sm:w-7 sm:h-7 block"
+                className="w-[42px] h-[42px] sm:w-[49px] sm:h-[49px] block"
                 aria-hidden="true"
               >
-                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-                <path fill="none" d="M0 0h48v48H0z" />
+                <defs>
+                  <clipPath id="voyager-home-google-g-clip">
+                    <path d="M44.5 20H24v8.5h11.8C34.7 33.9 30.1 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 5.9 1.1 8.1 2.9l6.4-6.4C34.6 4.1 29.6 2 24 2 11.8 2 2 11.8 2 24s9.8 22 22 22c11 0 21-8 21-22 0-1.3-.2-2.7-.5-4z" />
+                  </clipPath>
+                </defs>
+                <g clipPath="url(#voyager-home-google-g-clip)">
+                  <path fill="#FBBC05" d="M0 40V8l20 16z" />
+                  <path fill="#EA4335" d="M0 11l17 13 7-6h24V0H0z" />
+                  <path fill="#34A853" d="M0 37l17-13h31v24H0z" />
+                  <path fill="#4285F4" d="M48 48L17 24v-6h31z" />
+                </g>
               </svg>
             </div>
           ) : (
@@ -6897,7 +8001,7 @@ ${greetingPrompt}`;
               {(authUser?.photoURL || adminPhotoUrl) && !adminImgError ? (
                 <img 
                   src={authUser?.photoURL || adminPhotoUrl} 
-                  alt={rightPanelTab === 'admin' ? "Google ID Photo - Federico Sandoval" : `${userName || 'User'} Profile Photo`} 
+                  alt={`${verifiedIdentity.fullName || 'User'} Profile Photo`} 
                   referrerPolicy="no-referrer"
                   onError={() => setAdminImgError(true)}
                   className="w-full h-full object-cover"
@@ -6911,10 +8015,20 @@ ${greetingPrompt}`;
           )}
           <span
             data-testid="passport-home-entrada-label"
-            style={{ fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.18em', ...passportFlatGoldStyle }}
-            className="text-[11px] sm:text-xs font-semibold uppercase block leading-none truncate max-w-full mt-4 pl-[0.18em] group-hover:text-[#F5C842] transition-colors"
+            style={
+              isLoggedIn
+                ? { fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.18em', ...passportFlatGoldStyle }
+                : { fontFamily: '"Cinzel", Georgia, serif', letterSpacing: '0.13em' }
+            }
+            className={
+              isLoggedIn
+                ? "text-[11px] sm:text-xs font-semibold uppercase block leading-none truncate max-w-full mt-4 pl-[0.18em] group-hover:text-[#F5C842] transition-colors"
+                : "text-[10.5px] sm:text-[12.5px] font-medium text-[#CBD4E6]/85 uppercase block leading-none truncate max-w-full mt-3.5 pl-[0.13em] group-hover:text-white transition-colors"
+            }
           >
-            {isLoggedIn ? (authUser?.displayName || visitorFullName || (userName && userName !== 'Estudiante' && userName !== 'Learner' ? userName : null) || 'FEDERICO SANDOVAL') : (selectedLang === 'EN' ? 'ENTER' : 'ENTRADA')}
+            {isLoggedIn
+              ? (verifiedIdentity.fullName || (selectedLang === 'EN' ? 'MY ACCOUNT' : 'MI CUENTA'))
+              : (selectedLang === 'EN' ? 'ENTER' : 'ENTRADA')}
           </span>
         </button>
 
@@ -6983,13 +8097,14 @@ ${greetingPrompt}`;
           value={fullScreenInput}
           onChangeValue={setFullScreenInput}
           onSubmitText={(text) => {
-            if (!text.trim()) return;
+            const trimmed = text.trim();
+            if (!trimmed) return;
             setHasInteracted(true);
             if (rightPanelTab === 'roadmap') {
-              window.dispatchEvent(new CustomEvent('voyager-send-message', { detail: { text } }));
-            } else {
-              addUserMessage(text);
-              sendText(text);
+              window.dispatchEvent(new CustomEvent('voyager-send-message', { detail: { text: trimmed } }));
+            } else if (!tryHandleWelcomeQuestionnaireText(trimmed)) {
+              addUserMessage(trimmed);
+              sendText(trimmed);
               if (rightPanelTab !== 'chat') {
                 setRightPanelTab('chat');
               }
@@ -7014,7 +8129,7 @@ ${greetingPrompt}`;
   </div>
 
  {/* Column 2 (Right Panel): The Cover Page (White layout) */}
- <div className={`md:col-span-1 ${!hasClickedConnect ? 'bg-white' : rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F7F3EC]') : 'bg-[#0D224A]'} rounded-none md:rounded-[32px] flex flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-[100dvh] md:h-full min-h-0 transition-colors duration-300`}>
+ <div className={`md:col-span-1 ${(!hasClickedConnect || rightPanelTab === 'home') ? 'bg-white' : rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F7F3EC]') : 'bg-[#0D224A]'} rounded-none md:rounded-[32px] flex flex-col justify-between items-center text-center shadow-none relative overflow-hidden w-full h-[100dvh] md:h-full min-h-0 transition-colors duration-300`}>
  {!hasClickedConnect ? (
  /* Disconnected Landing Screen inside the Cover */
  <>
@@ -7100,11 +8215,13 @@ ${greetingPrompt}`;
  ) : (
  /* Connected Workspace Area inside the Cover */
  <div className="w-full h-full flex flex-col overflow-hidden bg-transparent relative">
- {/* Header / Tabs */}
+ {/* Header / Tabs — Navigation menu is hidden until the user logs in */}
  {/* Top Header with Hamburger Button — aligned to shared --voyager-panel-gutter and Passport upper horizontal axis */}
+  {(isLoggedIn || rightPanelTab !== 'home') && (
   <div className={`w-full ${rightPanelTab === "lessons" ? "bg-black text-white border-b border-zinc-800/80" : (rightPanelTab === "chat" ? (isDarkMode ? "bg-[#0F172A] text-white" : "bg-[#F7F3EC] text-black") : "bg-white text-black")} ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? `pt-[var(--voyager-panel-gutter)] pb-4 sm:pb-5` : `pt-[var(--voyager-panel-gutter)] ${rightPanelTab === "civics" ? "pb-3 sm:pb-4" : "pb-2 sm:pb-2.5"}`} px-[var(--voyager-panel-gutter)] flex ${rightPanelTab === "chat" && !isLiveVoiceActive && activeGuidedLesson && activeClassHeaderMeta ? "items-start" : "items-center"} justify-between gap-3 sm:gap-4 sticky top-0 z-50 flex-shrink-0 relative transition-colors duration-300`}>
-    {/* Left: Hamburger Toggle Button */}
+    {/* Left: Hamburger Toggle Button (visible when logged in or browsing any panel such as MI PERFIL) */}
     <div className="flex items-center gap-2 sm:gap-2.5 z-20 shrink-0 h-[26px] sm:h-[32px] md:h-[36px]">
+      {(isLoggedIn || rightPanelTab !== 'home') && (
       <button
         onClick={() => {
           if (isNavMenuOpen) {
@@ -7145,6 +8262,7 @@ ${greetingPrompt}`;
           </span>
         )}
       </button>
+      )}
     </div>
 
     {/* Center / Right: Active Class Header or Free Chat Toolbar */}
@@ -7423,7 +8541,7 @@ ${greetingPrompt}`;
 
   {/* Minimalist Page-Based Navigation Area */}
   <NavigationDrawer
-    isOpen={isNavMenuOpen}
+    isOpen={(isLoggedIn || rightPanelTab !== 'home') && isNavMenuOpen}
     onClose={() => setIsNavMenuOpen(false)}
     selectedLang={selectedLang}
     navView={navView}
@@ -7487,8 +8605,10 @@ ${greetingPrompt}`;
       setIsNavMenuOpen(false);
       handleLogout();
     }}
+    onStartOnboardingDemo={handleStartOnboardingDemo}
   />
- </div>
+  </div>
+  )}
 
    {/* Top header grade card moved inside RoadmapPanel scrollable flow */}
 
@@ -7527,7 +8647,11 @@ ${greetingPrompt}`;
  </div>
  ) : (
  <div className={`flex-grow h-full w-full flex flex-col overflow-hidden ${
-   rightPanelTab === 'lessons' ? 'p-0' : 'pt-1 px-[var(--voyager-panel-gutter)] pb-[var(--voyager-panel-gutter)]'
+   rightPanelTab === 'lessons'
+     ? 'p-0'
+     : rightPanelTab === 'home' && !isLoggedIn
+       ? 'pt-[var(--voyager-panel-gutter)] px-[var(--voyager-panel-gutter)] pb-[var(--voyager-panel-gutter)]'
+       : 'pt-1 px-[var(--voyager-panel-gutter)] pb-[var(--voyager-panel-gutter)]'
  } min-h-0 ${rightPanelTab === 'lessons' ? 'bg-[#000000]' : (rightPanelTab === 'chat' ? (isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F7F3EC]') : 'bg-white')} transition-colors duration-300`}>
  {/* Old sub-header bar has been removed */}
           {(!hasInteracted && hasClickedConnect && rightPanelTab === 'home' && onboardingStep > 0) ? (
@@ -7907,7 +9031,7 @@ ${greetingPrompt}`;
  {onboardingStep === 122 && (
  <div className="space-y-0.5 w-full">
  {[
- { id: 'ACADEMIC_SUCCESS', label: selectedLang === 'EN' ? 'Academic Success' : 'Éxito Académico', icon: Check },
+ { id: 'ACADEMIC_SUCCESS', label: selectedLang === 'EN' ? 'Better Grades' : 'Mejores calificaciones', icon: Check },
  { id: 'STUDY_ABROAD', label: selectedLang === 'EN' ? 'Study Abroad' : 'Estudiar en el Extranjero', icon: Plane },
  { id: 'IMPROVE_CONVERSATION', label: selectedLang === 'EN' ? 'Improve Conversation' : 'Mejorar Conversación', icon: MessageSquare },
           { id: 'GENERAL_KNOWLEDGE', label: selectedLang === 'EN' ? 'General Culture' : 'Cultura general', icon: Globe }
@@ -8225,8 +9349,7 @@ ${greetingPrompt}`;
    const ModeItemIcon = mode.id === 'BILINGUAL' ? Sparkles :
                         mode.id === 'ADAPTIVE' ? Zap :
                         mode.id === 'AMERICAN_ENGLISH' ? Compass :
-                        mode.id === 'LIVE_TRANSLATOR' ? Languages :
-                        mode.id === 'LISTEN_ONLY' ? Headphones : EspIcon;
+                        mode.id === 'LIVE_TRANSLATOR' ? Languages : EspIcon;
    return <ModeItemIcon className="w-[17px] h-[17px] flex-shrink-0" />;
  })()}
  </div>
@@ -8354,112 +9477,327 @@ ${greetingPrompt}`;
  </div>
  </div>
  </div>
-          ) : rightPanelTab === 'home' ? (
- <div className="flex-1 h-full min-h-0 flex flex-col items-center justify-center text-center px-4 py-2 sm:px-6 animate-fade-in relative w-full overflow-hidden">
- {authNotification && (
-              <div className="w-full max-w-xl px-2 sm:px-4 pt-1 sm:pt-2 z-20 absolute top-2 left-1/2 -translate-x-1/2">
-                {/auth\/|Error|error|blocked|failed|incorrect|unauthorized|registered/i.test(authNotification) ? (
-                  <AuthErrorNotification
-                    error={authNotification}
-                    onRetry={() => handleGoogleLogin()}
-                    onClear={() => setAuthNotification(null)}
-                    selectedLang={selectedLang}
-                  />
-                ) : (
-                  <div className="py-1.5 px-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold rounded-lg animate-fade-in flex items-center justify-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    {authNotification}
+          ) : rightPanelTab === 'home' ? (() => {
+            const hasLiveHomeVoyagerReply = chatMessages.some(
+              msg =>
+                msg.tab === 'home' &&
+                msg.id !== 'welcome_home' &&
+                (msg.sender === 'voyager' || msg.sender === 'splash') &&
+                Boolean(msg.text?.trim())
+            );
+            const rawHomeMsgs = chatMessages.filter(msg => {
+              if (msg.tab !== 'home') return false;
+              if ((hasLiveHomeVoyagerReply || welcomeQuestionnaire.active) && msg.id === 'welcome_home') return false;
+              if (msg.sender === 'system' && !msg.text.includes('⚠️') && !msg.text.includes('🔴')) return false;
+              if (msg.sender === 'user' && msg.text.startsWith('[')) return false;
+              const textWithoutForeign = msg.text.replace(/[\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef\s\d\p{P}]+/gu, '').trim();
+              if (!textWithoutForeign && msg.text.trim()) return false;
+              return true;
+            });
+
+            const normalizeGreetingForDedup = (value: string) =>
+              value
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-z0-9\s]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            const groupedHomeMsgs: Array<ChatMessage & { mergedIds: string[] }> = [];
+            for (const msg of rawHomeMsgs) {
+              const isUserMsg = msg.sender === 'user';
+              const isSystemMsg = msg.sender === 'system';
+              const prev = groupedHomeMsgs[groupedHomeMsgs.length - 1];
+              const canMergeIntoPrev =
+                !isUserMsg &&
+                !isSystemMsg &&
+                !msg.isEvaluation &&
+                Boolean(prev) &&
+                prev.sender !== 'user' &&
+                prev.sender !== 'system' &&
+                !prev.isEvaluation;
+
+              if (canMergeIntoPrev && prev) {
+                const prevText = (prev.text || '').trim();
+                const nextText = (msg.text || '').trim();
+                const normPrev = normalizeGreetingForDedup(prevText);
+                const normNext = normalizeGreetingForDedup(nextText);
+                const sameOpeningGreeting =
+                  normPrev.length >= 20 &&
+                  normNext.length >= 20 &&
+                  (normNext.includes(normPrev) ||
+                    normPrev.includes(normNext) ||
+                    (normPrev.startsWith('soy voyager') && normNext.startsWith('soy voyager')) ||
+                    (normPrev.startsWith('hola soy voyager') && normNext.startsWith('hola soy voyager')));
+
+                if (sameOpeningGreeting) {
+                  // Keep only the newer/fuller greeting with the yellow Voyager icon — never stack two greetings
+                  prev.text = nextText.length >= prevText.length ? nextText : prevText;
+                } else if (nextText && !prevText.includes(nextText)) {
+                  prev.text = prevText ? `${prevText}\n\n${nextText}` : nextText;
+                }
+                prev.mergedIds.push(msg.id);
+              } else {
+                groupedHomeMsgs.push({ ...msg, mergedIds: [msg.id] });
+              }
+            }
+
+            const hasConversationStarted = groupedHomeMsgs.length > 1 || welcomeQuestionnaire.active;
+
+            return (
+              <div className="flex-1 h-full min-h-0 flex flex-col items-center justify-between text-center px-2 sm:px-4 pt-1 pb-2 sm:pb-3 md:pb-3 animate-fade-in relative w-full overflow-hidden bg-white">
+                {authNotification && (
+                  <div className="w-full max-w-xl px-2 sm:px-4 pt-1 sm:pt-2 z-20 absolute top-2 left-1/2 -translate-x-1/2">
+                    {/auth\/|Error|error|blocked|failed|incorrect|unauthorized|registered/i.test(authNotification) ? (
+                      <AuthErrorNotification
+                        error={authNotification}
+                        onRetry={() => handleGoogleLogin()}
+                        onClear={() => setAuthNotification(null)}
+                        selectedLang={selectedLang}
+                      />
+                    ) : (
+                      <div className="py-1.5 px-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold rounded-lg animate-fade-in flex items-center justify-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                        {authNotification}
+                      </div>
+                    )}
                   </div>
                 )}
+
+                {/* TOP / FLUSH LEFT: Voyager Mascot (hidden when moved inside active onboarding index card) */}
+                {!welcomeQuestionnaire.active && (
+                  <div className={`w-full flex flex-col items-start justify-start px-1 sm:px-2 shrink-0 z-10 pointer-events-none transition-all duration-300 ${hasConversationStarted ? 'pt-0.5 pb-0' : 'flex-1 min-h-0 py-2 justify-center'}`}>
+                    <img
+                      src={voyagerRobot || '/voyager_robot.png'}
+                      alt="Voyager USA Mascot"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const target = e.currentTarget;
+                        if (!target.src.includes('voyager_robot.png')) {
+                          target.src = '/voyager_robot.png';
+                        } else if (!target.src.includes('lh3.googleusercontent.com')) {
+                          target.src = 'https://lh3.googleusercontent.com/d/1uCm4fqE6Qfxg1lm1FsCbo35fVQcI_E5k';
+                        }
+                      }}
+                      onClick={() => {
+                        if (!isConnected) {
+                          voyagerVoice.silenceAll();
+                          stopPlayback();
+                          connect(undefined, true, isLoggedIn ? selectedLang : 'ES');
+                        } else if (isPausedRef.current) {
+                          isPausedRef.current = false;
+                          resume();
+                        } else {
+                          isPausedRef.current = true;
+                          voyagerVoice.silenceAll();
+                          stopPlayback();
+                          pause();
+                        }
+                      }}
+                      title={selectedLang === 'EN' ? 'Click to talk with Voyager' : 'Haz clic para hablar con Voyager'}
+                      className={`object-contain animate-float-zero-g select-none transition-all duration-300 pointer-events-auto cursor-pointer hover:scale-105 active:scale-95 ${
+                        hasConversationStarted
+                          ? 'w-[108px] h-[108px] sm:w-[124px] sm:h-[124px] md:w-[138px] md:h-[138px] max-h-[18vh]'
+                          : 'w-[188px] h-[188px] sm:w-[221px] sm:h-[221px] md:w-[251px] md:h-[251px] max-w-[62%] max-h-[32vh]'
+                      }`}
+                    />
+                  </div>
+                )}
+
+                {/* MIDDLE: Demo CHARLA Conversation Transcript — pure white fade (to-white/0 avoids gray midpoint) */}
+                <div
+                  className={`relative w-full flex flex-col overflow-hidden ${
+                    hasConversationStarted
+                      ? welcomeQuestionnaire.active
+                        ? 'flex-1 min-h-0'
+                        : 'flex-1 min-h-0 -mt-7 sm:-mt-9'
+                      : 'max-h-[30%] shrink-0'
+                  }`}
+                >
+                  <div
+                    aria-hidden="true"
+                    data-testid="home-demo-top-fade"
+                    className="pointer-events-none absolute top-0 left-0 right-0 h-6 sm:h-7 z-20 bg-gradient-to-b from-white via-white/70 to-white/0"
+                  />
+                  <div
+                    data-testid="home-demo-charla"
+                    className="w-full flex-1 min-h-0 overflow-y-auto px-1 sm:px-2 pt-3 sm:pt-4 pb-3 flex flex-col gap-2.5 text-left"
+                  >
+                  {groupedHomeMsgs.map((msg, index) => {
+                    const isUser = msg.sender === 'user';
+                    const rawText = getTranslatedMessageText(msg, selectedLang);
+                    const cleanedText = rawText
+                      .replace(/\[?SWITCH[-_ ]?LANG:?\s*[A-Z]*\]?/gi, '')
+                      .replace(/\(?switch[-_ ]?lang\)?/gi, '')
+                      .replace(/[\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff\uac00-\ud7af\uff00-\uffef]+/g, '')
+                      .trim();
+                    if (!cleanedText) return null;
+
+                    return (
+                      <div
+                        key={`${msg.id || 'home-msg'}-${index}`}
+                        data-testid={isUser ? 'home-demo-student-msg' : 'home-demo-voyager-msg'}
+                        className={`flex items-start ${isUser ? 'justify-end' : 'justify-start'} gap-2.5 animate-fade-in`}
+                      >
+                        <div className={`${isUser ? 'max-w-[85%] items-end' : 'w-full max-w-[96%] items-start'} flex flex-col`}>
+                          <div className={`flex ${isUser ? 'items-start justify-end' : 'items-start justify-start'} gap-2.5 w-full`}>
+                            {!isUser && (
+                              <div
+                                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#F59E0B] flex items-center justify-center shrink-0 shadow-none mt-0.5"
+                                title="USA Voyager"
+                              >
+                                <Bot className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-black stroke-[2.2]" />
+                              </div>
+                            )}
+                            <div
+                              style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '11pt' }}
+                              className={`whitespace-pre-line leading-snug text-[11pt] transition-all ${
+                                isUser
+                                  ? 'rounded-[20px] px-3.5 py-2.5 bg-[#F3F4F6] text-slate-900 text-right border-0 shadow-none'
+                                  : 'bg-transparent border-0 shadow-none py-0.5 text-slate-800 text-left flex-1'
+                              }`}
+                            >
+                              {cleanedText}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {welcomeQuestionnaire.active ? (
+                    <div className="pt-1 pb-2 w-full">
+                      <WelcomeQuestionnaireCard
+                        state={welcomeQuestionnaire}
+                        selectedLang={isLoggedIn ? selectedLang : 'ES'}
+                        isDarkMode={false}
+                        isSaving={isSavingWelcomeQuestionnaire}
+                        robotSrc={voyagerRobot || '/voyager_robot.png'}
+                        onRobotClick={() => {
+                          if (!isConnected) {
+                            voyagerVoice.silenceAll();
+                            stopPlayback();
+                            connect(undefined, true, isLoggedIn ? selectedLang : 'ES');
+                          } else if (isPausedRef.current) {
+                            isPausedRef.current = false;
+                            resume();
+                          } else {
+                            isPausedRef.current = true;
+                            voyagerVoice.silenceAll();
+                            stopPlayback();
+                            pause();
+                          }
+                        }}
+                        onConfirmName={handleQuestionnaireConfirmName}
+                        onConfirmAge={handleQuestionnaireConfirmAge}
+                        onConfirmInterests={handleQuestionnaireConfirmInterests}
+                        onConfirmWeeklyTime={handleQuestionnaireConfirmWeeklyTime}
+                        onConfirmSchedule={handleQuestionnaireConfirmSchedule}
+                        onSelectOption={handleQuestionnaireSelectOption}
+                        onApprovePending={handleQuestionnaireApprovePending}
+                        onDismissPending={handleQuestionnaireDismissPending}
+                        onEditStep={handleQuestionnaireEditStep}
+                        onApproveAndSaveAll={handleQuestionnaireApproveAndSaveAll}
+                        onRejectSaveAll={handleQuestionnaireRejectSaveAll}
+                        onRestartDemo={handleStartOnboardingDemo}
+                        onExitDemo={handleExitOnboardingDemo}
+                        onOpenProfile={() => {
+                          setRoadmapSubTab('welcome');
+                          setRightPanelTab('roadmap');
+                        }}
+                        voyagerSelectedIndicator={voyagerSelectedIndicator}
+                      />
+                    </div>
+                  ) : (
+                    <div className="pl-9 sm:pl-10 pt-1">
+                      <button
+                        type="button"
+                        data-testid="home-start-onboarding-demo-btn"
+                        onClick={handleStartOnboardingDemo}
+                        style={{ fontFamily: '"Raleway", sans-serif' }}
+                        className="text-[13px] font-medium text-[#0D224A] hover:text-black underline underline-offset-4 transition-colors cursor-pointer"
+                      >
+                        {isLoggedIn && selectedLang === 'EN'
+                          ? 'Start welcome questionnaire demo →'
+                          : 'Probar demo del cuestionario de bienvenida →'}
+                      </button>
+                    </div>
+                  )}
+                  <div ref={homeChatEndRef} />
+                  </div>
+                </div>
+
+                {/* BOTTOM: 1pt Solid Black Divider + Policy Footer Links (Aligned to baseline of Passport ENTRADA) */}
+                <div
+                  data-testid="home-policy-footer"
+                  className="shrink-0 z-10 w-full flex flex-col items-center pointer-events-auto"
+                >
+                  <div
+                    data-testid="home-footer-divider"
+                    className="w-full border-t-[1pt] border-black mb-3 sm:mb-3.5"
+                  />
+                  <div className="flex flex-wrap items-end justify-center gap-6 sm:gap-8 text-xs sm:text-[13px] leading-none font-sans font-medium text-neutral-700 select-none max-w-full">
+                    {/* Copyright Button */}
+                    <button
+                      type="button"
+                      onClick={() => setActivePolicyModal('copyright')}
+                      className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
+                      title={selectedLang === 'EN' ? 'Copyright' : 'Derechos'}
+                    >
+                      <Copyright className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
+                      <span className="leading-none">{selectedLang === 'EN' ? 'Copyright' : 'Derechos'}</span>
+                    </button>
+
+                    {/* Privacy Button */}
+                    <button
+                      type="button"
+                      onClick={() => setActivePolicyModal('privacy')}
+                      className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
+                      title={selectedLang === 'EN' ? 'Privacy' : 'Privacidad'}
+                    >
+                      <Shield className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
+                      <span className="leading-none">{selectedLang === 'EN' ? 'Privacy' : 'Privacidad'}</span>
+                    </button>
+
+                    {/* Terms Button */}
+                    <button
+                      type="button"
+                      onClick={() => setActivePolicyModal('terms')}
+                      className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
+                      title={selectedLang === 'EN' ? 'Terms' : 'Términos'}
+                    >
+                      <FileText className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
+                      <span className="leading-none">{selectedLang === 'EN' ? 'Terms' : 'Términos'}</span>
+                    </button>
+
+                    {/* Contact Button */}
+                    <button
+                      type="button"
+                      onClick={() => setActivePolicyModal('contact')}
+                      className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
+                      title={selectedLang === 'EN' ? 'Contact' : 'Contacto'}
+                    >
+                      <Mail className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
+                      <span className="leading-none">{selectedLang === 'EN' ? 'Contact' : 'Contacto'}</span>
+                    </button>
+
+                    {/* About Us / Nosotros Button */}
+                    <button
+                      type="button"
+                      data-testid="home-footer-nosotros-btn"
+                      onClick={() => setActivePolicyModal('about')}
+                      className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
+                      title={selectedLang === 'EN' ? 'About Us' : 'Nosotros'}
+                    >
+                      <Info className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
+                      <span className="leading-none">{selectedLang === 'EN' ? 'About Us' : 'Nosotros'}</span>
+                    </button>
+                  </div>
+                </div>
               </div>
-            )}
-            
-            {/* CENTER: Voyager Mascot Perfectly Centered Vertically and Horizontally */}
-            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10">
-              <img 
-                src={voyagerRobot || '/voyager_robot.png'} 
-                alt="Voyager USA Mascot" 
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const target = e.currentTarget;
-                  if (!target.src.includes('voyager_robot.png')) {
-                    target.src = '/voyager_robot.png';
-                  } else if (!target.src.includes('lh3.googleusercontent.com')) {
-                    target.src = 'https://lh3.googleusercontent.com/d/1uCm4fqE6Qfxg1lm1FsCbo35fVQcI_E5k';
-                  }
-                }}
-                onClick={handleConnectClick}
-                title={selectedLang === 'EN' ? 'Click to Start Conversation' : 'Haz clic para iniciar conversación'}
-                className="w-[315px] h-[315px] sm:w-[368px] sm:h-[368px] md:w-[420px] md:h-[420px] max-w-[85%] max-h-[56vh] object-contain animate-float-zero-g select-none transition-all duration-300 pointer-events-auto cursor-pointer hover:scale-105 active:scale-95" 
-              />
-            </div>
-
-            {/* BOTTOM: Restored Policy Footer Links (Aligned to baseline of Passport ENTRADA) */}
-            <div
-              data-testid="home-policy-footer"
-              className="absolute bottom-0 z-10 px-2 sm:px-4 flex flex-col items-center w-full left-0 right-0 pointer-events-auto"
-            >
-              <div className="flex flex-wrap items-end justify-center gap-6 sm:gap-8 text-xs sm:text-[13px] leading-none font-sans font-medium text-neutral-700 select-none max-w-full">
-                {/* Copyright Button */}
-                <button 
-                  type="button"
-                  onClick={() => setActivePolicyModal('copyright')}
-                  className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
-                  title={selectedLang === 'EN' ? 'Copyright' : 'Derechos'}
-                >
-                  <Copyright className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
-                  <span className="leading-none">{selectedLang === 'EN' ? 'Copyright' : 'Derechos'}</span>
-                </button>
-
-                {/* Privacy Button */}
-                <button 
-                  type="button"
-                  onClick={() => setActivePolicyModal('privacy')}
-                  className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
-                  title={selectedLang === 'EN' ? 'Privacy' : 'Privacidad'}
-                >
-                  <Shield className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
-                  <span className="leading-none">{selectedLang === 'EN' ? 'Privacy' : 'Privacidad'}</span>
-                </button>
-
-                {/* Terms Button */}
-                <button 
-                  type="button"
-                  onClick={() => setActivePolicyModal('terms')}
-                  className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
-                  title={selectedLang === 'EN' ? 'Terms' : 'Términos'}
-                >
-                  <FileText className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
-                  <span className="leading-none">{selectedLang === 'EN' ? 'Terms' : 'Términos'}</span>
-                </button>
-
-                {/* Contact Button */}
-                <button 
-                  type="button"
-                  onClick={() => setActivePolicyModal('contact')}
-                  className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
-                  title={selectedLang === 'EN' ? 'Contact' : 'Contacto'}
-                >
-                  <Mail className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
-                  <span className="leading-none">{selectedLang === 'EN' ? 'Contact' : 'Contacto'}</span>
-                </button>
-
-                {/* About Us / Nosotros Button */}
-                <button 
-                  type="button"
-                  data-testid="home-footer-nosotros-btn"
-                  onClick={() => setActivePolicyModal('about')}
-                  className="inline-flex items-end gap-1.5 sm:gap-2 leading-none text-neutral-700 hover:text-black transition-colors duration-200 cursor-pointer whitespace-nowrap group"
-                  title={selectedLang === 'EN' ? 'About Us' : 'Nosotros'}
-                >
-                  <Info className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-neutral-700 group-hover:text-black stroke-[2] shrink-0" />
-                  <span className="leading-none">{selectedLang === 'EN' ? 'About Us' : 'Nosotros'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-          
-   ) : rightPanelTab === 'chat' ? (
+            );
+          })()
+          : rightPanelTab === 'chat' ? (
  <div className={`flex-grow flex flex-col overflow-hidden h-full ${isDarkMode ? 'bg-[#0F172A]' : 'bg-[#F7F3EC]'} transition-colors duration-300`}>
 
   {/* Loaded Bookmarked Free-Chat Header (non-lesson chats only) */}
@@ -8517,7 +9855,7 @@ ${greetingPrompt}`;
   >
   {isLiveVoiceActive ? (
     <div
-      data-passport-tier={activePassportPlan}
+      data-passport-role={activePassportRole}
       className="fixed inset-0 z-50 w-screen h-[100dvh] bg-[var(--passport-bg)] rounded-none border-none shadow-none pt-5 sm:pt-6 md:pt-8 px-3 sm:px-4 md:px-8 lg:px-10 pb-4 sm:pb-5 md:pb-6 lg:pb-8 flex flex-col items-center justify-between text-center overflow-hidden animate-fade-in transition-colors duration-500 ease-out"
       style={passportCoverSurfaceStyle}
     >
@@ -9524,6 +10862,50 @@ ${greetingPrompt}`;
 );
 })
 })()}
+          {welcomeQuestionnaire.active && !isLiveVoiceActive && (
+            <div className="px-2 sm:px-4 pb-2">
+              <WelcomeQuestionnaireCard
+                state={welcomeQuestionnaire}
+                selectedLang={selectedLang}
+                isDarkMode={isDarkMode}
+                isSaving={isSavingWelcomeQuestionnaire}
+                robotSrc={voyagerRobot || '/voyager_robot.png'}
+                onRobotClick={() => {
+                  if (!isConnected) {
+                    voyagerVoice.silenceAll();
+                    stopPlayback();
+                    connect(undefined, true, selectedLang);
+                  } else if (isPausedRef.current) {
+                    isPausedRef.current = false;
+                    resume();
+                  } else {
+                    isPausedRef.current = true;
+                    voyagerVoice.silenceAll();
+                    stopPlayback();
+                    pause();
+                  }
+                }}
+                onConfirmName={handleQuestionnaireConfirmName}
+                onConfirmAge={handleQuestionnaireConfirmAge}
+                onConfirmInterests={handleQuestionnaireConfirmInterests}
+                onConfirmWeeklyTime={handleQuestionnaireConfirmWeeklyTime}
+                onConfirmSchedule={handleQuestionnaireConfirmSchedule}
+                onSelectOption={handleQuestionnaireSelectOption}
+                onApprovePending={handleQuestionnaireApprovePending}
+                onDismissPending={handleQuestionnaireDismissPending}
+                onEditStep={handleQuestionnaireEditStep}
+                onApproveAndSaveAll={handleQuestionnaireApproveAndSaveAll}
+                onRejectSaveAll={handleQuestionnaireRejectSaveAll}
+                onRestartDemo={handleStartOnboardingDemo}
+                onExitDemo={handleExitOnboardingDemo}
+                onOpenProfile={() => {
+                  setRoadmapSubTab('welcome');
+                  setRightPanelTab('roadmap');
+                }}
+                voyagerSelectedIndicator={voyagerSelectedIndicator}
+              />
+            </div>
+          )}
           <div ref={chatEndRef} />
         </div>
       )}
@@ -9625,6 +11007,11 @@ Pregunta del usuario: "${text}"]`;
  onOpenPlacementTest={() => handleSelectScenario('assessment')}
  isAuthenticated={isLoggedIn}
  onGoogleLogin={handleGoogleLogin}
+ temporaryDemoProfile={tempDemoProfile}
+ onExitTemporaryDemoProfile={() => {
+   setTempDemoProfile(null);
+   setRightPanelTab(isLoggedIn ? 'chat' : 'home');
+ }}
  />
 
  ) : rightPanelTab === 'teachers' ? (
@@ -9710,8 +11097,10 @@ Pregunta del usuario: "${text}"]`;
    const trimmed = text ? text.trim() : '';
    if (!trimmed) return;
    setHasInteracted(true);
-   addUserMessage(trimmed);
-   sendText(trimmed);
+   if (!tryHandleWelcomeQuestionnaireText(trimmed)) {
+     addUserMessage(trimmed);
+     sendText(trimmed);
+   }
  }}
  value={inputText}
  onChangeValue={setInputText}
@@ -9724,8 +11113,6 @@ Pregunta del usuario: "${text}"]`;
  setIsEnglishOnlyMode={setIsEnglishOnlyMode}
  isTranslateMode={isTranslateMode}
  setIsTranslateMode={setIsTranslateMode}
- isListenOnly={isListenOnly}
- setIsListenOnly={setIsListenOnly}
  isLiveVoiceActive={isDictationActive}
  onToggleLiveVoice={() => {
    setIsDictationActive(prev => !prev);
@@ -9821,8 +11208,6 @@ Pregunta del usuario: "${text}"]`;
  <SettingsPanel
  selectedLang={selectedLang}
  setSelectedLang={setSelectedLang}
- isListenOnly={isListenOnly}
- setIsListenOnly={setIsListenOnly}
  isTranslateMode={isTranslateMode}
  setIsTranslateMode={setIsTranslateMode}
  isBilingualMode={isBilingualMode}
@@ -10397,10 +11782,10 @@ Pregunta del usuario: "${text}"]`;
     onGuestLogin={handleGuestLogin}
   />
 
-  {/* Full Screen Live Section Overlay (Unified US Passport Cover across all membership tiers) */}
+  {/* Full Screen Live Section Overlay (Unified US Passport Cover by organizational role) */}
   {isLiveFullScreen && (
     <div
-      data-passport-tier={activePassportPlan}
+      data-passport-role={activePassportRole}
       className="fixed inset-0 z-[100] flex flex-col justify-between items-center text-center p-4 sm:p-6 select-none overflow-hidden animate-fade-in text-white bg-[var(--passport-bg)] transition-colors duration-500 ease-out"
       style={passportCoverSurfaceStyle}
     >
@@ -10555,7 +11940,7 @@ Pregunta del usuario: "${text}"]`;
               setIsDictationActive(false);
               if (rightPanelTab === 'roadmap') {
                 window.dispatchEvent(new CustomEvent('voyager-send-message', { detail: { text: trimmed } }));
-              } else {
+              } else if (!tryHandleWelcomeQuestionnaireText(trimmed)) {
                 addUserMessage(trimmed);
                 sendText(trimmed);
               }

@@ -98,7 +98,7 @@ export function computeWeeklyScheduleMetrics(
 
   for (const w of windows) {
     const mins = calculateWindowDurationMinutes(w.startTime, w.endTime, Boolean(w.enabled));
-    dailyMinutesByDay[w.dayOfWeek] = mins;
+    dailyMinutesByDay[w.dayOfWeek] = (dailyMinutesByDay[w.dayOfWeek] || 0) + mins;
     if (w.enabled) {
       scheduledMinutes += mins;
     }
@@ -252,6 +252,62 @@ export function mergeVoiceAvailabilityWindows(
   }
 
   return ALL_WEEKDAYS_ORDER.map((dow) => byDay.get(dow)!);
+}
+
+/**
+ * Normalizes a list of schedule blocks while preserving different times per day
+ * AND multiple blocks on the same day.
+ */
+export function buildMultiBlockScheduleWindows(
+  blocks: ReadonlyArray<VoiceDayAvailabilityPatch>
+): StudentScheduleWindow[] {
+  const validBlocks: StudentScheduleWindow[] = [];
+  const seen = new Set<string>();
+
+  for (const patch of blocks) {
+    if (!patch || patch.enabled === false) continue;
+    const dow = Number(patch.dayOfWeek);
+    if (!Number.isInteger(dow) || dow < 0 || dow > 6) continue;
+    const startTime = normalizeTimeHHMM(patch.startTime, '18:00');
+    let endTime = normalizeTimeHHMM(patch.endTime, '19:00');
+    if (parseTimeToMinutes(endTime) <= parseTimeToMinutes(startTime)) {
+      const bumpedMins = Math.min(23 * 60 + 30, parseTimeToMinutes(startTime) + 60);
+      endTime = `${String(Math.floor(bumpedMins / 60)).padStart(2, '0')}:${String(bumpedMins % 60).padStart(2, '0')}`;
+    }
+    const dedupeKey = `${dow}|${startTime}|${endTime}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    validBlocks.push({
+      dayOfWeek: dow,
+      enabled: true,
+      startTime,
+      endTime,
+      repeats: patch.repeats !== false,
+    });
+  }
+
+  // Sort deterministically Mon..Sun, then chronologically by startTime
+  validBlocks.sort((a, b) => {
+    const orderA = ALL_WEEKDAYS_ORDER.indexOf(a.dayOfWeek);
+    const orderB = ALL_WEEKDAYS_ORDER.indexOf(b.dayOfWeek);
+    if (orderA !== orderB) return orderA - orderB;
+    return parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime);
+  });
+
+  return validBlocks;
+}
+
+/** Sums total enabled study minutes across all schedule blocks (including multiple blocks per day). */
+export function calculateWeeklyScheduleMinutes(
+  windows: ReadonlyArray<ScheduledStudyWindow> | null | undefined
+): number {
+  if (!Array.isArray(windows)) return 0;
+  let total = 0;
+  for (const w of windows) {
+    if (!w || !w.enabled) continue;
+    total += calculateWindowDurationMinutes(w.startTime, w.endTime, true);
+  }
+  return total;
 }
 
 /**

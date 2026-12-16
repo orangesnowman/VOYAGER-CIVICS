@@ -1,6 +1,23 @@
 import { db, auth } from './firebaseAuth';
 import { collection, query, where, getDocs, addDoc, doc, updateDoc, deleteDoc, serverTimestamp, getDoc } from 'firebase/firestore';
 import { isFirestoreQuotaExceeded, handleFirestoreWriteError } from './userProfileService';
+import type {
+  ActivityOriginCategory,
+  StudentTeacherAssignment,
+  TeacherProfessionalProfile,
+} from '../constitution/phase3Authority';
+import {
+  validateTeacherSupplementaryMaterial,
+  type TeacherSupplementaryMaterial,
+} from '../constitution/phase4EducationalIntelligence';
+
+export type {
+  ActivityOriginCategory,
+  StudentTeacherAssignment,
+  TeacherProfessionalProfile,
+  TeacherSupplementaryMaterial,
+};
+export { validateTeacherSupplementaryMaterial };
 
 export interface StudentSummary {
   id: string;
@@ -13,6 +30,12 @@ export interface StudentSummary {
   education?: string;
   category?: string;
   interests?: string;
+  /** Phase 3.2 & 3.6: Institution identifier when student belongs to a partner institution; null if independent. */
+  institutionId?: string | null;
+  /** Phase 3.2: Supports simultaneous multiple teachers per student by specialization. */
+  assignedTeacherIds?: string[];
+  /** Phase 3.2: Optional specialization map keyed by teacherId. */
+  teacherSpecializations?: Record<string, string>;
   scores?: {
     pronunciation?: number;
     grammar?: number;
@@ -29,6 +52,12 @@ export interface HomeworkItem {
   studentId: string;
   title: string;
   description?: string;
+  /** Phase 3.4: Distinguishes teacher_assigned, voyager_recommended, and student_elective activities. */
+  activityCategory?: ActivityOriginCategory;
+  /** Phase 3.4: Immutable educational objective preserved when personalizing by student interest. */
+  educationalObjective?: string;
+  /** Phase 4 Visual Resource Policy: Optional supplementary materials uploaded by an authorized human teacher. */
+  supplementaryMaterials?: TeacherSupplementaryMaterial[];
   status?: 'PENDING' | 'SUBMITTED' | 'GRADED' | string;
   dueDate?: string;
   assignedBy?: string;

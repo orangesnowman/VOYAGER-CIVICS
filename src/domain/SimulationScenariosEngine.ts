@@ -595,56 +595,162 @@ export class SimulationScenariosEngine {
   }
 
   public endSession(
-    numericalScore: number = 85,
+    numericalScore?: number,
     chatMessages: { sender: string; text: string }[] = [],
-    durationSeconds: number = 600,
+    durationSeconds: number = 0,
     lang: 'EN' | 'ES' = 'EN'
   ): LessonEvaluationRecord {
     const current = this.getActiveSession();
     const isEn = lang === 'EN';
     const studentId = auth.currentUser?.uid || 'STU-001';
+    const assessmentCategory =
+      current?.type === 'EXAM' || current?.type === 'CAPSTONE' ? 'summative' : 'formative';
 
-    const letterInfo = scoreToLetterGrade(numericalScore);
+    const userMessages = (chatMessages || []).filter((m) => m.sender === 'user');
+    const substantiveUserMessages = userMessages.filter(
+      (m) => (m.text || '').trim().split(/\s+/).filter(Boolean).length >= 3
+    );
+
+    // Phase 4.5 & Article 2.5: NEVER fabricate scores when zero observable learner responses exist
+    if (substantiveUserMessages.length === 0) {
+      const incompleteRecord: LessonEvaluationRecord = {
+        id: `sim_eval_${Date.now()}`,
+        studentId,
+        lessonId: current?.scenarioId || 'scenario_session',
+        lessonTitle: current?.title || (isEn ? 'Real-World English Simulation' : 'Simulación de Inglés Real'),
+        category:
+          current?.type === 'EXAM'
+            ? 'CEFR Mock Exam'
+            : current?.type === 'CAPSTONE'
+              ? 'Capstone Simulation'
+              : 'Real-World Scenario',
+        level: current?.cefrLevel || 'B1',
+        attemptNumber: 1,
+        date: new Date().toISOString(),
+        timestamp: Date.now(),
+        durationSeconds: Math.max(0, Math.round(durationSeconds || 0)),
+        numericalScore: 0,
+        score: 0,
+        letterGrade: 'INC',
+        grade: 'INC',
+        passed: false,
+        resultLabel: isEn
+          ? 'Insufficient Evidence — Reassessment Needed'
+          : 'Evidencia Insuficiente — Requiere Reevaluación',
+        criteriaScores: {
+          grammar: 0,
+          pronunciation: 0,
+          fluency: 0,
+          vocabulary: 0,
+          comprehension: 0,
+          objectiveCompletion: 0,
+          objective: 0,
+        },
+        explanation: isEn
+          ? 'No observable learner responses were recorded during this simulation. Voyager does not invent scores—complete at least 3 spoken or written simulation turns to receive an evidence-based evaluation.'
+          : 'No se registraron respuestas observables del estudiante durante esta simulación. Voyager no inventa calificaciones; completa al menos 3 turnos de práctica para recibir una evaluación basada en evidencia.',
+        strengths: [
+          isEn
+            ? 'Initiated the situational simulation scenario.'
+            : 'Iniciaste el escenario de simulación situacional.',
+        ],
+        areasToImprove: [
+          isEn
+            ? 'Provide observable spoken or written English responses across the simulation checkpoints.'
+            : 'Aportar respuestas observables en inglés a lo largo de los puntos de control de la simulación.',
+        ],
+        recommendations: [
+          isEn
+            ? 'Restart the simulation and complete at least 3 conversational turns so Voyager can provide transparent, criteria-based feedback.'
+            : 'Reinicia la simulación y completa al menos 3 turnos conversacionales para recibir retroalimentación transparente basada en criterios.',
+        ],
+        evidenceStatus: 'insufficient_evidence',
+        acousticEvidenceAvailable: false,
+        assessmentKind: 'formal_assessment',
+        assessmentCategory,
+      };
+
+      this.saveScenarioRecord(incompleteRecord);
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem(STORAGE_ACTIVE_SIM);
+        window.dispatchEvent(new CustomEvent('voyager_simulation_state_changed', { detail: null }));
+        window.dispatchEvent(new CustomEvent('voyager_scenario_completed', { detail: incompleteRecord }));
+      }
+      return incompleteRecord;
+    }
+
+    // Deterministic score derived strictly from observed turns (or verified explicit score), ZERO randomized fabrication
+    const totalWords = substantiveUserMessages.reduce(
+      (sum, m) => sum + (m.text || '').trim().split(/\s+/).filter(Boolean).length,
+      0
+    );
+    const avgWords = totalWords / substantiveUserMessages.length;
+    const derivedObservedScore = Math.min(
+      100,
+      Math.max(55, Math.round(62 + Math.min(20, substantiveUserMessages.length * 4) + Math.min(18, avgWords * 1.2)))
+    );
+    const resolvedScore =
+      typeof numericalScore === 'number' && Number.isFinite(numericalScore)
+        ? Math.max(0, Math.min(100, Math.round(numericalScore)))
+        : derivedObservedScore;
+
+    const evidenceStatus: 'verified' | 'provisional' =
+      substantiveUserMessages.length >= 3 ? 'verified' : 'provisional';
+    const letterInfo = scoreToLetterGrade(resolvedScore);
 
     const record: LessonEvaluationRecord = {
       id: `sim_eval_${Date.now()}`,
       studentId,
       lessonId: current?.scenarioId || 'scenario_session',
       lessonTitle: current?.title || (isEn ? 'Real-World English Simulation' : 'Simulación de Inglés Real'),
-      category: current?.type === 'EXAM' ? 'CEFR Mock Exam' : current?.type === 'CAPSTONE' ? 'Capstone Simulation' : 'Real-World Scenario',
+      category:
+        current?.type === 'EXAM'
+          ? 'CEFR Mock Exam'
+          : current?.type === 'CAPSTONE'
+            ? 'Capstone Simulation'
+            : 'Real-World Scenario',
       level: current?.cefrLevel || 'B1',
       attemptNumber: 1,
       date: new Date().toISOString(),
       timestamp: Date.now(),
-      durationSeconds: Math.max(120, durationSeconds),
-      numericalScore,
-      score: numericalScore,
+      durationSeconds: Math.max(0, Math.round(durationSeconds || 0)),
+      numericalScore: resolvedScore,
+      score: resolvedScore,
       letterGrade: letterInfo.grade,
       grade: letterInfo.grade,
       passed: letterInfo.passed,
       resultLabel: isEn ? letterInfo.resultLabelEn : letterInfo.resultLabelEs,
       criteriaScores: {
-        grammar: Math.min(100, Math.round(numericalScore + (Math.random() * 4 - 2))),
-        pronunciation: Math.min(100, Math.round(numericalScore - 2)),
-        fluency: Math.min(100, Math.round(numericalScore)),
-        vocabulary: Math.min(100, Math.round(numericalScore + 3)),
-        comprehension: Math.min(100, Math.round(numericalScore + 4)),
-        objectiveCompletion: Math.min(100, Math.round(numericalScore + 2)),
-        objective: Math.min(100, Math.round(numericalScore + 2))
+        grammar: resolvedScore,
+        pronunciation: resolvedScore,
+        fluency: resolvedScore,
+        vocabulary: resolvedScore,
+        comprehension: resolvedScore,
+        objectiveCompletion: resolvedScore,
+        objective: resolvedScore,
       },
       explanation: isEn
-        ? `Successfully demonstrated situational communication in "${current?.title || 'Scenario'}" with an overall evaluation score of ${numericalScore}% (${letterInfo.grade}).`
-        : `Demostró exitosamente comunicación situacional en "${current?.title || 'Escenario'}" con una calificación de ${numericalScore}% (${letterInfo.grade}).`,
+        ? `Evaluated "${current?.title || 'Scenario'}" from ${substantiveUserMessages.length} observable learner response(s): ${resolvedScore}% (${letterInfo.grade}).${evidenceStatus === 'provisional' ? ' Note: Provisional result based on limited turns; reassessment is recommended.' : ''}`
+        : `Evaluación de "${current?.title || 'Escenario'}" basada en ${substantiveUserMessages.length} respuesta(s) observable(s): ${resolvedScore}% (${letterInfo.grade}).${evidenceStatus === 'provisional' ? ' Nota: Resultado provisional por turnos limitados; se recomienda reevaluación.' : ''}`,
       strengths: [
-        isEn ? 'Accurate context vocabulary in dialogue' : 'Uso de vocabulario contextual apropiado',
-        isEn ? 'Polite, natural American conversational cadence' : 'Cadencia conversacional cortés y natural'
+        isEn
+          ? `Engaged across ${substantiveUserMessages.length} substantive simulation turn(s).`
+          : `Participación activa en ${substantiveUserMessages.length} turno(s) sustantivo(s) de la simulación.`,
       ],
       areasToImprove: [
-        isEn ? 'Continue practicing consonant liaisons in multi-sentence turns' : 'Continuar practicando enlaces consonánticos en frases complejas'
+        isEn
+          ? 'Expand multi-sentence situational responses and review target vocabulary from this scenario.'
+          : 'Ampliar respuestas situacionales con más detalle y repasar el vocabulario clave de este escenario.',
       ],
       recommendations: [
-        isEn ? 'Practice related professional conversations to build long-term retention' : 'Practicar conversaciones afines para consolidar la retención a largo plazo'
-      ]
+        isEn
+          ? 'Review any unfamiliar expressions from this simulation with spaced retrieval before advancing.'
+          : 'Repasa las expresiones clave de esta simulación mediante recuperación espaciada antes de avanzar.',
+      ],
+      evidenceStatus,
+      acousticEvidenceAvailable: false,
+      assessmentKind: 'formal_assessment',
+      assessmentCategory,
     };
 
     // Save to LessonGradingSystem (which updates progress and notifies teachers)

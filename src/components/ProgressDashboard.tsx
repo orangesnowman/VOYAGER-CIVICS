@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Award, BookOpen, Star, RefreshCw, BarChart2, AlertCircle, Mail, MapPin, Target, Edit3, UserCheck, Bookmark, Trash2, ChevronDown, ChevronUp, MessageSquare, CheckCircle2, TrendingUp, Sparkles, Compass, Clock, ArrowRight } from 'lucide-react';
 import { auth } from '../services/firebaseAuth';
 import { saveSavedChatsToFirestore } from '../services/userProfileService';
+import { readUidScopedArrayStorage } from '../services/userIdentityService';
 import { ActivityCalendar } from './ActivityCalendar';
 import { getStoredLessonAttempts, LessonEvaluationRecord } from '../domain/LessonGradingSystem';
 import { vocabularyTracker } from '../domain/VocabularyTracker';
@@ -124,9 +125,9 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('voyager_saved_chats');
-      if (saved) {
-        setSavedChats(JSON.parse(saved));
+      const parsed = readUidScopedArrayStorage<SavedChatSession>('voyager_saved_chats', auth.currentUser?.uid);
+      if (parsed.length > 0) {
+        setSavedChats(parsed);
       }
     } catch (e) {}
 

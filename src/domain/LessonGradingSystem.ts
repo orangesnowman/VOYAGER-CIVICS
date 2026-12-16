@@ -4,6 +4,16 @@
 import { db, auth } from '../services/firebaseAuth';
 import { doc, setDoc, getDocs, collection, query, orderBy } from 'firebase/firestore';
 import { isFirestoreQuotaExceeded, handleFirestoreWriteError } from '../services/userProfileService';
+import {
+  createAuditedAssessmentRevision,
+  type AssessmentRevisionEntry,
+  type AuthorityAuditEntry,
+} from '../constitution/phase3Authority';
+import type {
+  AssessmentCategory,
+  AssessmentCriterion,
+} from '../constitution/phase4EducationalIntelligence';
+import type { CallerAuthority } from '../constitution/types';
 
 export interface LessonCriteriaScores {
   grammar: number; // 0 - 100
@@ -38,6 +48,20 @@ export interface LessonEvaluationRecord {
   areasToImprove: string[];
   recommendations: string[];
   assignmentId?: string;
+  /** Article 2.5: Observable evidence certainty ('verified' | 'provisional' | 'insufficient_evidence'). */
+  evidenceStatus?: 'verified' | 'provisional' | 'insufficient_evidence';
+  /** Article 2.4: Explicit flag indicating whether raw acoustic scoring evidence backed pronunciation evaluation. */
+  acousticEvidenceAvailable?: boolean;
+  /** Article 2.5: Distinguishes practice feedback from formal assessment. */
+  assessmentKind?: 'practice' | 'formal_assessment';
+  /** Phase 4.5: Canonical assessment category (diagnostic | formative | summative). */
+  assessmentCategory?: AssessmentCategory;
+  /** Phase 4.5: Transparent rubric criteria (Voyager default or authorized teacher custom). */
+  evaluationCriteria?: AssessmentCriterion[];
+  /** Phase 3.3: Indicates an authorized human teacher has reviewed this evaluation. */
+  teacherReviewed?: boolean;
+  /** Phase 3.3: Immutable auditable revision history when a teacher corrects a Voyager-generated assessment. */
+  revisionHistory?: AssessmentRevisionEntry[];
 }
 
 export interface EvidenceCheckResult {
@@ -194,9 +218,61 @@ export function evaluateLessonPerformance(
   const isCivics = lessonId.includes('civics') || lessonId.includes('ciudadania') || category.toLowerCase().includes('cívica');
 
   const userMessages = chatMessages.filter(m => m.sender === 'user');
-  const totalUserWords = userMessages.reduce((sum, m) => sum + (m.text || '').trim().split(/\s+/).length, 0);
+  const substantiveUserMessages = userMessages.filter(m => {
+    const wordCount = (m.text || '').trim().split(/\s+/).filter(Boolean).length;
+    return wordCount >= 3;
+  });
+  const totalUserWords = userMessages.reduce((sum, m) => sum + (m.text || '').trim().split(/\s+/).filter(Boolean).length, 0);
   const avgWordsPerTurn = userMessages.length > 0 ? totalUserWords / userMessages.length : 0;
   const combinedUserText = userMessages.map(m => m.text.toLowerCase()).join(' ');
+
+  // Article 2.5: NEVER invent scores or infer mastery from time spent alone when zero substantive learner evidence exists
+  if (substantiveUserMessages.length === 0) {
+    const previousAttempts = getStoredAttemptsForLesson(lessonId);
+    const attemptNumber = previousAttempts.length + 1;
+    const isEn = lang === 'EN';
+    return {
+      id: `eval_${lessonId}_${Date.now()}`,
+      lessonId,
+      lessonTitle,
+      category,
+      level,
+      attemptNumber,
+      date: new Date().toISOString(),
+      durationSeconds,
+      numericalScore: 0,
+      letterGrade: 'INC',
+      passed: false,
+      resultLabel: isEn ? 'Insufficient Evidence — Reassessment Needed' : 'Evidencia Insuficiente — Requiere Reevaluación',
+      criteriaScores: {
+        grammar: 0,
+        pronunciation: 0,
+        fluency: 0,
+        vocabulary: 0,
+        comprehension: 0,
+        objectiveCompletion: 0,
+      },
+      explanation: isEn
+        ? 'No observable learner responses were recorded in this session. Voyager does not invent scores or infer mastery from time spent alone—please complete at least 3 spoken or written practice turns for an evidence-based assessment.'
+        : 'No se registraron respuestas observables del estudiante en esta sesión. Voyager no inventa calificaciones ni infiere dominio solo por el tiempo transcurrido; completa al menos 3 turnos de práctica para recibir una evaluación basada en evidencia.',
+      strengths: [
+        isEn ? 'Opened the lesson and prepared to practice.' : 'Abriste la lección y te preparaste para practicar.',
+      ],
+      areasToImprove: [
+        isEn ? 'Provide observable spoken or written English responses to evaluate.' : 'Aportar respuestas observables en inglés (orales o escritas) para poder evaluar.',
+      ],
+      recommendations: [
+        isEn ? 'Retry this lesson and share at least 3 complete responses so Voyager can give a transparent, constructive assessment.' : 'Vuelve a intentar esta lección con al menos 3 respuestas completas para recibir una evaluación transparente y constructiva.',
+      ],
+      evidenceStatus: 'insufficient_evidence',
+      acousticEvidenceAvailable: false,
+      assessmentKind: 'formal_assessment',
+      assessmentCategory: isCivics || isStarInterview ? 'summative' : 'formative',
+    };
+  }
+
+  const evidenceStatus: 'verified' | 'provisional' =
+    substantiveUserMessages.length >= 3 ? 'verified' : 'provisional';
 
   // 1. Grammar Accuracy
   const baseGrammar = globalScores.grammar || 78;
@@ -318,16 +394,26 @@ export function evaluateLessonPerformance(
     }
   }
 
-  // Explanation
-  const explanation = lang === 'EN'
+  // Explanation (Article 2.5: disclose provisional status when evidence is sparse)
+  const provisionalSuffix =
+    evidenceStatus === 'provisional'
+      ? lang === 'EN'
+        ? ' Note: This result is PROVISIONAL due to limited observable turns and should be reassessed after additional practice.'
+        : ' Nota: Este resultado es PROVISIONAL debido a pocas respuestas observables y debe reevaluarse con práctica adicional.'
+      : '';
+  const explanation = (lang === 'EN'
     ? `You earned a ${gradeInfo.grade} (${finalScore}%) based on ${userMessages.length} responses evaluated across 6 criteria. ${gradeInfo.passed ? 'You have demonstrated the primary competencies for this lesson.' : 'Additional practice is recommended to reach passing proficiency (C or above).'}`
-    : `Obtuviste una calificación de ${gradeInfo.grade} (${finalScore}%) tras evaluar ${userMessages.length} respuestas en 6 criterios pedagógicos. ${gradeInfo.passed ? 'Demostraste las competencias clave requeridas para aprobar esta lección.' : 'Se recomienda práctica adicional para alcanzar el nivel aprobatorio (C o superior).'}`;
+    : `Obtuviste una calificación de ${gradeInfo.grade} (${finalScore}%) tras evaluar ${userMessages.length} respuestas en 6 criterios pedagógicos. ${gradeInfo.passed ? 'Demostraste las competencias clave requeridas para aprobar esta lección.' : 'Se recomienda práctica adicional para alcanzar el nivel aprobatorio (C o superior).'}`) + provisionalSuffix;
 
   // Attempt count lookup
   const previousAttempts = getStoredAttemptsForLesson(lessonId);
   const attemptNumber = previousAttempts.length + 1;
 
   return {
+    evidenceStatus,
+    acousticEvidenceAvailable: false,
+    assessmentKind: 'formal_assessment',
+    assessmentCategory: isCivics || isStarInterview ? 'summative' : 'formative',
     id: `eval_${lessonId}_${Date.now()}`,
     lessonId,
     lessonTitle,
@@ -352,6 +438,81 @@ export function evaluateLessonPerformance(
     strengths,
     areasToImprove,
     recommendations
+  };
+}
+
+export interface TeacherAssessmentOverrideResult {
+  allowed: boolean;
+  reason: string;
+  updatedRecord: LessonEvaluationRecord;
+  revisionEntry: AssessmentRevisionEntry | null;
+  auditEntry: AuthorityAuditEntry;
+}
+
+/**
+ * Phase 3.3: Allows an authorized teacher (assigned to the student), same-institution
+ * administrator, or Super Administrator to review and correct a Voyager-generated assessment
+ * while preserving a complete, immutable auditable revision history.
+ */
+export function applyTeacherAssessmentOverride(params: {
+  record: LessonEvaluationRecord;
+  caller: CallerAuthority;
+  reviewerName: string;
+  newScore: number;
+  reason: string;
+  updatedExplanation?: string;
+  assignedStudentIds?: readonly string[];
+  targetInstitutionId?: string | null;
+  lang?: 'EN' | 'ES';
+}): TeacherAssessmentOverrideResult {
+  const { record, caller, reviewerName, newScore, reason, updatedExplanation, assignedStudentIds, targetInstitutionId, lang = 'ES' } = params;
+  const studentId = record.studentId || 'unknown_student';
+  const gradeInfo = scoreToLetterGrade(newScore);
+
+  const revisionResult = createAuditedAssessmentRevision({
+    caller,
+    reviewerName,
+    targetStudentId: studentId,
+    assignedStudentIds,
+    targetInstitutionId,
+    previousScore: record.numericalScore,
+    newScore,
+    previousLetterGrade: record.letterGrade,
+    newLetterGrade: gradeInfo.grade,
+    reason,
+  });
+
+  if (!revisionResult.allowed || !revisionResult.revisionEntry) {
+    return {
+      allowed: false,
+      reason: revisionResult.reason,
+      updatedRecord: record,
+      revisionEntry: null,
+      auditEntry: revisionResult.auditEntry,
+    };
+  }
+
+  const normalizedScore = Math.max(0, Math.min(100, Math.round(newScore)));
+  const updatedRecord: LessonEvaluationRecord = {
+    ...record,
+    numericalScore: normalizedScore,
+    score: normalizedScore,
+    letterGrade: gradeInfo.grade,
+    grade: gradeInfo.grade,
+    passed: gradeInfo.passed,
+    resultLabel: lang === 'EN' ? gradeInfo.resultLabelEn : gradeInfo.resultLabelEs,
+    explanation: updatedExplanation?.trim() ? updatedExplanation.trim() : record.explanation,
+    evidenceStatus: 'verified',
+    teacherReviewed: true,
+    revisionHistory: [...(record.revisionHistory ?? []), revisionResult.revisionEntry],
+  };
+
+  return {
+    allowed: true,
+    reason: revisionResult.reason,
+    updatedRecord,
+    revisionEntry: revisionResult.revisionEntry,
+    auditEntry: revisionResult.auditEntry,
   };
 }
 
@@ -383,10 +544,14 @@ export function saveLessonEvaluationRecord(record: LessonEvaluationRecord): void
       studentId
     };
 
-    const all = getStoredLessonAttempts();
-    const updated = [enrichedRecord, ...all];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    window.dispatchEvent(new Event('voyager_lesson_attempts_updated'));
+    if (typeof localStorage !== 'undefined') {
+      const all = getStoredLessonAttempts();
+      const updated = [enrichedRecord, ...all];
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('voyager_lesson_attempts_updated'));
+    }
 
     // Asynchronously synchronize evaluation record to Firestore
     if (db && !isFirestoreQuotaExceeded()) {

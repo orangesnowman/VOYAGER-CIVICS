@@ -88,6 +88,7 @@ interface VoyagerMessagingModalProps {
   onClose?: () => void;
   selectedLang?: 'EN' | 'ES';
   isAuthenticated?: boolean;
+  isBrandNewOrGuest?: boolean;
   user?: {
     firstName?: string;
     lastName?: string;
@@ -1035,6 +1036,7 @@ export const VoyagerMessagingModal: React.FC<VoyagerMessagingModalProps> = ({
   isOpen,
   selectedLang = 'ES',
   isAuthenticated,
+  isBrandNewOrGuest = false,
   user,
   onUnreadCountChange,
   className,
@@ -1312,7 +1314,15 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     setShowEmojiPicker(false);
   };
 
+  const isEmptyInboxUser =
+    Boolean(isBrandNewOrGuest) ||
+    isAuthenticated === false ||
+    user?.provider === 'Guest';
+
   const [messages, setMessages] = useState<ChannelMessage[]>(() => {
+    if (isEmptyInboxUser) {
+      return [];
+    }
     try {
       const saved = localStorage.getItem('voyager_messaging_clean_v6') || localStorage.getItem('voyager_messaging_clean_v5');
       if (saved) {
@@ -1356,6 +1366,12 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     } catch (e) {}
     return INITIAL_MESSAGES;
   });
+
+  useEffect(() => {
+    if (isEmptyInboxUser) {
+      setMessages((prev) => prev.filter((m) => !INITIAL_MESSAGES.some((im) => im.id === m.id)));
+    }
+  }, [isEmptyInboxUser]);
 
   const [inputMessage, setInputMessage] = useState('');
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
@@ -2206,7 +2222,7 @@ USA Voyager`,
                   title={selectedEmail.isImportant ? (selectedLang === 'EN' ? 'Important' : 'Importante') : (selectedLang === 'EN' ? 'Mark important' : 'Marcar importante')}
                   className="p-1 inline-flex items-center justify-center rounded-lg text-[#554C3E] hover:text-blue-600 hover:bg-black/5 transition-colors cursor-pointer outline-none focus:outline-none"
                 >
-                  <ChevronsRight className={`w-4 h-4 ${selectedEmail.isImportant ? 'text-blue-600 stroke-[2.4]' : 'stroke-[2]'}`} />
+                  <Play className={`w-4 h-4 ${selectedEmail.isImportant ? 'text-blue-600 stroke-[2.2]' : 'stroke-[2]'}`} />
                 </button>
 
                 {/* Delete Email */}
@@ -2282,7 +2298,7 @@ USA Voyager`,
                     title={selectedLang === 'EN' ? 'Open latest email' : 'Abrir correo'}
                     className="p-1 inline-flex items-center justify-center rounded-lg text-[#1F1A14] hover:text-blue-600 hover:bg-black/5 transition-colors cursor-pointer outline-none focus:outline-none"
                   >
-                    <ChevronsRight className="w-4 h-4 text-current stroke-[2.4]" />
+                    <Play className="w-4 h-4 text-current stroke-[2.2]" />
                   </button>
 
                   {/* Delete Email / Selected Messages */}
@@ -3380,7 +3396,7 @@ USA Voyager`,
                                 aria-label={selectedLang === 'EN' ? 'Click to see full email' : 'Clic para ver correo completo'}
                                 className="inline-flex items-center justify-center transition-colors p-0.5 rounded cursor-pointer hover:bg-black/10 text-[#1F1A14] hover:text-blue-600 outline-none focus:outline-none"
                               >
-                                <ChevronsRight className="w-3.5 h-3.5 transition-transform hover:scale-125 active:scale-90 text-current stroke-[2.4]" />
+                                <Play className="w-3.5 h-3.5 transition-transform hover:scale-125 active:scale-90 text-current stroke-[2.2]" />
                               </button>
                             </div>
                           </div>

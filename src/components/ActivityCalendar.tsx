@@ -122,6 +122,7 @@ interface ActivityCalendarProps {
   onAskVoyager?: (prompt: string) => void;
   onStartLesson?: (lesson: any, assignment?: UnifiedAssignment) => void;
   user?: any;
+  isBrandNewOrGuest?: boolean;
   isFullPage?: boolean;
   onFullPageChange?: (next: boolean) => void;
   hideInlineFullPageToggle?: boolean;
@@ -135,6 +136,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
   onAskVoyager,
   onStartLesson,
   user,
+  isBrandNewOrGuest = false,
   isFullPage: controlledIsFullPage,
   onFullPageChange,
   hideInlineFullPageToggle = false,
@@ -153,7 +155,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
-  const [viewMode, setViewMode] = useState<'month' | 'week' | 'day' | 'tasks' | 'google'>(() => {
+  const [viewMode, setViewMode] = useState<'month' | 'week' | 'day' | 'tasks'>(() => {
     if (typeof window === 'undefined') return 'month';
     try {
       const initTodayKey = formatLocalDateKey(new Date());
@@ -204,6 +206,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
   );
 
   // Google Calendar integration state
+  const [isGoogleIntegrationModalOpen, setIsGoogleIntegrationModalOpen] = useState<boolean>(false);
   const [isGoogleConnected, setIsGoogleConnected] = useState<boolean>(false);
   const [googleAccountEmail, setGoogleAccountEmail] = useState<string | null>(null);
   const [isConnectingGoogle, setIsConnectingGoogle] = useState<boolean>(false);
@@ -303,7 +306,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
   const [isExecutingGoogleExport, setIsExecutingGoogleExport] = useState<boolean>(false);
   const isInteractiveConnectingRef = useRef<boolean>(false);
 
-  const handleManualViewModeChange = useCallback((nextMode: 'month' | 'week' | 'day' | 'tasks' | 'google') => {
+  const handleManualViewModeChange = useCallback((nextMode: 'month' | 'week' | 'day' | 'tasks') => {
     userManuallyChangedViewRef.current = true;
     hasEvaluatedEntryDefaultRef.current = true;
     setViewMode(nextMode);
@@ -401,6 +404,12 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
   }, []);
 
   const loadCalendarAssignments = useCallback(async () => {
+    if (isBrandNewOrGuest) {
+      setAssignments([]);
+      setIsLoadingAssignments(false);
+      setHasLoadedInitialAssignments(true);
+      return;
+    }
     setIsLoadingAssignments(true);
     try {
       const studentId = user?.id || user?.studentId || 'STU-001';
@@ -413,7 +422,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
       setIsLoadingAssignments(false);
       setHasLoadedInitialAssignments(true);
     }
-  }, [user?.id, user?.studentId, user?.email]);
+  }, [isBrandNewOrGuest, user?.id, user?.studentId, user?.email]);
 
   useEffect(() => {
     loadCalendarAssignments();
@@ -948,7 +957,9 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     const liveTodayKey = formatLocalDateKey(new Date());
     const todayLiveAssignments = assignmentsByDate[liveTodayKey] || [];
     const hasPendingMockupToday = Boolean(
-      todayLiveAssignments.length === 0 && (mockupDayTasks[liveTodayKey]?.assigned?.length || 0) > 0
+      !isBrandNewOrGuest &&
+        todayLiveAssignments.length === 0 &&
+        (mockupDayTasks[liveTodayKey]?.assigned?.length || 0) > 0
     );
     const nextDefault = resolveIntelligentCalendarDefaultView({
       todayKey: liveTodayKey,
@@ -960,7 +971,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     if (nextDefault === 'day') {
       setSelectedDay(liveTodayKey);
     }
-  }, [assignmentsByDate, mockupDayTasks, personalTasks]);
+  }, [isBrandNewOrGuest, assignmentsByDate, mockupDayTasks, personalTasks]);
 
   useEffect(() => {
     if (!hasLoadedInitialAssignments) return;
@@ -2010,7 +2021,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
   }, [personalTasks, assignments, selectedLang]);
 
   const calendarTabs: Array<{
-    id: 'month' | 'week' | 'day' | 'tasks' | 'google';
+    id: 'month' | 'week' | 'day' | 'tasks';
     label: string;
     subLabel: string;
     isCompactSubLabel?: boolean;
@@ -2034,12 +2045,6 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
       id: 'tasks',
       label: selectedLang === 'EN' ? 'Tasks' : 'Tareas',
       subLabel: tasksSubLabel,
-    },
-    {
-      id: 'google',
-      label: 'Google',
-      subLabel: 'CALENDAR',
-      isCompactSubLabel: true,
     },
   ];
 
@@ -2138,6 +2143,50 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
 
   const calendarContent = (
     <div className="w-full font-sans select-none overflow-visible">
+      {/* 15. Integrate with Google Calendar Button (placed directly above folder tabs, replacing the Google tab) */}
+      <div className="mb-3 flex items-center justify-start">
+        <button
+          type="button"
+          data-testid="calendar-integrate-google-btn"
+          onClick={() => setIsGoogleIntegrationModalOpen(true)}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white hover:bg-neutral-50 border border-black text-[#1A1816] text-[12.5px] sm:text-[13px] font-semibold transition-colors cursor-pointer outline-none focus:outline-none"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            className="w-4 h-4 shrink-0"
+            aria-hidden="true"
+          >
+            <path
+              fill="#4285F4"
+              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+            />
+            <path
+              fill="#34A853"
+              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+            />
+            <path
+              fill="#EA4335"
+              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+            />
+          </svg>
+          <span>
+            {isGoogleConnected
+              ? (selectedLang === 'EN' ? 'Google Calendar Connected' : 'Google Calendar conectado')
+              : (selectedLang === 'EN' ? 'Integrate with Google Calendar' : 'Integrar con Google Calendar')}
+          </span>
+          {isGoogleConnected && (
+            <span
+              className="w-2 h-2 rounded-full bg-[#22C55E] shrink-0"
+              aria-hidden="true"
+            />
+          )}
+        </button>
+      </div>
+
       {/* VINTAGE INDEX-CARD TABS (Exact shape, colors, and concave fillets from CATALOGO DE LECCIONES without icons) */}
       <div className="w-full flex items-end justify-between gap-2 relative pt-2 px-[10px] sm:px-[14px] z-10 overflow-visible max-w-full">
         <div className="flex items-end gap-1 sm:gap-1.5 relative flex-1 min-w-0 max-w-full">
@@ -2200,10 +2249,32 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
 
       {/* Main Calendar Panel: Uses dynamic membership-tinted index-card palette */}
       <div className="bg-[var(--index-card-bg)] rounded-b-[24px] sm:rounded-b-[28px] rounded-t-[14px] sm:rounded-t-[18px] p-4 sm:p-5 shadow-xs relative z-0 transition-colors duration-500 ease-out">
-        {/* VIEW 5: GOOGLE CALENDAR TAB (Illustrated calendar sheet graphic with integrated info & connect CTA) */}
-        {viewMode === 'google' && (
-          <div data-testid="calendar-google-tab-panel" className="w-full pt-2">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 items-start w-full">
+        {/* GOOGLE CALENDAR INTEGRATION MODAL (Opened via Integrate with Google Calendar button) */}
+        {isGoogleIntegrationModalOpen && typeof document !== 'undefined' && createPortal(
+          <div
+            data-testid="calendar-google-integration-modal"
+            className="fixed inset-0 z-[10000] bg-black/50 flex items-center justify-center p-4 font-sans"
+            onClick={() => setIsGoogleIntegrationModalOpen(false)}
+          >
+            <div
+              className="bg-white rounded-[20px] border border-black/15 shadow-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-5 sm:p-6 text-left"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-3 pb-3 mb-4 border-b border-neutral-200">
+                <h3 className="text-[15px] sm:text-[16px] font-bold text-[#1A1816]">
+                  {selectedLang === 'EN' ? 'Google Calendar Integration' : 'Integración con Google Calendar'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsGoogleIntegrationModalOpen(false)}
+                  aria-label={selectedLang === 'EN' ? 'Close' : 'Cerrar'}
+                  className="w-8 h-8 rounded-full bg-[#F5F7FA] hover:bg-neutral-200 text-[#1A1816] flex items-center justify-center cursor-pointer outline-none"
+                >
+                  <X className="w-4 h-4 stroke-[2.2]" />
+                </button>
+              </div>
+              <div data-testid="calendar-google-tab-panel" className="w-full pt-1">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 items-start w-full">
               {/* Left Column (50%): Sync Explanation & Status (transposed from right) */}
               <div
                 data-testid="google-calendar-explanation-col"
@@ -2551,6 +2622,9 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
               </div>
             </div>
           </div>
+            </div>
+          </div>,
+          document.body
         )}
 
         {/* VIEW 1: MONTH VIEW */}
@@ -2605,7 +2679,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                   const liveInProgress = liveAssignments.filter(a => a.status === 'IN_PROGRESS').length;
                   const liveAssigned = liveAssignments.filter(a => a.status === 'PENDING' || (!a.status && a.status !== 'IN_PROGRESS' && a.status !== 'COMPLETED')).length + personalPending;
 
-                  const mockupInfo = (year === 2026 && month === 10) ? mockupNovemberIndicators[dayNum] : null;
+                  const mockupInfo = !isBrandNewOrGuest && year === 2026 && month === 10 ? mockupNovemberIndicators[dayNum] : null;
 
                   const completedCount = (mockupInfo?.completed ?? 0) + liveCompleted;
                   const inProgressCount = (mockupInfo?.inProgress ?? 0) + liveInProgress;
@@ -2875,7 +2949,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                 const liveInProgress = liveAssignments.filter(a => a.status === 'IN_PROGRESS').length;
                 const liveAssigned = liveAssignments.filter(a => a.status === 'PENDING' || (!a.status && a.status !== 'IN_PROGRESS' && a.status !== 'COMPLETED')).length + personalPending;
 
-                const mockupInfo = (yr === 2026 && d.getMonth() === 10) ? mockupNovemberIndicators[dayNum] : null;
+                const mockupInfo = !isBrandNewOrGuest && yr === 2026 && d.getMonth() === 10 ? mockupNovemberIndicators[dayNum] : null;
 
                 const completedCount = (mockupInfo?.completed ?? 0) + liveCompleted;
                 const inProgressCount = (mockupInfo?.inProgress ?? 0) + liveInProgress;
@@ -3074,7 +3148,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
 
               const dayAssignments = assignmentsByDate[activeDayKey] || [];
               const dayData = dailyDataMap[activeDayKey];
-              const mockupTasks = mockupDayTasks[activeDayKey];
+              const mockupTasks = isBrandNewOrGuest ? undefined : mockupDayTasks[activeDayKey];
               const dayPersonalTasks = personalTasks.filter(t => doesPersonalTaskOccurOnDate(t, activeDayKey));
               const dayGoogleEvents = googleEventsByDate[activeDayKey] || [];
 
@@ -3354,12 +3428,12 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                   {t.completed ? (
                                     <span
                                       data-testid="task-completed-check"
-                                      className="w-4 h-4 rounded-full bg-[#16A34A] border-0 inline-flex items-center justify-center shrink-0"
+                                      className="w-[18px] h-[18px] rounded-full bg-[#22C55E] border-0 inline-flex items-center justify-center shrink-0"
                                     >
-                                      <Check className="w-2.5 h-2.5 text-white stroke-[3.2]" />
+                                      <Check className="w-3 h-3 text-white stroke-[3.2]" />
                                     </span>
                                   ) : (
-                                    <div className="w-4 h-4 rounded-full border-2 border-[#1A1816]/40 hover:border-[#1A1816]" />
+                                    <div className="w-[18px] h-[18px] rounded-full border-2 border-[#1A1816]/40 hover:border-[#1A1816]" />
                                   )}
                                 </button>
                                 <div className="min-w-0 flex-1">
@@ -3392,14 +3466,14 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                       >
                                         {t.commercialStatus === 'pending_confirmation' ? (
                                           <WarningExclamationIcon className="w-4 h-4 shrink-0" />
-                                        ) : (
-                                          <span
-                                            className={`w-2 h-2 rounded-full ${
-                                              t.commercialStatus === 'confirmed'
-                                                ? 'bg-[#059669]'
-                                                : 'bg-[#DC2626]'
-                                            }`}
+                                        ) : t.commercialStatus === 'conflict_attention' ? (
+                                          <WarningExclamationIcon
+                                            data-testid="conflict-warning-icon"
+                                            className="w-4 h-4 shrink-0"
+                                            fill="#DC2626"
                                           />
+                                        ) : (
+                                          <span className="w-2 h-2 rounded-full bg-[#059669]" />
                                         )}
                                         {t.commercialStatus === 'confirmed'
                                           ? selectedLang === 'EN'
@@ -3581,11 +3655,13 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                             >
                               <div className="space-y-1 min-w-0 flex-1">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="font-semibold text-[#2A241C] text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight block truncate transition-colors duration-150 group-hover/task:text-blue-600">{assign.title}</span>
-                                  <span className="inline-flex items-center gap-1 text-[10px] text-[#5C554E] px-2 py-0.5 rounded-full bg-white/80 border border-[#E0D19E]/50">
+                                  <span
+                                    title={getAssignmentCreatorLabel(assign)}
+                                    className="inline-flex items-center justify-center shrink-0"
+                                  >
                                     {renderAssignmentCreatorIcon(assign.origin)}
-                                    <span>{getAssignmentCreatorLabel(assign)}</span>
                                   </span>
+                                  <span className="font-semibold text-[#2A241C] text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight block truncate transition-colors duration-150 group-hover/task:text-blue-600">{assign.title}</span>
                                 </div>
                                 <div className="flex items-center gap-1.5 text-[11px] leading-tight text-black font-normal">
                                   <WarningExclamationIcon className="w-3.5 h-3.5 shrink-0" />
@@ -3749,9 +3825,18 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                 (completedStartIdx + idx) % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
                               } ${onLoadChat ? 'cursor-pointer' : ''}`}
                             >
-                              <div>
-                                <span className="font-semibold text-[#2A241C] block text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight transition-colors duration-150 group-hover/task:text-blue-600">{s.title}</span>
-                                <span className="text-xs text-[#7A736B]">{s.startTime} - {s.endTime} ({Math.round(s.durationSeconds / 60)} min)</span>
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <span
+                                  data-testid="completed-activity-check"
+                                  className="mt-0.5 w-[18px] h-[18px] rounded-full bg-[#22C55E] inline-flex items-center justify-center shrink-0"
+                                  title={selectedLang === 'EN' ? 'Completed' : 'Completada'}
+                                >
+                                  <Check className="w-3 h-3 text-white stroke-[3.2]" />
+                                </span>
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-[#2A241C] block text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight transition-colors duration-150 group-hover/task:text-blue-600">{s.title}</span>
+                                  <span className="text-xs text-[#7A736B]">{s.startTime} - {s.endTime} ({Math.round(s.durationSeconds / 60)} min)</span>
+                                </div>
                               </div>
                             </div>
                           ))}
@@ -3778,20 +3863,31 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                   (completedStartIdx + idx) % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
                                 } ${canReview ? 'cursor-pointer' : ''}`}
                               >
-                                <div className="min-w-0 flex-1">
-                                  <span className="font-semibold text-[#2A241C] block text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight truncate transition-colors duration-150 group-hover/task:text-blue-600">{comp.title}</span>
-                                  <div className="inline-flex items-center gap-1.5 text-xs text-[#7A736B] mt-1">
-                                    <span
-                                      className="w-[18px] h-[18px] rounded-full bg-[#059669] text-white text-[9px] font-bold inline-flex items-center justify-center shrink-0 leading-none"
-                                      title={comp.score}
-                                      aria-label={comp.score}
-                                    >
-                                      {letterGrade}
-                                    </span>
-                                    <span title="USA Voyager" className="inline-flex items-center">
-                                      {renderAssignmentCreatorIcon('voyager')}
-                                    </span>
-                                    <span>{comp.duration} • {selectedLang === 'EN' ? 'Evaluated by Voyager' : 'Evaluado por Voyager'}</span>
+                                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                  <span
+                                    data-testid="completed-activity-check"
+                                    className="mt-0.5 w-[18px] h-[18px] rounded-full bg-[#22C55E] inline-flex items-center justify-center shrink-0"
+                                    title={selectedLang === 'EN' ? 'Completed' : 'Completada'}
+                                  >
+                                    <Check className="w-3 h-3 text-white stroke-[3.2]" />
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span title="USA Voyager" className="inline-flex items-center shrink-0">
+                                        {renderAssignmentCreatorIcon('voyager')}
+                                      </span>
+                                      <span className="font-semibold text-[#2A241C] block text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight truncate transition-colors duration-150 group-hover/task:text-blue-600">{comp.title}</span>
+                                    </div>
+                                    <div className="inline-flex items-center gap-1.5 text-xs text-[#7A736B] mt-1">
+                                      <span
+                                        className="w-[18px] h-[18px] rounded-full bg-[#22C55E] text-white text-[9px] font-bold inline-flex items-center justify-center shrink-0 leading-none"
+                                        title={comp.score}
+                                        aria-label={comp.score}
+                                      >
+                                        {letterGrade}
+                                      </span>
+                                      <span>{comp.duration} • {selectedLang === 'EN' ? 'Evaluated by Voyager' : 'Evaluado por Voyager'}</span>
+                                    </div>
                                   </div>
                                 </div>
                               </div>
@@ -4186,11 +4282,17 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                         } ${onStartLesson || onAskVoyager ? 'cursor-pointer' : ''}`}
                       >
                         <div className="space-y-1 min-w-0 flex-1">
-                          <span className="font-semibold text-[#2A241C] text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight block truncate transition-colors duration-150 group-hover/task:text-blue-600">{item.title}</span>
-                          <div className="flex items-center gap-1.5 text-[9.25pt] leading-tight text-black">
-                            <span title={item.creatorLabel} className="inline-flex items-center justify-center shrink-0">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              title={item.creatorLabel}
+                              data-testid={`task-title-icon-${item.id}`}
+                              className="inline-flex items-center justify-center shrink-0"
+                            >
                               {renderAssignmentCreatorIcon(item.origin)}
                             </span>
+                            <span className="font-semibold text-[#2A241C] text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight block truncate transition-colors duration-150 group-hover/task:text-blue-600">{item.title}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[9.25pt] leading-tight text-black">
                             <span className="inline-flex items-center justify-center shrink-0">
                               <WarningExclamationIcon className="w-3.5 h-3.5 shrink-0" />
                             </span>
@@ -4329,12 +4431,12 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                 {t.completed ? (
                                   <span
                                     data-testid="task-completed-check"
-                                    className="w-4 h-4 rounded-full bg-[#16A34A] border-0 inline-flex items-center justify-center shrink-0"
+                                    className="w-[18px] h-[18px] rounded-full bg-[#22C55E] border-0 inline-flex items-center justify-center shrink-0"
                                   >
-                                    <Check className="w-2.5 h-2.5 text-white stroke-[3.2]" />
+                                    <Check className="w-3 h-3 text-white stroke-[3.2]" />
                                   </span>
                                 ) : (
-                                  <div className="w-4 h-4 rounded-full border-2 border-[#1A1816]/40 hover:border-[#1A1816]" />
+                                  <div className="w-[18px] h-[18px] rounded-full border-2 border-[#1A1816]/40 hover:border-[#1A1816]" />
                                 )}
                               </button>
                               <div className="min-w-0 flex-1">
@@ -4357,6 +4459,12 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                                     <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-[0.04em] text-[#2563EB] shrink-0">
                                       <WarningExclamationIcon className="w-4 h-4 shrink-0" />
                                       {selectedLang === 'EN' ? 'To confirm' : 'Por confirmar'}
+                                    </span>
+                                  )}
+                                  {t.commercialStatus === 'conflict_attention' && (
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-[0.04em] text-[#DC2626] shrink-0">
+                                      <WarningExclamationIcon className="w-4 h-4 shrink-0" fill="#DC2626" />
+                                      {selectedLang === 'EN' ? 'Conflict' : 'Conflicto'}
                                     </span>
                                   )}
                                   <span className="text-[8.5pt] text-[#7A736B] font-mono">
@@ -4537,9 +4645,20 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                             idx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
                           } ${canReview ? 'cursor-pointer' : ''}`}
                         >
-                          {/* Top Row: Title on left + Short Date on right (matching Mensajería) */}
+                          {/* Top Row: Green Done Check + Creator Icon + Title on left + Short Date on right */}
                           <div className="flex items-start justify-between gap-2 w-full">
-                            <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
+                            <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
+                              <span
+                                data-testid={`completed-task-check-${comp.id}`}
+                                className="w-[18px] h-[18px] rounded-full bg-[#22C55E] text-white inline-flex items-center justify-center shrink-0"
+                                title={comp.scoreTitle}
+                                aria-label={comp.scoreTitle}
+                              >
+                                <Check className="w-3 h-3 text-white stroke-[3.2]" />
+                              </span>
+                              <span title={comp.creatorLabel} className="inline-flex items-center justify-center shrink-0">
+                                {renderAssignmentCreatorIcon(comp.origin)}
+                              </span>
                               <span className="text-[10pt] sm:text-[11.5pt] leading-snug tracking-tight flex-1 min-w-0 font-semibold text-[#2A241C] truncate transition-colors duration-150 group-hover/task:text-blue-600">
                                 {comp.title}
                               </span>
@@ -4556,18 +4675,15 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                             )}
                           </div>
 
-                          {/* Second Row: Grade + Creator + Metadata on left, Rollover Actions on right */}
+                          {/* Second Row: Grade + Metadata on left, Rollover Actions on right */}
                           <div className="mt-1.5 flex items-center justify-between gap-2 w-full">
                             <div className="inline-flex items-center gap-1.5 text-[9.25pt] sm:text-[10pt] text-[#5C554E] min-w-0">
                               <span
-                                className="w-[18px] h-[18px] rounded-full bg-[#059669] text-white text-[9px] font-bold inline-flex items-center justify-center shrink-0 leading-none"
+                                className="w-[18px] h-[18px] rounded-full bg-[#22C55E] text-white text-[9px] font-bold inline-flex items-center justify-center shrink-0 leading-none"
                                 title={comp.scoreTitle}
                                 aria-label={comp.scoreTitle}
                               >
                                 {comp.grade}
-                              </span>
-                              <span title={comp.creatorLabel} className="inline-flex items-center justify-center shrink-0">
-                                {renderAssignmentCreatorIcon(comp.origin)}
                               </span>
                               <span className="truncate">{comp.metaText}</span>
                             </div>

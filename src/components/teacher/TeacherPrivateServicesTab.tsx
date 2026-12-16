@@ -63,6 +63,8 @@ export interface TeacherPrivateServicesTabProps {
   onChangeWeeklyStudyHours?: (hours: number) => void;
   /** Optional callback to trigger Voyager's voice explanation */
   onAskVoyager?: (prompt: string) => void;
+  /** When true (brand-new member or temporary demo profile), default to an empty 0h schedule instead of prefilled Mon-Fri 09:00-20:30 when nothing is saved */
+  isNewOrEmptyStudent?: boolean;
 }
 
 interface StudentAvailabilityWindow extends WeeklyAvailabilityWindow {
@@ -123,6 +125,7 @@ export const TeacherPrivateServicesTab: React.FC<TeacherPrivateServicesTabProps>
   weeklyPracticedMinutes = 0,
   onChangeWeeklyStudyHours,
   onAskVoyager,
+  isNewOrEmptyStudent = false,
 }) => {
   const isEn = selectedLang === 'EN';
   const [studyHoursInput, setStudyHoursInput] = useState<string>(() => String(weeklyStudyHours ?? 5));
@@ -176,6 +179,15 @@ export const TeacherPrivateServicesTab: React.FC<TeacherPrivateServicesTabProps>
       }
     } catch {
       // Fallback to default availability
+    }
+    if (isNewOrEmptyStudent || studentStorageKey === 'demo_temp_profile') {
+      return WEEKDAY_NAMES.map(({ dayOfWeek }) => ({
+        dayOfWeek,
+        enabled: false,
+        repeats: false,
+        startTime: '18:00',
+        endTime: '19:00',
+      }));
     }
     return DEFAULT_WEEKLY_AVAILABILITY.map((w) => ({ ...w, repeats: w.enabled }));
   };
@@ -257,7 +269,7 @@ export const TeacherPrivateServicesTab: React.FC<TeacherPrivateServicesTabProps>
     setStudentAvailDraft(loadedOverrides[initialWeek.weekKey] || loadedBase);
     setIsEditingStudentAvail(false);
     setEditingRowDay(null);
-  }, [resolvedStudentAvailKey, scheduleOnly]);
+  }, [resolvedStudentAvailKey, resolvedStudentWeeksKey, isNewOrEmptyStudent, scheduleOnly]);
 
   const handleChangeStudentWeek = (nextOffset: number) => {
     const clamped = Math.max(0, nextOffset);

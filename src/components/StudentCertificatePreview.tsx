@@ -16,6 +16,9 @@ interface StudentCertificatePreviewProps {
   selectedLang: 'EN' | 'ES';
   onAskVoyager?: (prompt: string) => void;
   isDarkMode?: boolean;
+  isGuestViewer?: boolean;
+  isNewMember?: boolean;
+  hasCivicsElective?: boolean;
   autoRotate?: boolean;
   autoRotateIntervalMs?: number;
 }
@@ -141,9 +144,24 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
   user,
   selectedLang,
   isDarkMode = false,
+  isGuestViewer,
+  isNewMember = false,
+  hasCivicsElective,
   autoRotate = false,
   autoRotateIntervalMs = 4500,
 }) => {
+  const isGuest =
+    isGuestViewer ??
+    (user?.provider === 'Guest' ||
+      user?.name === 'Estudiante Invitado' ||
+      user?.name === 'Guest Learner' ||
+      user?.name === 'Invitado' ||
+      user?.name === 'Guest' ||
+      (!user?.email && !user?.uid));
+
+  const isUnassessedNewMember = Boolean(isGuest || isNewMember);
+  const includeCivics = Boolean(hasCivicsElective ?? !isUnassessedNewMember);
+
   const [cert, setCert] = useState<CertificateRecord | null>(null);
   const [historyList, setHistoryList] = useState<CertificateRecord[]>([]);
   const [isSlideshowPlaying, setIsSlideshowPlaying] = useState<boolean>(autoRotate);
@@ -152,12 +170,14 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
     try {
       const pending = sessionStorage.getItem('voyager_pending_certificate_level') as TabCefrLevel | null;
       if (pending && (['A2', 'B1', 'B2', 'C1', 'CITIZENSHIP'] as const).includes(pending)) {
-        return pending;
+        if (!(!includeCivics && pending === 'CITIZENSHIP')) {
+          return pending;
+        }
       }
     } catch {
       // ignore storage access issues
     }
-    return 'C1';
+    return isUnassessedNewMember ? 'A2' : 'C1';
   });
   const [civicsProgress, setCivicsProgress] = useState(() => CivicsProgressTracker.calculateMasteryMetrics());
   const [dragOffsetPx, setDragOffsetPx] = useState(0);
@@ -225,11 +245,30 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
 
   // Compute student name dynamically
   const nameInfo = sanitizeUserProfileNames(user || {});
-  const studentFullName = nameInfo.fullName || user?.name || 'Federico Sandoval';
-  const studentId = user?.studentId || user?.uid || 'STU-001';
-  const userPlan: 'FREE' | 'PRO' = (user?.plan || 'PRO').toUpperCase() === 'FREE' ? 'FREE' : 'PRO';
+  const studentFullName = isGuest
+    ? selectedLang === 'EN'
+      ? 'Your Name'
+      : 'Tu Nombre'
+    : nameInfo.fullName || user?.name || (isNewMember ? '' : 'Federico Sandoval');
+  const studentId = isUnassessedNewMember ? '' : user?.studentId || user?.uid || 'STU-001';
+  const userPlan: 'FREE' | 'PRO' = isUnassessedNewMember
+    ? 'FREE'
+    : (user?.plan || 'PRO').toUpperCase() === 'FREE'
+      ? 'FREE'
+      : 'PRO';
+
+  useEffect(() => {
+    if (!includeCivics && selectedLevel === 'CITIZENSHIP') {
+      setSelectedLevel('A2');
+    }
+  }, [includeCivics, selectedLevel]);
 
   const loadCertificateData = async () => {
+    if (isUnassessedNewMember) {
+      setCert(null);
+      setHistoryList([]);
+      return;
+    }
     const active = await fetchActiveCertificate(studentId, studentFullName, user?.email || '', userPlan);
     setCert(active);
     if (!hasManualSelectionRef.current && active?.targetLevel && (['C1', 'B2', 'B1', 'A2'] as TabCefrLevel[]).includes(active.targetLevel as TabCefrLevel)) {
@@ -247,7 +286,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
     };
     window.addEventListener('voyager_certificate_updated', handleUpdate);
     return () => window.removeEventListener('voyager_certificate_updated', handleUpdate);
-  }, [studentId, studentFullName, userPlan]);
+  }, [isUnassessedNewMember, studentId, studentFullName, userPlan]);
 
   useEffect(() => {
     const unsubscribe = CivicsProgressTracker.subscribe(() => {
@@ -262,6 +301,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
       const detail = customEvent.detail;
       const requestedLevel = typeof detail === 'string' ? detail : detail?.level;
       if (requestedLevel && (['A2', 'B1', 'B2', 'C1', 'CITIZENSHIP'] as const).includes(requestedLevel)) {
+        if (!includeCivics && requestedLevel === 'CITIZENSHIP') return;
         hasManualSelectionRef.current = true;
         setIsDragging(false);
         setDragOffsetPx(0);
@@ -271,42 +311,105 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
 
     window.addEventListener('voyager_select_certificate_level', handleSelectCertificateLevel);
     return () => window.removeEventListener('voyager_select_certificate_level', handleSelectCertificateLevel);
-  }, []);
+  }, [includeCivics]);
 
-  const activeCert = cert || {
-    id: 'cert-stu001-c1',
-    studentId,
-    studentName: studentFullName,
-    studentEmail: user?.email || 'theorangesnowman@gmail.com',
-    currentLevel: 'B2' as CefrLevel,
-    targetLevel: 'C1' as CefrLevel,
-    status: 'IN_PROGRESS' as const,
-    readinessPercentage: 90,
-    competencyScores: {
-      pronunciation: 88,
-      speakingFluency: 92,
-      vocabulary: 90,
-      grammarAccuracy: 88,
-      listeningComprehension: 92,
-      readingComprehension: 86,
-      writingAccuracy: 88
-    },
-    certificateNumber: 'VOY-2026-C1-08492',
-    achievementDate: undefined,
-    createdAt: '2026-10-01',
-    updatedAt: '2026-10-27',
-    isHistorical: false,
-    plan: userPlan
-  };
+  const activeCert = isUnassessedNewMember
+    ? {
+        id: 'cert-guest-a2',
+        studentId: '',
+        studentName: studentFullName,
+        studentEmail: '',
+        currentLevel: 'A1' as CefrLevel,
+        targetLevel: 'A2' as CefrLevel,
+        status: 'IN_PROGRESS' as const,
+        readinessPercentage: 0,
+        competencyScores: {
+          pronunciation: 0,
+          speakingFluency: 0,
+          vocabulary: 0,
+          grammarAccuracy: 0,
+          listeningComprehension: 0,
+          readingComprehension: 0,
+          writingAccuracy: 0,
+        },
+        certificateNumber: '',
+        achievementDate: undefined,
+        createdAt: '',
+        updatedAt: '',
+        isHistorical: false,
+        plan: 'FREE' as const,
+      }
+    : cert || {
+        id: 'cert-stu001-c1',
+        studentId,
+        studentName: studentFullName,
+        studentEmail: user?.email || 'theorangesnowman@gmail.com',
+        currentLevel: 'B2' as CefrLevel,
+        targetLevel: 'C1' as CefrLevel,
+        status: 'IN_PROGRESS' as const,
+        readinessPercentage: 90,
+        competencyScores: {
+          pronunciation: 88,
+          speakingFluency: 92,
+          vocabulary: 90,
+          grammarAccuracy: 88,
+          listeningComprehension: 92,
+          readingComprehension: 86,
+          writingAccuracy: 88
+        },
+        certificateNumber: 'VOY-2026-C1-08492',
+        achievementDate: undefined,
+        createdAt: '2026-10-01',
+        updatedAt: '2026-10-27',
+        isHistorical: false,
+        plan: userPlan
+      };
 
   // Combine active and historical certificates
-  const allCertificates: CertificateRecord[] = [
-    activeCert,
-    ...historyList.filter(h => h.id !== activeCert.id)
-  ];
+  const allCertificates: CertificateRecord[] = isUnassessedNewMember
+    ? []
+    : [
+        activeCert,
+        ...historyList.filter(h => h.id !== activeCert.id)
+      ];
 
   // Resolve certificate for the selected CEFR level or U.S. Citizenship
   const getCertificateForLevel = (level: TabCefrLevel): CertificateRecord => {
+    if (isUnassessedNewMember) {
+      const targetCefr: CefrLevel = level === 'CITIZENSHIP' ? 'A2' : (level as CefrLevel);
+      const prevMap: Record<CefrLevel, CefrLevel> = {
+        A1: 'A1',
+        A2: 'A1',
+        B1: 'A2',
+        B2: 'B1',
+        C1: 'B2',
+        C2: 'C1',
+      };
+      return {
+        id: `cert-guest-${targetCefr.toLowerCase()}`,
+        studentId: '',
+        studentName: studentFullName,
+        studentEmail: '',
+        currentLevel: prevMap[targetCefr] || 'A1',
+        targetLevel: targetCefr,
+        status: 'IN_PROGRESS' as const,
+        readinessPercentage: 0,
+        competencyScores: {
+          pronunciation: 0,
+          speakingFluency: 0,
+          vocabulary: 0,
+          grammarAccuracy: 0,
+          listeningComprehension: 0,
+        },
+        teacherApproval: undefined,
+        achievementDate: undefined,
+        createdAt: '',
+        updatedAt: '',
+        certificateNumber: '',
+        isHistorical: false,
+        plan: 'FREE',
+      };
+    }
     if (level === 'CITIZENSHIP') {
       const civicsStats = CivicsProgressTracker.getOverallStats();
       const civicsPct = Math.max(0, Math.min(100, Math.round(civicsProgress.masteryPercentage || 0)));
@@ -441,11 +544,20 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
     };
   };
 
-  // Reversed order (C1 -> CITIZENSHIP -> B2 -> B1 -> A2) with the student's active working-on certificate always first
-  const reversedLevels: TabCefrLevel[] = ['C1', 'CITIZENSHIP', 'B2', 'B1', 'A2'];
-  const activeWorkingLevel: TabCefrLevel = (['C1', 'B2', 'B1', 'A2'] as TabCefrLevel[]).includes(activeCert.targetLevel as TabCefrLevel)
-    ? (activeCert.targetLevel as TabCefrLevel)
-    : 'C1';
+  // Reversed order (C1 -> [CITIZENSHIP if elective] -> B2 -> B1 -> A2) with the student's active working-on certificate always first.
+  // For guests and brand-new members, omit elective CITIZENSHIP unless explicitly enrolled and show the 4 core CEFR English certificates starting at A2.
+  const reversedLevels: TabCefrLevel[] = isUnassessedNewMember
+    ? includeCivics
+      ? ['A2', 'B1', 'B2', 'C1', 'CITIZENSHIP']
+      : ['A2', 'B1', 'B2', 'C1']
+    : includeCivics
+      ? ['C1', 'CITIZENSHIP', 'B2', 'B1', 'A2']
+      : ['C1', 'B2', 'B1', 'A2'];
+  const activeWorkingLevel: TabCefrLevel = isUnassessedNewMember
+    ? 'A2'
+    : (['C1', 'B2', 'B1', 'A2'] as TabCefrLevel[]).includes(activeCert.targetLevel as TabCefrLevel)
+      ? (activeCert.targetLevel as TabCefrLevel)
+      : 'C1';
   const orderedLevels: TabCefrLevel[] = [
     activeWorkingLevel,
     ...reversedLevels.filter((lvl) => lvl !== activeWorkingLevel),
@@ -540,8 +652,8 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
     const isTeacherApproved = Boolean(data.teacherApproval?.approved);
     const isCompletedAndApproved = data.status === 'GOAL_ACHIEVED' && isTeacherApproved;
     const isPendingTeacherApproval = !isCompletedAndApproved && (data.status === 'GOAL_ACHIEVED' || rawPct >= 100);
-    const showProgressBar = !isCompletedAndApproved && !isPendingTeacherApproval;
-    const rawTeacherName = (data.teacherApproval?.teacherName || 'Alejandra Francois').replace(/\s*\(.*?\)\s*/g, '').trim() || 'Alejandra Francois';
+    const showProgressBar = !isUnassessedNewMember && !isCompletedAndApproved && !isPendingTeacherApproval;
+    const rawTeacherName = (data.teacherApproval?.teacherName || '').replace(/\s*\(.*?\)\s*/g, '').trim();
     const certificateStudentName = (studentFullName || data.studentName || '').trim();
     const usesDarkSpaceHeader = Boolean(config.hasDarkSpaceHeader);
 
@@ -784,7 +896,11 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
               lineHeight: 1
             }}
           >
-            STUDENT | ID: {studentId}
+            {isGuest || !studentId
+              ? selectedLang === 'EN'
+                ? 'STUDENT'
+                : 'ESTUDIANTE'
+              : `STUDENT | ID: ${studentId}`}
           </div>
           {isCompletedAndApproved && data.achievementDate && (
             <div
@@ -800,7 +916,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
         </div>
 
         {/* 5. Instructor Signature — Lower Right (Only signed when completed & teacher approved; no opaque background patch) */}
-        {isCompletedAndApproved && (
+        {isCompletedAndApproved && rawTeacherName && (
           <div 
             className="absolute flex items-end justify-center pointer-events-none z-10"
             style={{
@@ -845,7 +961,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
               lineHeight: 1
             }}
           >
-            {isCompletedAndApproved
+            {isCompletedAndApproved && rawTeacherName
               ? rawTeacherName.toUpperCase()
               : 'USA VOYAGER INSTRUCTOR'}
           </div>
@@ -857,7 +973,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
                 lineHeight: 1.15
               }}
             >
-              {isCompletedAndApproved && (rawTeacherName.toLowerCase().includes('alejandra') || data.teacherApproval?.teacherId === 'tch-001')
+              {isCompletedAndApproved && rawTeacherName && (rawTeacherName.toLowerCase().includes('alejandra') || data.teacherApproval?.teacherId === 'tch-001')
                 ? 'ENGLISH TEACHER | ID: DOC-001'
                 : 'USA VOYAGER'}
             </div>
@@ -1011,7 +1127,7 @@ export const StudentCertificatePreview: React.FC<StudentCertificatePreviewProps>
 
       // Signatures & metadata
       const rawTeacherName =
-        (activeSlideCert.teacherApproval?.teacherName || 'Alejandra Francois').replace(/\s*\(.*?\)\s*/g, '').trim() || 'Alejandra Francois';
+        (activeSlideCert.teacherApproval?.teacherName || 'USA Voyager Instructor').replace(/\s*\(.*?\)\s*/g, '').trim() || 'USA Voyager Instructor';
       const sigFontSize = Math.round(W * 0.046);
       ctx.fillStyle = '#0C1753';
       ctx.font = `400 ${sigFontSize}px "Imperial Script", cursive`;

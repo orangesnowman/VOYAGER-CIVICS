@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { User, LogOut, Compass, Calendar, Award, CheckCircle2, Circle, Target, ChevronLeft, ChevronRight, ChevronDown, Mail, Key, Users, Sparkles, Activity, BookOpen, Volume2, Apple, Lock, Bot, MessageSquare, Pause, TrendingUp, Play, Flame, Camera, Upload, X, Globe, Heart, Clock, Settings, Pencil, Plus, Tag, Check, History, FileText, Bookmark, Info, Bell, Send, PieChart, FileBadge, GraduationCap, CreditCard, Printer, Trash2, CircleDollarSign, Maximize, Minimize } from 'lucide-react';
-import { googleSignIn, logout, auth } from '../services/firebaseAuth';
-import { saveUserProfile, syncOrMigrateUserOnAuth, getLocalProfileCache, setLocalProfileCache } from '../services/userProfileService';
+import { googleSignIn, logout, auth, getAuthHeaders, getCachedServerAuthContext } from '../services/firebaseAuth';
+import { saveUserProfile, syncOrMigrateUserOnAuth, getLocalProfileCache, setLocalProfileCache, type UserProfileData } from '../services/userProfileService';
+import { readUidScopedArrayStorage } from '../services/userIdentityService';
 import voyagerRobot from '../assets/images/voyager_robot_1783082204380.png';
 import { IMMERSION_CURRICULUM, CIUDADANIA_CURRICULUM } from '../constants';
 import { TeacherInsightsPanel } from './TeacherInsightsPanel';
@@ -36,6 +37,7 @@ import {
 } from '../services/voyagerAccessTracker';
 import { PrivateLessonsWorkflow } from './PrivateLessonsWorkflow';
 import { TeacherPrivateServicesTab } from './teacher/TeacherPrivateServicesTab';
+import { formatStudentScheduleSummary } from '../domain/WelcomeQuestionnaire';
 import {
   ALEJANDRA_TEACHER_ID,
   getTeacherProfileById,
@@ -92,6 +94,8 @@ interface RoadmapPanelProps {
   onOpenPlacementTest?: () => void;
   isAuthenticated?: boolean;
   onGoogleLogin?: () => void;
+  temporaryDemoProfile?: Partial<UserProfileData> | null;
+  onExitTemporaryDemoProfile?: () => void;
 }
 
 interface UserProfile {
@@ -235,7 +239,9 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   onStopVoyagerAudio,
   onOpenPlacementTest,
   isAuthenticated,
-  onGoogleLogin
+  onGoogleLogin,
+  temporaryDemoProfile = null,
+  onExitTemporaryDemoProfile
 }) => {
   const formatStudyTimeCompact = (rawTime?: string): string => {
     const isEn = selectedLang === 'EN';
@@ -483,16 +489,43 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     };
   };
 
+  const hasTemporaryDemoProfile = Boolean(temporaryDemoProfile);
+  const temporaryDemoProfileRef = useRef<Partial<UserProfileData> | null>(temporaryDemoProfile);
+  useEffect(() => {
+    temporaryDemoProfileRef.current = temporaryDemoProfile;
+  }, [temporaryDemoProfile]);
+
   const readAccountFromStorage = React.useCallback((): UserProfile => {
+    if (temporaryDemoProfile) {
+      const names = sanitizeUserProfileNames({
+        name: temporaryDemoProfile.name || `${temporaryDemoProfile.firstName || ''} ${temporaryDemoProfile.lastName || ''}`.trim(),
+        firstName: temporaryDemoProfile.firstName,
+        lastName: temporaryDemoProfile.lastName,
+      });
+      return {
+        ...guestUser,
+        ...temporaryDemoProfile,
+        name: names.fullName || temporaryDemoProfile.name || guestUser.name,
+        firstName: names.firstName || temporaryDemoProfile.firstName || '',
+        lastName: names.lastName || temporaryDemoProfile.lastName || '',
+        studentId: temporaryDemoProfile.studentId || 'DEMO-TEMP',
+        email: temporaryDemoProfile.email || '',
+        provider: 'Guest',
+        plan: 'FREE',
+        avatarType: (temporaryDemoProfile.avatarType as UserProfile['avatarType']) || 'user',
+        createdAt: temporaryDemoProfile.createdAt || new Date().toISOString(),
+      };
+    }
+
     const fbUser = auth.currentUser;
     const isLoggedIn = Boolean(fbUser);
-    const adminSession = typeof window !== 'undefined' ? localStorage.getItem('voyager_admin_logged_in') : null;
 
-    if (!isLoggedIn && adminSession !== 'true') {
+    if (!isLoggedIn) {
       return guestUser;
     }
 
-    const isBaseAdmin = fbUser?.email?.toLowerCase() === 'theorangesnowman@gmail.com' || adminSession === 'true';
+    const serverAuth = getCachedServerAuthContext();
+    const isBaseAdmin = Boolean(serverAuth?.authenticated && serverAuth.isAdmin);
     const baseProfile = isBaseAdmin ? adminUser : guestUser;
     const adminPhoto = typeof window !== 'undefined' ? (localStorage.getItem('voyager_admin_photo_url') || fbUser?.photoURL || undefined) : undefined;
     const saved = typeof window !== 'undefined' ? localStorage.getItem('voyager_user_account') : null;
@@ -543,16 +576,43 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       avatarUrl: fbUser?.photoURL || adminPhoto,
       avatarType: (fbUser?.photoURL || adminPhoto) ? 'custom' : 'user'
     };
-  }, [selectedLang]);
+  }, [selectedLang, temporaryDemoProfile]);
 
   const [user, setUser] = useState<UserProfile>(readAccountFromStorage);
-  const isGuestViewer =
-    isAuthenticated !== undefined
+  useEffect(() => {
+    setUser(readAccountFromStorage());
+  }, [readAccountFromStorage]);
+
+  const isGuestViewer = hasTemporaryDemoProfile
+    ? false
+    : isAuthenticated !== undefined
       ? !isAuthenticated
       : !auth.currentUser &&
         (user.provider === 'Guest' ||
           user.name === 'Estudiante Invitado' ||
           user.name === 'Guest Learner');
+
+  const [lessonAttempts, setLessonAttempts] = useState<LessonEvaluationRecord[]>(() => getStoredLessonAttempts());
+
+  useEffect(() => {
+    const handleAttemptsUpdate = () => {
+      setLessonAttempts(getStoredLessonAttempts());
+    };
+    window.addEventListener('voyager_lesson_attempts_updated', handleAttemptsUpdate);
+    return () => window.removeEventListener('voyager_lesson_attempts_updated', handleAttemptsUpdate);
+  }, []);
+
+  const isEstablishedOwnerAccount =
+    !hasTemporaryDemoProfile &&
+    !isGuestViewer &&
+    (user.email || '').trim().toLowerCase() === 'theorangesnowman@gmail.com';
+  const hasRealEvaluations =
+    !hasTemporaryDemoProfile &&
+    !isGuestViewer &&
+    lessonAttempts.some(
+      (a) => a && a.criteriaScores && typeof a.numericalScore === 'number'
+    );
+  const hasRealStudentPerformanceData = isEstablishedOwnerAccount || hasRealEvaluations;
 
   useEffect(() => {
     const syncUser = () => {
@@ -665,10 +725,14 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
   useEffect(() => {
     let isMounted = true;
     const loadAssignments = async () => {
+      if (hasTemporaryDemoProfile || isGuestViewer || (!user?.email && !auth.currentUser)) {
+        if (isMounted) setTeacherAssignments([]);
+        return;
+      }
       try {
         const u = user as any;
         const studentId = u?.id || u?.uid || u?.studentId || 'STU-001';
-        const studentEmail = user?.email || 'theorangesnowman@gmail.com';
+        const studentEmail = user?.email || '';
         const result = await fetchUnifiedStudentAssignments(studentId, studentEmail);
         if (isMounted && result?.assignments) {
           setTeacherAssignments(result.assignments);
@@ -685,7 +749,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       window.removeEventListener('voyager_assignments_updated', loadAssignments);
       window.removeEventListener(VOYAGER_ECOSYSTEM_EVENT, loadAssignments);
     };
-  }, [(user as any)?.id, (user as any)?.uid, (user as any)?.studentId, user?.email]);
+  }, [(user as any)?.id, (user as any)?.uid, (user as any)?.studentId, user?.email, hasTemporaryDemoProfile, isGuestViewer]);
 
   // Maps lesson category from assignments to authentic lowercase topic consistent with Asignadas tab
   const getAssignedLessonTopic = useCallback((category: string): string => {
@@ -733,24 +797,22 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     return c;
   }, [selectedLang]);
 
-  // Actual topics confirmed by teacher-assignment records for assigned lessons
+  // Actual topics confirmed by teacher-assignment records for assigned lessons (never fabricate topics when no teacher has assigned any)
   const confirmedTeacherAssignedTopics = useMemo(() => {
+    if (hasTemporaryDemoProfile || isGuestViewer) return [];
     const topicsSet = new Set<string>();
     const onlyTeacherAssignments = teacherAssignments.filter((a) => (a.origin || 'teacher') === 'teacher');
-    const list = onlyTeacherAssignments.length > 0 ? onlyTeacherAssignments : [
-      { category: 'Career & Business' },
-      { category: 'Civics & Rights' },
-      { category: 'Health & Living' },
-    ];
-    list.forEach((assign: any) => {
+    if (onlyTeacherAssignments.length === 0) return [];
+    onlyTeacherAssignments.forEach((assign: any) => {
       const topic = getAssignedLessonTopic(assign.category);
       if (topic) topicsSet.add(topic);
     });
     return Array.from(topicsSet);
-  }, [teacherAssignments, getAssignedLessonTopic]);
+  }, [teacherAssignments, getAssignedLessonTopic, hasTemporaryDemoProfile, isGuestViewer]);
 
-  // Student-created demo/custom classes from UnifiedAssignments (deduplicated so the same class never appears multiple times)
+  // Student-created demo/custom classes from UnifiedAssignments (deduplicated; empty for new/demo/guest profiles)
   const studentOriginClasses = useMemo(() => {
+    if (hasTemporaryDemoProfile || isGuestViewer) return [];
     const rawStudent = teacherAssignments.filter((a) => a.origin === 'student');
     const seenByKey = new Map<string, UnifiedAssignment>();
     for (const item of rawStudent) {
@@ -771,12 +833,13 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
       }
     }
     return Array.from(seenByKey.values());
-  }, [teacherAssignments]);
+  }, [teacherAssignments, hasTemporaryDemoProfile, isGuestViewer]);
 
   // Voyager-created demo classes from UnifiedAssignments (merged with Lesson Analysis recommendations)
   const voyagerOriginClasses = useMemo(() => {
+    if (hasTemporaryDemoProfile || isGuestViewer) return [];
     return teacherAssignments.filter((a) => a.origin === 'voyager');
-  }, [teacherAssignments]);
+  }, [teacherAssignments, hasTemporaryDemoProfile, isGuestViewer]);
 
   // Strictly checks against confirmed teacher assignment records (no hardcoded keywords)
   const isTeacherAssignedTopic = (topic: string): boolean => {
@@ -790,7 +853,10 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
 
   // Intereses y Temas Asignados: confirmed assigned topics linked to Asignadas lessons + personal interests
   const displayedInterestsAndTopics = useMemo(() => {
-    const rawPersonal = (user.interests ?? (selectedLang === 'EN' ? 'Travel, technology, music' : 'Viajes, tecnología, música'))
+    const fallbackPersonal = isEstablishedOwnerAccount
+      ? (selectedLang === 'EN' ? 'Travel, technology, music' : 'Viajes, tecnología, música')
+      : '';
+    const rawPersonal = (user.interests ?? fallbackPersonal)
       .split(',')
       .map(s => s.trim())
       .filter(Boolean);
@@ -818,10 +884,13 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
     });
 
     return items;
-  }, [confirmedTeacherAssignedTopics, user.interests, selectedLang]);
+  }, [confirmedTeacherAssignedTopics, user.interests, selectedLang, isEstablishedOwnerAccount]);
 
-  // 3 Voyager-recommended lessons derived from the lowest metrics shown in Lesson Analysis
+  // 3 Voyager-recommended lessons derived ONLY after real English evaluation data exists
   const voyagerRecommendedLessons = useMemo(() => {
+    if (hasTemporaryDemoProfile || isGuestViewer || !hasRealStudentPerformanceData) {
+      return [];
+    }
     const getAnalysisPct = (val?: number, fallback: number = 80) => {
       if (val === undefined || val === null || val <= 0) return fallback;
       if (val <= 5) return Math.min(100, Math.round(val * 20));
@@ -868,7 +937,7 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         rawAssignment: matchingVoyagerAssign,
       };
     });
-  }, [scores, pronunciationScore, grammarScore, selectedLang, voyagerOriginClasses]);
+  }, [scores, pronunciationScore, grammarScore, selectedLang, voyagerOriginClasses, hasTemporaryDemoProfile, isGuestViewer, hasRealStudentPerformanceData]);
 
   // Dedicated Voyager Suggested Classes (6 unique classes with unique Vintage Americana illustrations — never repeated in Lecciones and never auto-added until accepted)
   const voyagerAnalysisSuggestions = useMemo(() => {
@@ -2313,10 +2382,13 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
 
     setIsProcessingPlanCharge(true);
     try {
+      const idempotencyKey = `plan_${pendingPlanCharge}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const authHeaders = await getAuthHeaders({ 'Content-Type': 'application/json' });
+
       // Step 1: Initialize PaymentIntent on server
       const intentRes = await fetch('/api/create-payment-intent', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           amount: details.priceCents,
           currency: 'usd',
@@ -2324,6 +2396,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
           customerEmail: resolvedEmail,
           customerName: resolvedHolder,
           optionType: pendingPlanCharge,
+          idempotencyKey,
         }),
         signal: AbortSignal.timeout(6000),
       });
@@ -2336,7 +2409,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       // Step 2: Confirm payment on server (send ONLY masked brand & last 4 digits)
       const confirmRes = await fetch('/api/confirm-payment', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           paymentIntentId: intentData.paymentIntentId,
           customerName: resolvedHolder,
@@ -2346,6 +2419,8 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
           amount: details.priceAmount,
           description: details.description,
           itemTitle: details.title,
+          optionType: pendingPlanCharge,
+          idempotencyKey,
         }),
         signal: AbortSignal.timeout(6000),
       });
@@ -2587,7 +2662,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
 
   // Internal Mail Modal & Dynamic Letter Grade State
   const [isMailModalOpen, setIsMailModalOpen] = useState(false);
-  const [messagingUnreadCount, setMessagingUnreadCount] = useState(5);
+  const [messagingUnreadCount, setMessagingUnreadCount] = useState(0);
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('voyager_messaging_unread_change', { detail: messagingUnreadCount }));
   }, [messagingUnreadCount]);
@@ -2729,17 +2804,22 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     } catch (err) {}
   };
 
-  const [lessonAttempts, setLessonAttempts] = useState<LessonEvaluationRecord[]>(() => getStoredLessonAttempts());
-
-  useEffect(() => {
-    const handleAttemptsUpdate = () => {
-      setLessonAttempts(getStoredLessonAttempts());
-    };
-    window.addEventListener('voyager_lesson_attempts_updated', handleAttemptsUpdate);
-    return () => window.removeEventListener('voyager_lesson_attempts_updated', handleAttemptsUpdate);
-  }, []);
+  // Evaluation state (lessonAttempts, isEstablishedOwnerAccount, hasRealEvaluations, hasRealStudentPerformanceData) hoisted above.
 
   const computeLetterGrade = React.useCallback(() => {
+    if (!hasRealStudentPerformanceData) {
+      return {
+        grade: 'N/A',
+        displayLabel: selectedLang === 'EN' ? 'No results yet' : 'Sin resultados aún',
+        average: 0,
+        hasData: false,
+        pron: 0,
+        flu: 0,
+        vocab: 0,
+        conf: 0,
+      };
+    }
+
     const getPct = (val?: number, fallback: number = 0) => {
       if (val === undefined || val === null) return fallback;
       if (val <= 0) return 0;
@@ -2817,7 +2897,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       hasData: true,
       pron, flu, vocab, conf
     };
-  }, [lessonAttempts, scores, pronunciationScore, grammarScore, selectedLang]);
+  }, [hasRealStudentPerformanceData, lessonAttempts, scores, pronunciationScore, grammarScore, selectedLang]);
 
   const triggerGradeVoiceExplanation = React.useCallback(() => {
     const gradeData = computeLetterGrade();
@@ -2876,22 +2956,12 @@ REGLA ESTRICTA: NO des clases de inglés, NO hagas preguntas de práctica. Mant�
   }, [selectedGoal, user.goal]);
 
   const [civicsData, setCivicsData] = useState(() => CivicsProgressTracker.getProgressData());
-  const [savedChatsList, setSavedChatsList] = useState<any[]>(() => {
-    try {
-      const raw = localStorage.getItem('voyager_saved_chats');
-      return raw ? JSON.parse(raw) : [];
-    } catch (e) {
-      return [];
-    }
-  });
-  const [savedChatsCount, setSavedChatsCount] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem('voyager_saved_chats');
-      return raw ? JSON.parse(raw).length : 0;
-    } catch (e) {
-      return 0;
-    }
-  });
+  const [savedChatsList, setSavedChatsList] = useState<any[]>(() =>
+    readUidScopedArrayStorage('voyager_saved_chats', auth.currentUser?.uid)
+  );
+  const [savedChatsCount, setSavedChatsCount] = useState<number>(() =>
+    readUidScopedArrayStorage('voyager_saved_chats', auth.currentUser?.uid).length
+  );
 
   useEffect(() => {
     const unsub = CivicsProgressTracker.subscribe((updated) => {
@@ -2899,8 +2969,7 @@ REGLA ESTRICTA: NO des clases de inglés, NO hagas preguntas de práctica. Mant�
     });
     const updateSavedChats = () => {
       try {
-        const raw = localStorage.getItem('voyager_saved_chats');
-        const parsed = raw ? JSON.parse(raw) : [];
+        const parsed = readUidScopedArrayStorage('voyager_saved_chats', auth.currentUser?.uid);
         setSavedChatsCount(parsed.length);
         setSavedChatsList(parsed);
       } catch (e) {}
@@ -2912,6 +2981,30 @@ REGLA ESTRICTA: NO des clases de inglés, NO hagas preguntas de práctica. Mant�
       window.removeEventListener('storage', updateSavedChats);
     };
   }, []);
+
+  const isBrandNewOrGuest =
+    hasTemporaryDemoProfile ||
+    isGuestViewer ||
+    (!isEstablishedOwnerAccount &&
+      !hasRealEvaluations &&
+      (savedChatsList || []).length === 0 &&
+      !teacherAssignments.some((a) => !a.isDemo));
+
+  const hasCivicsElective = useMemo(() => {
+    if (hasTemporaryDemoProfile || isGuestViewer) return false;
+    if (isEstablishedOwnerAccount) return true;
+    const hasRealCivicsAssignment = teacherAssignments.some(
+      (a) =>
+        !a.isDemo &&
+        /civic|cívic|citizenship|ciudadan|uscis/i.test(`${a.category || ''} ${a.title || ''} ${a.lessonId || ''}`)
+    );
+    const hasCivicsInterestOrGoal = /civic|cívic|citizenship|ciudadan|uscis/i.test(
+      `${user.goal || ''} ${user.interests || ''}`
+    );
+    const civicsStats = CivicsProgressTracker.getOverallStats();
+    const hasCivicsActivity = Object.keys(civicsStats.daySessions || {}).length > 0;
+    return hasRealCivicsAssignment || hasCivicsInterestOrGoal || hasCivicsActivity;
+  }, [hasTemporaryDemoProfile, isGuestViewer, isEstablishedOwnerAccount, teacherAssignments, user.goal, user.interests]);
 
   // Weekly study progress computed from verified study records (savedChatsList) and 5 hrs/week target
   const weeklyStudyProgress = useMemo(() => {
@@ -2967,7 +3060,12 @@ REGLA ESTRICTA: NO des clases de inglés, NO hagas preguntas de práctica. Mant�
 
   // Study time breakdown by lesson origin (Profe / Voyager / Estudiante)
   const timeBreakdownByOrigin = useMemo(() => {
-    const sourceList = teacherAssignments.length > 0 ? teacherAssignments : DEMO_ASSIGNMENTS;
+    const sourceList =
+      hasTemporaryDemoProfile || isBrandNewOrGuest
+        ? []
+        : teacherAssignments.length > 0
+          ? teacherAssignments
+          : DEMO_ASSIGNMENTS;
     const stats = {
       teacher: { spentMinutes: 0, assignedMinutes: 0, lessonCount: 0, completedCount: 0 },
       voyager: { spentMinutes: 0, assignedMinutes: 0, lessonCount: 0, completedCount: 0 },
@@ -3049,7 +3147,7 @@ REGLA ESTRICTA: NO des clases de inglés, NO hagas preguntas de práctica. Mant�
       student: { ...stats.student, sharePct: studentPct },
       classes,
     };
-  }, [teacherAssignments]);
+  }, [teacherAssignments, hasTemporaryDemoProfile, isBrandNewOrGuest]);
 
   const visitorFullName = React.useMemo(() => {
     if (user?.name && user.name !== 'Estudiante' && user.name !== 'Learner' && user.name !== 'Alex Johnson Placeholder') {
@@ -3381,6 +3479,9 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
           console.error('Error syncing user on auth state change:', err);
         }
       } else {
+        if (temporaryDemoProfileRef.current) {
+          return;
+        }
         try {
           localStorage.removeItem('voyager_admin_photo_url');
           localStorage.removeItem('voyager_admin_logged_in');
@@ -3402,6 +3503,9 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
       lastName: names.lastName
     };
     setUser(cleanedUser);
+    if (temporaryDemoProfileRef.current) {
+      return;
+    }
     setLocalProfileCache(cleanedUser);
     try {
       localStorage.setItem('voyager_user_account', JSON.stringify(cleanedUser));
@@ -3439,7 +3543,7 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
       city: editCity.trim(),
       category: editCategory.trim() || user.category || (selectedLang === 'EN' ? 'Student' : 'Estudiante'),
       country: editCountry.trim() || user.country || 'Guatemala',
-      age: calculateAgeFromDate(editBirthDate),
+      age: Number.isFinite(numAge) && numAge >= 5 && numAge <= 120 ? Math.floor(numAge) : calculateAgeFromDate(editBirthDate),
       birthDate: editBirthDate,
       levelEstimate: selectedLevel,
       education: editEducation.trim() || user.education || (selectedLang === 'EN' ? 'University' : 'Universidad'),
@@ -3471,25 +3575,9 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
   };
 
   // Logged-in screen (Profile Dashboard + Learning Roadmap + Live Lessons)
-  const savedAccountForAdmin = typeof window !== 'undefined' ? localStorage.getItem('voyager_user_account') : null;
-  let isAdminUser = false;
-  let adminName = 'Federico Sandoval';
-  if (savedAccountForAdmin) {
-    try {
-      const parsed = JSON.parse(savedAccountForAdmin);
-      if (parsed?.isAdmin || parsed?.email?.toLowerCase() === 'theorangesnowman@gmail.com') {
-        isAdminUser = true;
-        adminName = parsed?.name || 'Federico Sandoval';
-      }
-    } catch (e) {}
-  }
-
+  const serverAuthSnapshot = getCachedServerAuthContext();
   const isSuperAdmin = Boolean(
-    isAdminUser ||
-    (user as any)?.isAdmin ||
-    user?.email?.toLowerCase() === 'theorangesnowman@gmail.com' ||
-    auth.currentUser?.email?.toLowerCase() === 'theorangesnowman@gmail.com' ||
-    (typeof window !== 'undefined' && localStorage.getItem('voyager_admin_logged_in') === 'true')
+    auth.currentUser && serverAuthSnapshot?.authenticated && serverAuthSnapshot.isAdmin
   );
 
   const switchMembershipPlanDirect = (targetPlan: 'FREE' | 'BASIC' | 'PRO') => {
@@ -3563,17 +3651,17 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                         { id: 'personal' as const, label: selectedLang === 'EN' ? 'Details' : 'Datos', subLabel: undefined, subLabelBold: false },
                         { id: 'interests' as const, label: selectedLang === 'EN' ? 'Interests' : 'Intereses', subLabel: undefined, subLabelBold: false },
                         {
-                          id: 'time' as const,
-                          label: selectedLang === 'EN' ? 'Time' : 'Tiempo',
-                          subLabel: undefined,
-                          subLabelBold: false,
-                        },
-                        {
                           id: 'availability' as const,
                           label: selectedLang === 'EN' ? 'Availability' : 'Disponibilidad',
                           subLabel: selectedLang === 'EN'
                             ? `${weeklyStudyProgress.targetHours} ${weeklyStudyProgress.targetHours === 1 ? 'hr/wk' : 'hrs/wk'}`
                             : `${weeklyStudyProgress.targetHours} ${weeklyStudyProgress.targetHours === 1 ? 'hr/sem' : 'hrs/sem'}`,
+                          subLabelBold: false,
+                        },
+                        {
+                          id: 'time' as const,
+                          label: selectedLang === 'EN' ? 'Time' : 'Tiempo',
+                          subLabel: undefined,
                           subLabelBold: false,
                         },
                       ].map((tab, idx) => {
@@ -3655,7 +3743,9 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
 
                       const rawCountry = isGuestViewer
                         ? '—'
-                        : ((!user.country || user.country === 'No especificado' || user.country === 'Not specified') ? 'Guatemala' : user.country);
+                        : ((!user.country || user.country === 'No especificado' || user.country === 'Not specified')
+                            ? (hasTemporaryDemoProfile ? '—' : 'Guatemala')
+                            : user.country);
                       const normalizedCountry = rawCountry.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
                       const countryIsoMap: Record<string, string> = {
                         GUATEMALA: 'GTM',
@@ -3775,6 +3865,20 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                 </div>
                                 <div>
                                   <label className="block text-[10px] font-bold text-black tracking-wider uppercase mb-1 whitespace-nowrap">
+                                    {selectedLang === 'EN' ? 'Age' : 'Edad'}
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={5}
+                                    max={120}
+                                    value={editAge}
+                                    onChange={(e) => setEditAge(e.target.value)}
+                                    placeholder={selectedLang === 'EN' ? 'e.g. 28' : 'Ej. 28'}
+                                    className="w-full h-[30px] px-3 py-0.5 bg-white/95 border border-neutral-300 rounded-lg font-medium text-black focus:outline-none focus:border-black text-xs sm:text-[12.5px]"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-black tracking-wider uppercase mb-1 whitespace-nowrap">
                                     {selectedLang === 'EN' ? 'Country' : 'País'}
                                   </label>
                                   <input
@@ -3877,12 +3981,13 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
 
                                     {(() => {
                                       const isInvitedGuest =
-                                        isAuthenticated !== undefined
+                                        !hasTemporaryDemoProfile &&
+                                        (isAuthenticated !== undefined
                                           ? !isAuthenticated
                                           : !auth.currentUser &&
                                             (user.provider === 'Guest' ||
                                               user.name === 'Estudiante Invitado' ||
-                                              user.name === 'Guest Learner');
+                                              user.name === 'Guest Learner'));
 
                                       if (isInvitedGuest && !pendingPhotoPreview) {
                                         return (
@@ -4026,7 +4131,20 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                     </span>
                                   </div>
 
-                                  {/* Row 2: Country | English Level */}
+                                  {/* Row 2: Age | Country */}
+                                  <div className="min-w-0">
+                                    <span className="block text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] text-black leading-tight mb-0.5 whitespace-nowrap">
+                                      {selectedLang === 'EN' ? 'Age' : 'Edad'}
+                                    </span>
+                                    <span className="block font-normal text-black text-[14.85px] sm:text-[15.85px] leading-snug tabular-nums whitespace-nowrap">
+                                      {isGuestViewer
+                                        ? '—'
+                                        : typeof user.age === 'number' && Number.isFinite(user.age) && user.age > 0
+                                          ? (selectedLang === 'EN' ? `${user.age} years` : `${user.age} años`)
+                                          : (selectedLang === 'EN' ? 'Not specified' : 'No especificada')}
+                                    </span>
+                                  </div>
+
                                   <div className="min-w-0">
                                     <span className="block text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] text-black leading-tight mb-0.5 whitespace-nowrap">
                                       {selectedLang === 'EN' ? 'Country' : 'País'}
@@ -4041,7 +4159,13 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                       {selectedLang === 'EN' ? 'English Level' : 'Nivel de Inglés'}
                                     </span>
                                     <span className="block font-normal text-black text-[14.85px] sm:text-[15.85px] leading-snug whitespace-nowrap">
-                                      {isGuestViewer ? '—' : getTranslatedLevel(user.levelEstimate || 'Intermediate')}
+                                      {isGuestViewer
+                                        ? '—'
+                                        : user.levelEstimate
+                                          ? getTranslatedLevel(user.levelEstimate)
+                                          : (user.category === 'Docente' || user.category === 'Teacher')
+                                            ? (selectedLang === 'EN' ? 'Not required (Teacher)' : 'No aplica (Docente)')
+                                            : getTranslatedLevel('Intermediate')}
                                     </span>
                                   </div>
 
@@ -4054,6 +4178,58 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                       {isGuestViewer ? '—' : getTranslatedEducation(user.education)}
                                     </span>
                                   </div>
+
+                                  {hasTemporaryDemoProfile && user.category && (
+                                    <div className="min-w-0" data-testid="temp-profile-category">
+                                      <span className="block text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] text-black leading-tight mb-0.5 whitespace-nowrap">
+                                        {selectedLang === 'EN' ? 'Profile' : 'Perfil'}
+                                      </span>
+                                      <span className="block font-normal text-black text-[14.85px] sm:text-[15.85px] leading-snug whitespace-nowrap">
+                                        {user.category}
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {hasTemporaryDemoProfile && user.goal && (
+                                    <div className="min-w-0" data-testid="temp-profile-goal">
+                                      <span className="block text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] text-black leading-tight mb-0.5 whitespace-nowrap">
+                                        {selectedLang === 'EN' ? 'Goal' : 'Meta'}
+                                      </span>
+                                      <span className="block font-normal text-black text-[14.85px] sm:text-[15.85px] leading-snug">
+                                        {user.goal}
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {hasTemporaryDemoProfile && user.timePerWeek && (
+                                    <div className="min-w-0" data-testid="temp-profile-weekly-time">
+                                      <span className="block text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] text-black leading-tight mb-0.5 whitespace-nowrap">
+                                        {selectedLang === 'EN' ? 'Weekly Time' : 'Tiempo semanal'}
+                                      </span>
+                                      <span className="block font-normal text-black text-[14.85px] sm:text-[15.85px] leading-snug whitespace-nowrap">
+                                        {formatStudyTimeCompact(user.timePerWeek)}
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {hasTemporaryDemoProfile &&
+                                    Array.isArray((temporaryDemoProfile?.onboardingResponses as any)?.studentSchedule) &&
+                                    formatStudentScheduleSummary(
+                                      (temporaryDemoProfile?.onboardingResponses as any)?.studentSchedule,
+                                      selectedLang
+                                    ) && (
+                                      <div className="col-span-full min-w-0" data-testid="temp-profile-schedule">
+                                        <span className="block text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] text-black leading-tight mb-0.5 whitespace-nowrap">
+                                          {selectedLang === 'EN' ? 'Available Schedule' : 'Horario disponible'}
+                                        </span>
+                                        <span className="block font-normal text-black text-[14.85px] sm:text-[15.85px] leading-snug">
+                                          {formatStudentScheduleSummary(
+                                            (temporaryDemoProfile?.onboardingResponses as any)?.studentSchedule,
+                                            selectedLang
+                                          )}
+                                        </span>
+                                      </div>
+                                    )}
 
                                   <div className="min-w-0">
                                     <span className="block text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] text-black leading-tight mb-0.5 whitespace-nowrap">
@@ -4076,7 +4252,20 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                       {isGuestViewer ? '—' : (user.email || '—')}
                                     </span>
 
-                                    {!isGuestViewer && (
+                                    {hasTemporaryDemoProfile && onExitTemporaryDemoProfile && (
+                                      <div className="mt-2.5 flex flex-wrap items-center gap-3">
+                                        <button
+                                          type="button"
+                                          data-testid="exit-temp-demo-profile-btn"
+                                          onClick={onExitTemporaryDemoProfile}
+                                          className="inline-flex items-center justify-center rounded-full bg-white hover:bg-neutral-100 px-3.5 py-1.5 text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] leading-tight text-black border border-black cursor-pointer transition-colors whitespace-nowrap"
+                                        >
+                                          <span>{selectedLang === 'EN' ? 'Exit temporary profile' : 'Salir del perfil temporal'}</span>
+                                        </button>
+                                      </div>
+                                    )}
+
+                                    {!isGuestViewer && !hasTemporaryDemoProfile && (
                                       <div className="mt-2.5">
                                         {!isDeleteAccountOpen ? (
                                           <button
@@ -4087,7 +4276,7 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                               setDeleteAccountInput('');
                                               setDeleteAccountError(null);
                                             }}
-                                            className="inline-flex items-center justify-center rounded-full bg-[#DC2626] hover:bg-[#B91C1C] px-3.5 py-1.5 text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] leading-tight text-white border-0 cursor-pointer transition-colors whitespace-nowrap"
+                                            className="inline-flex items-center justify-center rounded-full bg-white hover:bg-neutral-100 px-3.5 py-1.5 text-[10.85px] sm:text-[11.35px] font-bold uppercase tracking-[0.05em] leading-tight text-black border border-black cursor-pointer transition-colors whitespace-nowrap"
                                           >
                                             <span>{selectedLang === 'EN' ? 'Delete account' : 'Eliminar cuenta'}</span>
                                           </button>
@@ -4206,8 +4395,8 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                         </div>
                       </div>
 
-                      {/* Earned & In-Progress Certification Seals — Only displayed when authenticated (no personal progress leaked before login) */}
-                      {!isEditingProfile && !isGuestViewer && (() => {
+                      {/* Earned & In-Progress Certification Seals — Only displayed for established members (never for new/demo/guest profiles) */}
+                      {!isEditingProfile && !isGuestViewer && !isBrandNewOrGuest && !hasTemporaryDemoProfile && (() => {
                         const civicsMetrics = CivicsProgressTracker.calculateMasteryMetrics();
                         const civicsStats = CivicsProgressTracker.getOverallStats();
                         const hasCompletedCitizenship =
@@ -4240,17 +4429,21 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                               approvedAt: earnedRecord?.approvedAt,
                             };
                           }),
-                          {
-                            level: 'CITIZENSHIP' as const,
-                            label: selectedLang === 'EN' ? 'U.S. Citizenship' : 'Ciudadanía EE.UU.',
-                            title:
-                              selectedLang === 'EN'
-                                ? 'U.S. Citizenship Test Proficiency'
-                                : 'Suficiencia de Examen de Ciudadanía',
-                            sealSrc: '/assets/seals/seal_citizenship_usa.png',
-                            isEarned: hasCompletedCitizenship,
-                            progressPct: citizenshipProgressPct,
-                          },
+                          ...(hasCivicsElective
+                            ? [
+                                {
+                                  level: 'CITIZENSHIP' as const,
+                                  label: selectedLang === 'EN' ? 'U.S. Citizenship' : 'Ciudadanía EE.UU.',
+                                  title:
+                                    selectedLang === 'EN'
+                                      ? 'U.S. Citizenship Test Proficiency'
+                                      : 'Suficiencia de Examen de Ciudadanía',
+                                  sealSrc: '/assets/seals/seal_citizenship_usa.png',
+                                  isEarned: hasCompletedCitizenship,
+                                  progressPct: citizenshipProgressPct,
+                                },
+                              ]
+                            : []),
                         ];
 
                         const SEALS_PER_PAGE = 7;
@@ -4515,6 +4708,14 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                       </div>
                                     )}
 
+                                    {visiblePersonalEntries.length === 0 && !isAddingLiveInterest && (
+                                      <p className="text-xs text-neutral-500 leading-relaxed text-left">
+                                        {selectedLang === 'EN'
+                                          ? 'No personal interests yet. Tap + to add up to 4.'
+                                          : 'Sin intereses personales todavía. Toca + para agregar.'}
+                                      </p>
+                                    )}
+
                                     {visiblePersonalEntries.map((entry, idx) => {
                                       if (entry.kind === 'class') {
                                         const stuClass = entry.stuClass;
@@ -4752,15 +4953,23 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                     {selectedLang === 'EN' ? 'Teacher' : 'Docente'}
                                   </span>
                                   <div className="flex flex-col items-start gap-2 w-full">
-                                    {visibleTeacherItems.map((item, idx) => (
-                                      <span
-                                        key={`teacher-${startRowIdx + idx}-${item.text}`}
-                                        title={item.text}
-                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black rounded-full text-xs sm:text-[12.5px] font-semibold leading-snug text-left max-w-full transition-all border-[2pt] border-[#EF4444]"
-                                      >
-                                        {limitTagToFourWords(item.text)}
-                                      </span>
-                                    ))}
+                                    {visibleTeacherItems.length === 0 ? (
+                                      <p className="text-xs text-neutral-500 leading-relaxed text-left">
+                                        {selectedLang === 'EN'
+                                          ? 'No teacher assigned yet.'
+                                          : 'Sin docente asignado todavía.'}
+                                      </p>
+                                    ) : (
+                                      visibleTeacherItems.map((item, idx) => (
+                                        <span
+                                          key={`teacher-${startRowIdx + idx}-${item.text}`}
+                                          title={item.text}
+                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-black rounded-full text-xs sm:text-[12.5px] font-semibold leading-snug text-left max-w-full transition-all border-[2pt] border-[#EF4444]"
+                                        >
+                                          {limitTagToFourWords(item.text)}
+                                        </span>
+                                      ))
+                                    )}
                                   </div>
                                 </div>
 
@@ -4770,30 +4979,38 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                                     Voyager
                                   </span>
                                   <div className="flex flex-col items-start gap-2 w-full">
-                                    {visibleVoyagerItems.map((rec) => (
-                                      <button
-                                        key={rec.key}
-                                        type="button"
-                                        onClick={() => {
-                                          if (typeof onStartLesson === 'function') {
-                                            onStartLesson(rec.rawAssignment || rec.lesson, rec.rawAssignment);
-                                          } else if (typeof onAskVoyager === 'function') {
-                                            const prompt = selectedLang === 'EN'
-                                              ? `As USA Voyager, let's practice the recommended lesson "${rec.title}" to strengthen my ${rec.label} (${rec.pct}%).`
-                                              : `Como USA Voyager, practiquemos la lección recomendada "${rec.title}" para fortalecer mi ${rec.label} (${rec.pct}%).`;
-                                            onAskVoyager(prompt);
+                                    {visibleVoyagerItems.length === 0 ? (
+                                      <p className="text-xs text-neutral-500 leading-relaxed text-left">
+                                        {selectedLang === 'EN'
+                                          ? 'Pending Voyager English level analysis.'
+                                          : 'Pendiente de evaluación de inglés con Voyager.'}
+                                      </p>
+                                    ) : (
+                                      visibleVoyagerItems.map((rec) => (
+                                        <button
+                                          key={rec.key}
+                                          type="button"
+                                          onClick={() => {
+                                            if (typeof onStartLesson === 'function') {
+                                              onStartLesson(rec.rawAssignment || rec.lesson, rec.rawAssignment);
+                                            } else if (typeof onAskVoyager === 'function') {
+                                              const prompt = selectedLang === 'EN'
+                                                ? `As USA Voyager, let's practice the recommended lesson "${rec.title}" to strengthen my ${rec.label} (${rec.pct}%).`
+                                                : `Como USA Voyager, practiquemos la lección recomendada "${rec.title}" para fortalecer mi ${rec.label} (${rec.pct}%).`;
+                                              onAskVoyager(prompt);
+                                            }
+                                          }}
+                                          title={
+                                            selectedLang === 'EN'
+                                              ? `${rec.title} · ${rec.label} (${rec.pct}%)`
+                                              : `${rec.title} · ${rec.label} (${rec.pct}%)`
                                           }
-                                        }}
-                                        title={
-                                          selectedLang === 'EN'
-                                            ? `${rec.title} · ${rec.label} (${rec.pct}%)`
-                                            : `${rec.title} · ${rec.label} (${rec.pct}%)`
-                                        }
-                                        className="inline-flex items-center px-3 py-1.5 bg-white hover:bg-blue-50 text-black rounded-full text-xs sm:text-[12.5px] font-semibold leading-snug text-left max-w-full transition-all border-[2pt] border-[#2563EB] cursor-pointer"
-                                      >
-                                        {limitTagToFourWords(rec.title, rec.lesson.id)}
-                                      </button>
-                                    ))}
+                                          className="inline-flex items-center px-3 py-1.5 bg-white hover:bg-blue-50 text-black rounded-full text-xs sm:text-[12.5px] font-semibold leading-snug text-left max-w-full transition-all border-[2pt] border-[#2563EB] cursor-pointer"
+                                        >
+                                          {limitTagToFourWords(rec.title, rec.lesson.id)}
+                                        </button>
+                                      ))
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -5255,15 +5472,25 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                       );
                     })()}
 
-                    {/* TAB 4: DISPONIBILIDAD / AVAILABILITY */}
+                    {/* TAB 3: DISPONIBILIDAD / AVAILABILITY */}
                     {activeProfileTab === 'availability' && (
                       <div className="w-full text-left animate-fade-in my-auto">
                         <TeacherPrivateServicesTab
+                          key={
+                            hasTemporaryDemoProfile
+                              ? 'demo_temp_profile'
+                              : user.email || user.name || 'student'
+                          }
                           selectedLang={selectedLang}
                           mode="tiempo"
                           isAdminOrTeacher={isSuperAdmin || (user as any).role === 'teacher'}
                           scheduleOnly={true}
-                          studentStorageKey={user.email || user.name || 'student'}
+                          isNewOrEmptyStudent={hasTemporaryDemoProfile || isBrandNewOrGuest}
+                          studentStorageKey={
+                            hasTemporaryDemoProfile
+                              ? 'demo_temp_profile'
+                              : user.email || user.name || 'student'
+                          }
                           weeklyStudyHours={weeklyStudyProgress.targetHours}
                           weeklyPracticedMinutes={Math.max(
                             Math.round(weeklyStudyProgress.recordedSeconds / 60),
@@ -5312,9 +5539,13 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                       </button>
                     </h3>
                     <p className={`mt-1 text-[12pt] font-normal not-italic ${isDarkMode ? 'text-slate-300' : 'text-neutral-700'} font-sans leading-relaxed text-left`}>
-                      {selectedLang === 'EN'
-                        ? 'Explore your active and earned USA Voyager English proficiency and U.S. Citizenship certificates.'
-                        : 'Explora tus certificados activos y aprobados de inglés USA Voyager y de preparación para la Ciudadanía.'}
+                      {hasCivicsElective
+                        ? selectedLang === 'EN'
+                          ? 'Explore your active and earned USA Voyager English proficiency and U.S. Citizenship certificates.'
+                          : 'Explora tus certificados activos y aprobados de inglés USA Voyager y de preparación para la Ciudadanía.'
+                        : selectedLang === 'EN'
+                          ? 'Preview the USA Voyager English proficiency certificates you can earn as you progress.'
+                          : 'Explora los certificados de inglés USA Voyager que podrás obtener conforme avances.'}
                     </p>
                   </div>
 
@@ -5327,6 +5558,9 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                         onAskVoyager(prompt);
                       }}
                       isDarkMode={isDarkMode}
+                      isGuestViewer={isGuestViewer}
+                      isNewMember={hasTemporaryDemoProfile || isBrandNewOrGuest}
+                      hasCivicsElective={hasCivicsElective}
                       autoRotate={true}
                       autoRotateIntervalMs={4500}
                     />
@@ -5365,9 +5599,11 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                   <div className="w-full flex items-end relative pt-2 px-[14px] sm:px-[15px] z-10 overflow-x-auto sm:overflow-visible max-w-full">
                     <div className="flex items-end gap-1.5 sm:gap-2 relative max-w-full">
                       {(() => {
-                        const availableSuggestionsCount = voyagerAnalysisSuggestions
-                          .slice(0, Math.min(visibleSuggestionsCap, 12))
-                          .filter((s) => !s.isAccepted).length;
+                        const availableSuggestionsCount = hasRealStudentPerformanceData
+                          ? voyagerAnalysisSuggestions
+                              .slice(0, Math.min(visibleSuggestionsCap, 12))
+                              .filter((s) => !s.isAccepted).length
+                          : undefined;
                         const analysisTabs: Array<{
                           id: 'global' | 'analysis' | 'suggestions';
                           label: string;
@@ -5502,23 +5738,41 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                             </p>
                           </div>
                           <div className="w-full rounded-2xl bg-white p-4 sm:p-5">
-                            <GradeBreakdownDonutChart
-                              gradeLabel={gradeData.displayLabel}
-                              averagePct={pct}
-                              vocabScore={gradeData.vocab}
-                              pronScore={gradeData.pron}
-                              fluScore={gradeData.flu}
-                              confScore={gradeData.conf}
-                              selectedLang={selectedLang}
-                              isDarkMode={false}
-                              onCenterClick={triggerGradeVoiceExplanation}
-                              onSegmentClick={(seg) => {
-                                const prompt = selectedLang === 'EN'
-                                  ? `[AUTO_SYSTEM: The student clicked the "${seg.label}" slice (${seg.sharePct}% share of their grade, individual score ${seg.score}%) in the Global Grade circle graph showing how they reached ${gradeData.grade} (${pct}%). In 2 to 3 concise sentences in your official Voyager voice, explain how ${seg.label} contributed to reaching this grade and give one practical next step to raise it.]`
-                                  : `[AUTO_SYSTEM: El estudiante hizo clic en la sección "${seg.label}" (${seg.sharePct}% de su calificación, puntaje individual ${seg.score}%) en la gráfica circular de Calificación Global que muestra cómo alcanzó ${gradeData.grade} (${pct}%). En 2 a 3 oraciones claras usando tu voz oficial de Voyager, explica cómo ${seg.label} contribuyó a alcanzar esta calificación y ofrece un paso práctico para mejorarla.]`;
-                                onAskVoyager(prompt);
-                              }}
-                            />
+                            {gradeData.hasData ? (
+                              <GradeBreakdownDonutChart
+                                gradeLabel={gradeData.displayLabel}
+                                averagePct={pct}
+                                vocabScore={gradeData.vocab}
+                                pronScore={gradeData.pron}
+                                fluScore={gradeData.flu}
+                                confScore={gradeData.conf}
+                                selectedLang={selectedLang}
+                                isDarkMode={false}
+                                onCenterClick={triggerGradeVoiceExplanation}
+                                onSegmentClick={(seg) => {
+                                  const prompt = selectedLang === 'EN'
+                                    ? `[AUTO_SYSTEM: The student clicked the "${seg.label}" slice (${seg.sharePct}% share of their grade, individual score ${seg.score}%) in the Global Grade circle graph showing how they reached ${gradeData.grade} (${pct}%). In 2 to 3 concise sentences in your official Voyager voice, explain how ${seg.label} contributed to reaching this grade and give one practical next step to raise it.]`
+                                    : `[AUTO_SYSTEM: El estudiante hizo clic en la sección "${seg.label}" (${seg.sharePct}% de su calificación, puntaje individual ${seg.score}%) en la gráfica circular de Calificación Global que muestra cómo alcanzó ${gradeData.grade} (${pct}%). En 2 a 3 oraciones claras usando tu voz oficial de Voyager, explica cómo ${seg.label} contribuyó a alcanzar esta calificación y ofrece un paso práctico para mejorarla.]`;
+                                  onAskVoyager(prompt);
+                                }}
+                              />
+                            ) : (
+                              <div
+                                data-testid="grade-empty-state"
+                                className="py-10 px-4 text-center space-y-2"
+                              >
+                                <p className="text-[15px] sm:text-[16px] font-semibold text-neutral-900 font-sans">
+                                  {selectedLang === 'EN'
+                                    ? 'No grade results yet'
+                                    : 'Aún no hay resultados de calificación'}
+                                </p>
+                                <p className="text-[11pt] font-normal text-neutral-600 font-sans max-w-md mx-auto leading-relaxed">
+                                  {selectedLang === 'EN'
+                                    ? 'Your grade will appear here once you complete your initial assessment or real practice sessions with Voyager.'
+                                    : 'Tu calificación aparecerá aquí cuando completes tu diagnóstico inicial o sesiones reales de práctica con Voyager.'}
+                                </p>
+                              </div>
+                            )}
                           </div>
                         </div>
                       );
@@ -5585,6 +5839,33 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                       const radius = 38;
                       const strokeWidth = 11;
                       const circumference = 2 * Math.PI * radius; // ~238.76
+
+                      if (!gradeInfo.hasData) {
+                        return (
+                          <div className="p-1 sm:p-2 space-y-3 animate-fade-in">
+                            <p className="text-[11pt] font-semibold not-italic text-neutral-700 font-sans leading-relaxed text-left px-0.5">
+                              {selectedLang === 'EN'
+                                ? 'These metrics track your conversational performance across pronunciation, fluency, vocabulary, and confidence.'
+                                : 'Estas métricas evalúan tu desempeño conversacional en pronunciación, fluidez, vocabulario y confianza.'}
+                            </p>
+                            <div
+                              data-testid="analysis-empty-state"
+                              className="w-full rounded-2xl bg-white p-6 sm:p-8 py-10 text-center space-y-2"
+                            >
+                              <p className="text-[15px] sm:text-[16px] font-semibold text-neutral-900 font-sans">
+                                {selectedLang === 'EN'
+                                  ? 'No analysis data yet'
+                                  : 'Aún no hay datos de análisis'}
+                              </p>
+                              <p className="text-[11pt] font-normal text-neutral-600 font-sans max-w-md mx-auto leading-relaxed">
+                                {selectedLang === 'EN'
+                                  ? 'Your pronunciation, fluency, vocabulary, and confidence breakdown will appear once real performance data is recorded.'
+                                  : 'El desglose de pronunciación, fluidez, vocabulario y confianza aparecerá cuando se registre tu desempeño real.'}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      }
 
                       return (
                         <div className="p-1 sm:p-2 space-y-3">
@@ -5665,6 +5946,27 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
 
                     {/* TAB 3: SUGERENCIAS (Moved into ANÁLISIS section) */}
                     {activeAnalysisTab === 'suggestions' && (() => {
+                  if (!hasRealStudentPerformanceData) {
+                    return (
+                      <div className="space-y-4 animate-fade-in text-left">
+                        <div
+                          data-testid="suggestions-empty-state"
+                          className="w-full rounded-2xl bg-white p-6 sm:p-8 py-10 text-center space-y-2"
+                        >
+                          <p className="text-[15px] sm:text-[16px] font-semibold text-neutral-900 font-sans">
+                            {selectedLang === 'EN'
+                              ? 'No suggestions yet'
+                              : 'Aún no hay sugerencias'}
+                          </p>
+                          <p className="text-[11pt] font-normal text-neutral-600 font-sans max-w-md mx-auto leading-relaxed">
+                            {selectedLang === 'EN'
+                              ? 'Personalized class suggestions will appear here once Voyager has real practice and assessment information from you.'
+                              : 'Las sugerencias personalizadas de clases aparecerán aquí cuando Voyager cuente con información real de tus prácticas y evaluaciones.'}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  }
                   const MAX_SUGGESTED_CLASSES = 12;
                   const suggestionsPerPage = 3;
                   const unlockedCap = Math.min(visibleSuggestionsCap, MAX_SUGGESTED_CLASSES);
@@ -6248,6 +6550,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                         }
                         onNavigateTab?.('membership');
                       }}
+                      isBrandNewOrGuest={isBrandNewOrGuest}
                       hideHeader={true}
                     />
                   </div>
@@ -6316,6 +6619,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                       onAskVoyager={onAskVoyager}
                       onStartLesson={onStartLesson}
                       user={user}
+                      isBrandNewOrGuest={isBrandNewOrGuest}
                       isFullPage={isCalendarFullPage}
                       onFullPageChange={setIsCalendarFullPage}
                       hideInlineFullPageToggle={true}
@@ -6329,6 +6633,7 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                     selectedLang={selectedLang}
                     user={user}
                     isAuthenticated={isAuthenticated}
+                    isBrandNewOrGuest={isBrandNewOrGuest}
                     onUnreadCountChange={setMessagingUnreadCount}
                     onAskVoyager={onAskVoyager}
                     onOpenInvoice={(billId) => {

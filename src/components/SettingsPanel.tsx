@@ -3,7 +3,6 @@ import {
   Settings, 
   Globe, 
   Volume2, 
-  Mic, 
   Subtitles, 
   Sparkles, 
   Check, 
@@ -22,6 +21,9 @@ import {
 } from 'lucide-react';
 import { AdminRoleSwitcherBar } from './AdminRoleSwitcherBar';
 import { saveUserProfile, getLocalProfileCache } from '../services/userProfileService';
+import { auth, getCachedServerAuthContext, subscribeServerAuthContext, ServerAuthContext } from '../services/firebaseAuth';
+import { loadUserPreferences, saveUserPreferences } from '../services/userPreferencesService';
+import type { FeedbackLevel, VoiceSpeed } from '../constitution/types';
 
 const US_STATES = [
   'Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut',
@@ -37,8 +39,6 @@ const US_STATES = [
 interface SettingsPanelProps {
   selectedLang: 'EN' | 'ES';
   setSelectedLang: (lang: 'EN' | 'ES') => void;
-  isListenOnly: boolean;
-  setIsListenOnly: (val: boolean) => void;
   isTranslateMode: boolean;
   setIsTranslateMode: (val: boolean) => void;
   isBilingualMode: boolean;
@@ -57,8 +57,6 @@ interface SettingsPanelProps {
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   selectedLang,
   setSelectedLang,
-  isListenOnly,
-  setIsListenOnly,
   isTranslateMode,
   setIsTranslateMode,
   isBilingualMode,
@@ -72,13 +70,48 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onNavigateTab,
   onOpenDiagnostic
 }) => {
-  const [voiceSpeed, setVoiceSpeed] = useState<'slow' | 'normal' | 'fast'>('normal');
-  const [autoPlayAudio, setAutoPlayAudio] = useState<boolean>(true);
-  const [feedbackLevel, setFeedbackLevel] = useState<'detailed' | 'standard' | 'minimal'>('standard');
-  const [dailyGoalMinutes, setDailyGoalMinutes] = useState<number>(15);
+  const initialPrefs = React.useMemo(() => loadUserPreferences(), []);
+  const [voiceSpeed, setVoiceSpeedState] = useState<VoiceSpeed>(initialPrefs.voiceSpeed);
+  const [autoPlayAudio, setAutoPlayAudioState] = useState<boolean>(initialPrefs.autoPlayAudio);
+  const [feedbackLevel, setFeedbackLevelState] = useState<FeedbackLevel>(initialPrefs.feedbackLevel);
+  const [dailyGoalMinutes, setDailyGoalMinutesState] = useState<number>(initialPrefs.dailyGoalMinutes);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
+  const [serverAuth, setServerAuth] = useState<ServerAuthContext | null>(() => getCachedServerAuthContext());
+
+  const setVoiceSpeed = (spd: VoiceSpeed) => {
+    setVoiceSpeedState(spd);
+    saveUserPreferences({ voiceSpeed: spd });
+  };
+
+  const setAutoPlayAudio = (val: boolean) => {
+    setAutoPlayAudioState(val);
+    saveUserPreferences({ autoPlayAudio: val });
+  };
+
+  const setFeedbackLevel = (lvl: FeedbackLevel) => {
+    setFeedbackLevelState(lvl);
+    saveUserPreferences({ feedbackLevel: lvl });
+  };
+
+  const setDailyGoalMinutes = (mins: number) => {
+    setDailyGoalMinutesState(mins);
+    saveUserPreferences({ dailyGoalMinutes: mins });
+  };
+
+  React.useEffect(() => {
+    const unsub = subscribeServerAuthContext((ctx) => setServerAuth(ctx));
+    return () => unsub();
+  }, []);
+
+  const isVerifiedAdmin = Boolean(auth.currentUser && serverAuth?.authenticated && serverAuth.isAdmin);
 
   const handleSave = () => {
+    saveUserPreferences({
+      voiceSpeed,
+      autoPlayAudio,
+      feedbackLevel,
+      dailyGoalMinutes,
+    });
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2500);
   };
@@ -126,8 +159,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </h2>
               <p style={{ fontFamily: '"American Typewriter", "Courier New", Courier, serif' }} className="text-[10.5pt] text-white/90 leading-relaxed font-serif">
                 {isEn 
-                  ? 'Welcome to the Settings panel. Here you can configure the interface language, select translation and subtitle modes, toggle text-only listen-only mode, adjust voice speech rates, set your daily practice goals, and customize pedagogical feedback levels.'
-                  : 'Bienvenido al panel de Configuración. Aquí puedes graduar el idioma de la interfaz, elegir los modos de traducción y subtítulos, activar el modo de solo escucha (sin audio), ajustar la velocidad de reproducción de voz de Voyager, establecer tus metas de práctica diarias y personalizar el nivel de feedback pedagógico.'}
+                  ? 'Welcome to the Settings panel. Here you can configure the interface language, select translation and conversation modes, adjust Voyager voice speech pacing, set your daily practice goals, and customize pedagogical feedback levels.'
+                  : 'Bienvenido al panel de Configuración. Aquí puedes ajustar el idioma de la interfaz, elegir los modos de conversación y traducción en vivo, regular la velocidad de voz de Voyager, establecer tus metas de práctica diarias y personalizar el nivel de retroalimentación pedagógica.'}
               </p>
             </div>
           </div>
@@ -168,8 +201,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 {/* Left Side: Personal Info */}
                 <div className="space-y-3 pb-3 md:pb-0">
                   <div className="flex items-center gap-3">
-                    <div className={`w-10 h-10 rounded-full ${userAccount.isAdmin || userAccount.email?.toLowerCase() === 'theorangesnowman@gmail.com' ? 'bg-amber-100 text-amber-800 border-2 border-amber-400 ring-2 ring-amber-300/50' : 'bg-neutral-100 text-zinc-700'} flex items-center justify-center flex-shrink-0`}>
-                      {userAccount.isAdmin || userAccount.email?.toLowerCase() === 'theorangesnowman@gmail.com' ? (
+                    <div className={`w-10 h-10 rounded-full ${isVerifiedAdmin ? 'bg-amber-100 text-amber-800 border-2 border-amber-400 ring-2 ring-amber-300/50' : 'bg-neutral-100 text-zinc-700'} flex items-center justify-center flex-shrink-0`}>
+                      {isVerifiedAdmin ? (
                         <ShieldCheck className="w-5 h-5 text-amber-600" />
                       ) : (
                         <User className="w-5 h-5" />
@@ -178,14 +211,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     <div>
                       <div style={{ fontFamily: "'Lato', sans-serif" }} className="text-[14px] font-black uppercase text-[#231d17] tracking-wide flex items-center gap-1.5">
                         <span>{userAccount.name}</span>
-                        {(userAccount.isAdmin || userAccount.email?.toLowerCase() === 'theorangesnowman@gmail.com') && (
+                        {isVerifiedAdmin && (
                           <span className="px-2 py-0.5 text-[9px] font-black bg-amber-500 text-slate-950 rounded-md border border-amber-300 uppercase tracking-wider">
                             ADMIN
                           </span>
                         )}
                       </div>
                       <div className="text-[10px] text-zinc-500 uppercase font-medium">
-                        {userAccount.isAdmin || userAccount.email?.toLowerCase() === 'theorangesnowman@gmail.com'
+                        {isVerifiedAdmin
                           ? (isEn ? 'ADMINISTRATOR ID (ADMIN-VOYAGER-001)' : 'ID ADMINISTRATIVO (ADMIN-VOYAGER-001)')
                           : (isEn ? 'LEARNER' : 'ESTUDIANTE')}
                       </div>
@@ -266,8 +299,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
               </div>
 
-              {/* SUPER ADMIN COMMAND CENTER FOR FEDERICO SANDOVAL */}
-              {(userAccount.isAdmin || userAccount.email?.toLowerCase() === 'theorangesnowman@gmail.com') && (
+              {/* SUPER ADMIN COMMAND CENTER FOR VERIFIED ADMINISTRATOR */}
+              {isVerifiedAdmin && (
                 <div className="mt-4 pt-4 border-t border-amber-200 bg-amber-50/60 p-3.5 rounded-xl border border-amber-300 text-left space-y-3">
                   <AdminRoleSwitcherBar selectedLang={selectedLang} onNavigateTab={onNavigateTab} />
                   <div className="flex items-center gap-2 mb-2.5">
@@ -539,30 +572,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </label>
             </div>
 
-            {/* Listen Only Mode Toggle */}
-            <div className="flex items-center justify-between p-3 bg-neutral-50 rounded-lg border border-[#e8ded0]">
-              <div className="flex items-center gap-2">
-                <Mic className="w-4 h-4 text-[#865918]" />
-                <div>
-                  <div className="text-xs font-bold text-[#231d17]">
-                    {isEn ? 'Listen-Only Practice Mode' : 'Modo Solo Escuchar'}
-                  </div>
-                  <div className="text-[10px] text-neutral-500">
-                    {isEn ? 'Mute microphone and interact strictly via text/audio clips' : 'Desactiva micrófono y practica respondiendo por texto'}
-                  </div>
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isListenOnly}
-                  onChange={(e) => setIsListenOnly(e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-9 h-5 bg-neutral-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#865918]"></div>
-              </label>
-            </div>
-
             {/* Audio & Pipeline Diagnostic Panel Option */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-neutral-50 rounded-lg border border-[#e8ded0]">
               <div className="flex items-center gap-2.5">
@@ -651,10 +660,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <div className="flex items-center justify-between p-3 bg-neutral-50 rounded-lg border border-[#e8ded0]">
               <div>
                 <div className="text-xs font-bold text-[#231d17]">
-                  {isEn ? 'Instant Spanish Translation' : 'Traducción Instantánea al Español'}
+                  {isEn ? 'Bidirectional Live Translator (EN ↔ ES)' : 'Traductor en Vivo Bidireccional (EN ↔ ES)'}
                 </div>
                 <div className="text-[10px] text-neutral-500">
-                  {isEn ? 'Show instant Spanish translations under Voyager phrases' : 'Muestra traducción bajo cada frase en inglés de Voyager'}
+                  {isEn ? 'Interpret spoken English into Spanish and spoken Spanish into English in real time' : 'Traduce al instante del español al inglés y del inglés al español por voz'}
                 </div>
               </div>
               <label className="relative inline-flex items-center cursor-pointer">
@@ -687,17 +696,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </label>
               <select
                 value={feedbackLevel}
-                onChange={(e) => setFeedbackLevel(e.target.value as any)}
+                onChange={(e) => setFeedbackLevel(e.target.value as FeedbackLevel)}
                 className="w-full p-2 bg-neutral-50 border border-[#e8ded0] rounded-lg text-xs font-medium text-[#231d17] focus:outline-none focus:border-[#865918]"
               >
                 <option value="detailed">
-                  {isEn ? 'Detailed (Correct every mistake & suggest idioms)' : 'Detallado (Corregir cada detalle y sugerir modismos)'}
+                  {isEn ? 'Detailed (Explain grammar, pronunciation, and natural idioms)' : 'Detallado (Explicar gramática, pronunciación y expresiones naturales)'}
                 </option>
-                <option value="standard">
-                  {isEn ? 'Standard (Correct key mistakes & maintain conversation flow)' : 'Estándar (Corregir errores clave sin cortar fluidez)'}
+                <option value="balanced">
+                  {isEn ? 'Balanced (Correct key mistakes & maintain conversation flow)' : 'Equilibrado (Corregir errores clave sin cortar la fluidez)'}
                 </option>
-                <option value="minimal">
-                  {isEn ? 'Minimal (Encouragement focus, smooth flow)' : 'Mínimo (Enfocado en fluidez y confianza)'}
+                <option value="gentle">
+                  {isEn ? 'Gentle (Confidence focus with light recasting)' : 'Suave (Enfocado en fluidez y confianza con corrección ligera)'}
                 </option>
               </select>
             </div>

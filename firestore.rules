@@ -16,18 +16,44 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn()
-        && request.auth.token.email == 'theorangesnowman@gmail.com'
-        && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.role == 'SUPER_ADMIN' ||
+        request.auth.token.role == 'ADMIN' ||
+        (request.auth.token.email == 'theorangesnowman@gmail.com'
+          && request.auth.token.email_verified == true)
+      );
     }
 
     function isTeacherUser() {
       return isSignedIn() && (
         isAdmin() ||
-        request.auth.token.email == 'alejandra@usavoyager.com' ||
+        request.auth.token.role == 'TEACHER' ||
+        (request.auth.token.email == 'alejandra@usavoyager.com'
+          && request.auth.token.email_verified == true) ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher')
+          (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher' ||
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'TEACHER'))
       );
+    }
+
+    function isAssignedTeacherOf(userId) {
+      return isTeacherUser()
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.assignedTeacherId == request.auth.uid;
+    }
+
+    function hasNoForbiddenUserFields(data) {
+      return !('password' in data)
+        && !('pass' in data)
+        && !('isAdmin' in data)
+        && !('adminId' in data)
+        && !('cardNumber' in data)
+        && !('cvc' in data)
+        && !('cvv' in data);
+    }
+
+    function isSafeSelfRoleCreate(data) {
+      return !('role' in data) || data.role in ['STUDENT', 'LEARNER', 'USER'];
     }
 
     function isValidTeacherProfile(data) {
@@ -69,75 +95,137 @@ service cloud.firestore {
         && (!('history' in data) || (data.history is list && data.history.size() <= 200));
     }
 
-    // Users collection rules (preserved)
+    // Users collection rules — hardened against role self-escalation and unauthorized teacher assignment
     match /users/{userId} {
       allow read: if isSignedIn() && (
         request.auth.uid == userId ||
         isAdmin() ||
-        resource.data.assignedTeacherId == request.auth.uid
+        (isTeacherUser() && resource.data.assignedTeacherId == request.auth.uid)
       );
 
-      allow write: if isSignedIn() && (
-        request.auth.uid == userId ||
-        isAdmin()
+      allow create: if isSignedIn() && (
+        isAdmin() ||
+        (
+          request.auth.uid == userId
+          && hasNoForbiddenUserFields(request.resource.data)
+          && isSafeSelfRoleCreate(request.resource.data)
+          && (!('uid' in request.resource.data) || request.resource.data.uid == userId)
+          && !('assignedTeacherId' in request.resource.data)
+          && !('assignedTeacherEmail' in request.resource.data)
+        )
       );
 
       allow update: if isSignedIn() && (
-        request.auth.uid == userId ||
         isAdmin() ||
-        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedTeacherId', 'assignedTeacherEmail', 'updatedAt']))
+        (
+          request.auth.uid == userId
+          && hasNoForbiddenUserFields(request.resource.data)
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'role',
+            'isAdmin',
+            'adminId',
+            'password',
+            'pass',
+            'assignedTeacherId',
+            'assignedTeacherEmail'
+          ])
+          && (!('uid' in resource.data) || request.resource.data.uid == resource.data.uid)
+        ) ||
+        (
+          isTeacherUser()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedTeacherId', 'assignedTeacherEmail', 'updatedAt'])
+          && request.resource.data.assignedTeacherId == request.auth.uid
+        )
       );
 
-      match /{allPaths=**} {
+      allow delete: if isAdmin();
+
+      // Academic subcollections: owner read/write, admin read/write, assigned teacher read-only
+      match /evaluations/{docId} {
+        allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin() || isAssignedTeacherOf(userId));
+        allow write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      }
+      match /studyPlan/{docId} {
+        allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin() || isAssignedTeacherOf(userId));
+        allow write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      }
+      match /scenarios/{docId} {
+        allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin() || isAssignedTeacherOf(userId));
+        allow write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      }
+      match /mockExams/{docId} {
+        allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin() || isAssignedTeacherOf(userId));
+        allow write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      }
+      match /learningProfile/{docId} {
+        allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin() || isAssignedTeacherOf(userId));
+        allow write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      }
+      match /civicsProgress/{docId} {
+        allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin() || isAssignedTeacherOf(userId));
+        allow write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      }
+
+      // Private user subcollections (savedChats, chatHistory, navigationState, billing/invoices/notifications):
+      // Owner and Admin ONLY — assigned teachers cannot read or write private billing/chat subcollections.
+      match /{subcollection}/{docId} {
         allow read, write: if isSignedIn() && (
           request.auth.uid == userId ||
-          isAdmin() ||
-          (get(/databases/$(database)/documents/users/$(userId)).data.assignedTeacherId == request.auth.uid)
+          isAdmin()
         );
       }
     }
 
-    // Homework collection rules (preserved)
+    // Homework collection rules — teacher/admin assignment only; students can only update progress/status fields
     match /homework/{homeworkId} {
       allow read: if isSignedIn() && (
         isAdmin() ||
         resource.data.studentId == request.auth.uid ||
-        resource.data.teacherId == request.auth.uid
+        (isTeacherUser() && resource.data.teacherId == request.auth.uid)
       );
 
       allow create: if isSignedIn() && (
         isAdmin() ||
-        request.resource.data.teacherId == request.auth.uid
+        (isTeacherUser() && request.resource.data.teacherId == request.auth.uid)
       );
 
       allow update: if isSignedIn() && (
         isAdmin() ||
-        resource.data.studentId == request.auth.uid ||
-        resource.data.teacherId == request.auth.uid
+        (isTeacherUser() && resource.data.teacherId == request.auth.uid) ||
+        (
+          resource.data.studentId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'progressPercentage',
+            'completedAt',
+            'studentNotes',
+            'updatedAt'
+          ])
+        )
       );
 
       allow delete: if isSignedIn() && (
         isAdmin() ||
-        resource.data.teacherId == request.auth.uid
+        (isTeacherUser() && resource.data.teacherId == request.auth.uid)
       );
     }
 
-    // Teacher Feedback / Comments collection rules (preserved)
+    // Teacher Feedback / Comments collection rules — verified teacher/admin writes only
     match /teacherFeedback/{feedbackId} {
       allow read: if isSignedIn() && (
         isAdmin() ||
         resource.data.studentId == request.auth.uid ||
-        resource.data.teacherId == request.auth.uid
+        (isTeacherUser() && resource.data.teacherId == request.auth.uid)
       );
 
       allow create: if isSignedIn() && (
         isAdmin() ||
-        request.resource.data.teacherId == request.auth.uid
+        (isTeacherUser() && request.resource.data.teacherId == request.auth.uid)
       );
 
       allow update, delete: if isSignedIn() && (
         isAdmin() ||
-        resource.data.teacherId == request.auth.uid
+        (isTeacherUser() && resource.data.teacherId == request.auth.uid)
       );
     }
 
@@ -152,7 +240,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(teacherId);
     }
 
-    // Synchronized Private Lesson Requests & Proposals (student + assigned teacher + admin only)
+    // Synchronized Private Lesson Requests & Proposals (student + verified teacher + admin only)
     match /privateLessonRequests/{requestId} {
       allow get: if isSignedIn() && isValidId(requestId) && (
         isAdmin() ||
@@ -170,7 +258,16 @@ service cloud.firestore {
         && isValidId(requestId)
         && isValidPrivateLessonRequest(request.resource.data)
         && request.resource.data.id == requestId
-        && (isAdmin() || request.resource.data.studentId == request.auth.uid);
+        && (
+          isAdmin() ||
+          (
+            request.resource.data.studentId == request.auth.uid
+            && request.resource.data.status == 'REQUEST_RECEIVED'
+            && !('paidAmountUsd' in request.resource.data)
+            && !('paymentTransactionId' in request.resource.data)
+            && !('confirmedAt' in request.resource.data)
+          )
+        );
 
       allow update: if isSignedIn()
         && isValidId(requestId)
@@ -181,7 +278,18 @@ service cloud.firestore {
         && (
           isAdmin() ||
           isTeacherUser() ||
-          (resource.data.studentId == request.auth.uid && resource.data.status != 'COMPLETED')
+          (
+            resource.data.studentId == request.auth.uid
+            && resource.data.status != 'COMPLETED'
+            && !(request.resource.data.status in ['CONFIRMED', 'COMPLETED'])
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'paidAmountUsd',
+              'paymentTransactionId',
+              'confirmedAt',
+              'teacherApprovedAt',
+              'hourlyRateUsd'
+            ])
+          )
         );
 
       allow delete: if isAdmin() && isValidId(requestId);

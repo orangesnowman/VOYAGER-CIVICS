@@ -18,6 +18,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { WarningExclamationIcon } from './WarningExclamationIcon';
 import { auth } from '../services/firebaseAuth';
 import {
   buildCustomMembershipConsultationPrompt,
@@ -39,10 +40,13 @@ import {
 } from '../services/customMembershipStore';
 import {
   CommercialRequirementsAgreements,
+  commitMembershipAvailabilityToCalendar,
   hasActiveProposalCondition,
+  MembershipCalculatorResetDetail,
   readCommercialAgreements,
   syncSelectionIntoCommercialAgreements,
   VOYAGER_COMMERCIAL_AGREEMENTS_EVENT,
+  VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT,
 } from '../services/commercialNegotiationService';
 import {
   dispatchMembershipPaymentNotifications,
@@ -141,17 +145,17 @@ export const MembershipPanel: React.FC<MembershipPanelProps> = ({
       stored?.name ||
       fbUser?.displayName ||
       visitorFullName ||
-      userName ||
-      'Federico Sandoval';
+      (userName && userName !== 'Estudiante' && userName !== 'Learner' ? userName : '') ||
+      '';
     const names = sanitizeUserProfileNames({ ...(stored || {}), name: rawName });
     const email =
       stored?.email ||
       fbUser?.email ||
       userEmail ||
-      'theorangesnowman@gmail.com';
-    const plan = String(stored?.plan || 'PRO').toUpperCase();
+      '';
+    const plan = String(stored?.plan || 'FREE').toUpperCase();
     return {
-      fullName: names.fullName || rawName || 'Federico Sandoval',
+      fullName: names.fullName || rawName || '',
       email,
       plan,
     };
@@ -221,22 +225,6 @@ export const MembershipPanel: React.FC<MembershipPanelProps> = ({
         // ignore
       }
     }
-    if (
-      resolvedUser.plan === 'PRO' ||
-      resolvedUser.plan === 'BASIC' ||
-      resolvedUser.plan === 'BASICO' ||
-      resolvedUser.plan === 'BÁSICO'
-    ) {
-      return {
-        id: 'card-4242',
-        brand: 'Visa',
-        last4: '4242',
-        expiry: '08/29',
-        cardholderName: resolvedUser.fullName,
-        billingEmail: resolvedUser.email,
-        zipCode: '10001',
-      };
-    }
     return null;
   }, [resolvedUser]);
 
@@ -282,11 +270,12 @@ export const MembershipPanel: React.FC<MembershipPanelProps> = ({
   const [savedPaymentMethods, setSavedPaymentMethods] = useState<SavedPaymentMethodRecord[]>(() =>
     loadSavedPaymentMethods()
   );
-  const [isEditingCard, setIsEditingCard] = useState(false);
+  const hasEstablishedCard = savedPaymentMethods.length > 0;
+  const [isEditingCard, setIsEditingCard] = useState<boolean>(() => loadSavedPaymentMethods().length === 0);
   const [cardEditMode, setCardEditMode] = useState<'add' | 'edit'>('add');
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
-  const [cardHolderInput, setCardHolderInput] = useState('');
-  const [cardEmailInput, setCardEmailInput] = useState('');
+  const [cardHolderInput, setCardHolderInput] = useState(() => resolvedUser.fullName || '');
+  const [cardEmailInput, setCardEmailInput] = useState(() => resolvedUser.email || '');
   const [cardAddressInput, setCardAddressInput] = useState('');
   const [cardNumberInput, setCardNumberInput] = useState('');
   const [cardExpiryInput, setCardExpiryInput] = useState('');
@@ -417,8 +406,18 @@ export const MembershipPanel: React.FC<MembershipPanelProps> = ({
         // ignore
       }
     }
-    return buildDefaultMonthlyBills();
+    return [];
   });
+
+  useEffect(() => {
+    if (!hasEstablishedCard && activeTab === 'bills') {
+      setActiveTab('creditCards');
+    }
+    if (!hasEstablishedCard && !isEditingCard) {
+      setIsEditingCard(true);
+      setCardEditMode('add');
+    }
+  }, [hasEstablishedCard, activeTab, isEditingCard]);
 
   const [billsPage, setBillsPage] = useState<number>(1);
   const [selectedBillId, setSelectedBillId] = useState<string | null>(() => {
@@ -678,12 +677,29 @@ export const MembershipPanel: React.FC<MembershipPanelProps> = ({
         setAgreements(readCommercialAgreements());
       }
     };
+    const handleCalculatorReset = (event: Event) => {
+      const detail = (event as CustomEvent<MembershipCalculatorResetDetail>).detail;
+      if (detail?.draftDetail?.selection) {
+        setMembershipSelection(detail.draftDetail.selection);
+      } else {
+        setMembershipSelection(readCustomMembershipDraft());
+      }
+      if (detail?.agreements) {
+        setAgreements(detail.agreements);
+      } else {
+        setAgreements(readCommercialAgreements());
+      }
+      setHasCreatedPlanTab(false);
+      setActiveTab((prev) => (prev === 'agreements' ? 'membership' : prev));
+    };
     window.addEventListener(VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT, handleMembershipUpdated);
     window.addEventListener(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, handleAgreementsUpdated);
+    window.addEventListener(VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT, handleCalculatorReset);
     window.addEventListener('storage', handleStorage);
     return () => {
       window.removeEventListener(VOYAGER_CUSTOM_MEMBERSHIP_UPDATED_EVENT, handleMembershipUpdated);
       window.removeEventListener(VOYAGER_COMMERCIAL_AGREEMENTS_EVENT, handleAgreementsUpdated);
+      window.removeEventListener(VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT, handleCalculatorReset);
       window.removeEventListener('storage', handleStorage);
     };
   }, []);
@@ -874,6 +890,15 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
         return next;
       });
 
+      // Record Membership available hours ("Horario disponible") and agreed schedules on the Calendar
+      // ONLY NOW that the membership payment has gone through.
+      const committed = commitMembershipAvailabilityToCalendar({
+        selectedLang,
+        studentStorageKey: studentEmail || resolvedUser.email || resolvedUser.fullName,
+        confirmationId: newInvoice.invoiceNumber,
+      });
+      setAgreements(committed.agreements);
+
       const dispatchResult = await dispatchMembershipPaymentNotifications({
         bill: newInvoice,
         studentName: studentFullName,
@@ -920,7 +945,9 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
         ]
       : []),
     { id: 'creditCards', label: isEn ? 'Payment' : 'Pago' },
-    { id: 'bills', label: isEn ? 'Invoices' : 'Facturas' },
+    ...(hasEstablishedCard
+      ? [{ id: 'bills' as const, label: isEn ? 'Invoices' : 'Facturas' }]
+      : []),
   ];
 
   const activeTabIdx = Math.max(
@@ -1078,8 +1105,12 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                   <Volume2 className="w-[20px] h-[20px] sm:w-[22px] sm:h-[22px]" strokeWidth={1.85} />
                 </button>
                 <div className="min-w-0 text-left">
-                  <h3 className="text-[19px] sm:text-[21px] font-bold text-[#162946] leading-snug tracking-[-0.01em] text-left">
-                    {isEn ? 'Invoices' : 'Facturas'}
+                  <h3
+                    data-testid="invoices-tab-heading"
+                    className="text-[19px] sm:text-[21px] font-bold text-[#162946] leading-snug tracking-[-0.01em] text-left"
+                  >
+                    {isEn ? 'Invoices' : 'Facturas'}{' '}
+                    <span className="font-semibold text-[#595959]">(Demo)</span>
                   </h3>
                   <p className="mt-1 text-[13.5px] sm:text-[14.5px] font-normal text-[#1E2E47] leading-relaxed text-left">
                     {isEn
@@ -1267,7 +1298,7 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                             type="text"
                             value={cardHolderInput}
                             onChange={(e) => setCardHolderInput(e.target.value)}
-                            placeholder="Federico Sandoval"
+                            placeholder={isEn ? 'Full name on card' : 'Nombre en la tarjeta'}
                             className="w-full h-[40px] px-3 rounded-[10px] border border-black text-[14px] text-[#162946] focus:outline-none focus:border-black"
                           />
                         </div>
@@ -1372,13 +1403,15 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                         >
                           {isEn ? 'Save' : 'Guardar'}
                         </button>
-                        <button
-                          type="button"
-                          onClick={cancelCardEditor}
-                          className="h-[42px] px-5 rounded-full border border-[#162946] text-[#162946] hover:bg-[#F5F7FA] text-[14px] font-medium cursor-pointer transition-colors"
-                        >
-                          {isEn ? 'Cancel' : 'Cancelar'}
-                        </button>
+                        {hasEstablishedCard && (
+                          <button
+                            type="button"
+                            onClick={cancelCardEditor}
+                            className="h-[42px] px-5 rounded-full border border-[#162946] text-[#162946] hover:bg-[#F5F7FA] text-[14px] font-medium cursor-pointer transition-colors"
+                          >
+                            {isEn ? 'Cancel' : 'Cancelar'}
+                          </button>
+                        )}
                       </div>
                     </form>
                   ) : savedPaymentMethods.length === 0 ? (
@@ -1394,7 +1427,7 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                         onClick={() => openCardEditor('add')}
                         className="inline-flex items-center gap-2 bg-transparent border-0 p-0 text-[14.5px] font-semibold text-[#162946] hover:opacity-80 cursor-pointer transition-opacity"
                       >
-                        <span>{isEn ? 'Card' : 'Tarjeta'}</span>
+                        <span>{isEn ? 'Add card' : 'Añadir tarjeta'}</span>
                         <span className="w-[28px] h-[28px] rounded-full border-[1.75px] border-[#162946] text-[#162946] inline-flex items-center justify-center shrink-0">
                           <Plus className="w-[15px] h-[15px]" strokeWidth={2.5} />
                         </span>
@@ -1515,7 +1548,7 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                                   }}
                                   className="inline-flex items-center justify-end gap-2.5 bg-transparent border-0 p-0 text-[14px] font-semibold text-[#162946] hover:opacity-75 cursor-pointer transition-opacity"
                                 >
-                                  <span>{isEn ? 'Card' : 'Tarjeta'}</span>
+                                  <span>{isEn ? 'Add card' : 'Añadir tarjeta'}</span>
                                   <span className="w-[28px] h-[28px] rounded-full border-[1.75px] border-[#162946] text-[#162946] inline-flex items-center justify-center shrink-0">
                                     <Plus className="w-[14px] h-[14px]" strokeWidth={2.5} aria-hidden="true" />
                                   </span>
@@ -1564,6 +1597,53 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                           </div>
                         );
                       })}
+
+                      {/* 7. Alternative Card Recommendation & 30-Day Expiration Notification Notice */}
+                      {(() => {
+                        const expiringCards = savedPaymentMethods.filter((card) => {
+                          const match = /^(\d{2})\/(\d{2})$/.exec(card.expiry.trim());
+                          if (!match) return false;
+                          const expMonth = Number(match[1]);
+                          const expYear = 2000 + Number(match[2]);
+                          if (!expMonth || expMonth < 1 || expMonth > 12) return false;
+                          const expiryEnd = new Date(expYear, expMonth, 0, 23, 59, 59);
+                          const daysLeft = (expiryEnd.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
+                          return daysLeft <= 30;
+                        });
+                        return (
+                          <div className="space-y-2 pt-0.5 text-left">
+                            {expiringCards.length > 0 && (
+                              <div
+                                data-testid="payment-card-expiry-alert"
+                                role="alert"
+                                className="flex items-start gap-2 text-[12.5px] sm:text-[13px] font-bold text-[#DC2626] leading-snug"
+                              >
+                                <AlertTriangle
+                                  className="w-4 h-4 text-[#DC2626] shrink-0 mt-[1px]"
+                                  strokeWidth={2.3}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {isEn
+                                    ? `Notice: Your card ending in ${expiringCards[0].last4} expires soon (${expiringCards[0].expiry}). Voyager notifies the account holder 30 days before expiration so you can update or add an alternative card.`
+                                    : `Aviso: Tu tarjeta terminación ${expiringCards[0].last4} está por vencer (${expiringCards[0].expiry}). Voyager notifica al titular de la cuenta 30 días antes del vencimiento para actualizarla o añadir una tarjeta alternativa.`}
+                                </span>
+                              </div>
+                            )}
+                            <div
+                              data-testid="payment-backup-card-warning"
+                              className="flex items-start gap-2 text-[12.5px] sm:text-[13px] font-normal text-[#1E2E47] leading-snug max-w-[540px]"
+                            >
+                              <WarningExclamationIcon className="w-[17px] h-[17px] shrink-0 mt-[1px]" />
+                              <span>
+                                {isEn
+                                  ? 'We recommend having an alternative card on file to ensure uninterrupted service. If a card is about to expire, Voyager will send a notification to the account holder 30 days before expiration.'
+                                  : 'Recomendamos tener una tarjeta alternativa registrada para asegurar la continuidad de tu servicio sin interrupciones. Si una tarjeta está por vencer, Voyager enviará una notificación al titular de la cuenta 30 días antes del vencimiento.'}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {/* 5. Bottom-Left Action Button Matching Previous Steps: Red Arrow Circle + "Autorizo pagar" */}
                       <div className="pt-1 flex items-center justify-start">
@@ -1831,7 +1911,7 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                               onClick={() => setBillsPage((p) => Math.max(1, p - 1))}
                               aria-label={isEn ? 'Previous invoices' : 'Facturas anteriores'}
                               title={isEn ? 'Previous invoices' : 'Facturas anteriores'}
-                              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#F5F7FA] hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed outline-none focus:outline-none"
+                              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#F5F7FA] hover:bg-blue-600 border border-black hover:border-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed outline-none focus:outline-none"
                             >
                               <ChevronLeft className="w-4 h-4 stroke-[2]" />
                             </button>
@@ -1841,7 +1921,7 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                               onClick={() => setBillsPage((p) => Math.min(totalBillsPages, p + 1))}
                               aria-label={isEn ? 'Next invoices' : 'Facturas siguientes'}
                               title={isEn ? 'Next invoices' : 'Facturas siguientes'}
-                              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#F5F7FA] hover:bg-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed outline-none focus:outline-none"
+                              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#F5F7FA] hover:bg-blue-600 border border-black hover:border-blue-600 text-[#1F1A14] hover:text-white flex items-center justify-center active:scale-95 transition-colors duration-200 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed outline-none focus:outline-none"
                             >
                               <ChevronRight className="w-4 h-4 stroke-[2]" />
                             </button>

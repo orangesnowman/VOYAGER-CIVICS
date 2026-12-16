@@ -154,7 +154,29 @@ export function useConversationTranscript(activeTab: string = 'chat') {
         }
       }
 
-      const last = prev[prev.length - 1];
+      // Whenever a live Voyager response arrives on the home tab, remove any static seeded
+      // `welcome_home` message (even if a system connection message was inserted in between)
+      // so two opening greetings can NEVER appear together.
+      const basePrev =
+        activeTab === 'home'
+          ? prev.filter(m => !(m.id === 'welcome_home' && m.tab === 'home'))
+          : prev;
+
+      const last = basePrev[basePrev.length - 1];
+
+      // Keep guided-lesson opening introductions clean and focused on class basics:
+      // ignore stale welcome/profile transcripts or duplicate spoken readouts until the student replies.
+      const hasUserReplied = basePrev.some(m => m.sender === 'user');
+      const isInitialGuidedIntroOnly =
+        !hasUserReplied &&
+        Boolean(last) &&
+        (last.id.startsWith('msg_guided_start_') ||
+          last.id === 'msg_guided_star_welcome' ||
+          last.id.startsWith('msg_repeat_'));
+      if (isInitialGuidedIntroOnly) {
+        return basePrev;
+      }
+
       const formPattern = /\[SHOW[-_ ]FORM\]|\(SHOW[-_ ]FORM\)/gi;
       const isLastVoyager = Boolean(
         last &&
@@ -164,7 +186,7 @@ export function useConversationTranscript(activeTab: string = 'chat') {
         (!last.tab || last.tab === activeTab)
       );
       if (isLastVoyager && last) {
-         const updated = [...prev];
+         const updated = [...basePrev];
          const isInitialWelcome = last.id.startsWith('welcome_');
          const isNewParagraphGap = !isInitialWelcome && (Date.now() - last.timeMs >= 4000) && /[.!?…"”'\u{1F300}-\u{1FAFF}]$/u.test((last.text || '').trim());
          
@@ -182,7 +204,18 @@ export function useConversationTranscript(activeTab: string = 'chat') {
              !text.startsWith(';')
            ) ? ' ' : '';
 
-         const combinedText = isInitialWelcome ? text : (last.text + separator + text);
+         const normForGreet = (s: string) =>
+           s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+         const normLast = normForGreet(last.text || '');
+         const normIncoming = normForGreet(text || '');
+         const isDuplicateInitialGreeting =
+           !hasUserReplied &&
+           isNewParagraphGap &&
+           (normLast.startsWith('soy voyager') || normLast.startsWith('hola soy voyager')) &&
+           (normIncoming.startsWith('soy voyager') || normIncoming.startsWith('hola soy voyager'));
+
+         const combinedText =
+           isInitialWelcome || isDuplicateInitialGreeting ? text : (last.text + separator + text);
          
          const parsed = parseImmersionTags(combinedText);
          onParsedTags(parsed);
@@ -207,11 +240,11 @@ export function useConversationTranscript(activeTab: string = 'chat') {
          // Ignore duplicate welcome question text to avoid messy communication
          const isWelcomeDup = cleanedText.trim().replace(/[¿?¡!]/g, '').toLowerCase() === "en que te puedo ayudar hoy" || 
                               cleanedText.trim().replace(/[?]/g, '').toLowerCase() === "how can i help you today";
-         if (isWelcomeDup && prev.some(m => m.id === 'welcome_store')) {
-           return prev;
+         if (isWelcomeDup && basePrev.some(m => m.id === 'welcome_store')) {
+           return basePrev;
          }
 
-         return [...prev, {
+         return [...basePrev, {
             id: `msg_${Date.now()}_${Math.random()}`,
             sender: 'splash',
             text: cleanedText,

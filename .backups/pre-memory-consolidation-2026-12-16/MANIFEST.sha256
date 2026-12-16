@@ -1,0 +1,6 @@
+01fa5bd643f56f16a095b9843774768215034ba67a35d607906aa8e840636c95  .backups/pre-memory-consolidation-2026-12-16/server.ts
+2a06eabfeb1a7593457f77f2ee30065d1dad5edfff8469d79f337d9ced8b12ed  .backups/pre-memory-consolidation-2026-12-16/src/domain/ConversationMemory.ts
+01d1262bf339fae252e30c3ffe16dd5efd03af74f0a33b08d50884c74de60910  .backups/pre-memory-consolidation-2026-12-16/src/components/useConversationLearning.ts
+fc3ee4251886fde00361ba55e09659676fe39983169ea20e1bfab3ce4ecae2b9  .backups/pre-memory-consolidation-2026-12-16/src/components/useConversationSession.ts
+cb6c2b7bae8c72062cc848f09d18126cbc1633572d1cf468dceea715911c31ac  .backups/pre-memory-consolidation-2026-12-16/src/components/useConversationEngine.ts
+3a792fe953d7f281289d42974604d77605ccbd6fda904938090ecddb2b59cb70  .backups/pre-memory-consolidation-2026-12-16/src/components/LiveAgent.tsx
