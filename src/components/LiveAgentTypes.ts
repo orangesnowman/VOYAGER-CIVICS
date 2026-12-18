@@ -11,6 +11,8 @@ export interface ChatMessage {
   feedback?: 'up' | 'down';
   isEvaluation?: boolean;
   evaluationRecord?: any;
+  isInactivityPause?: boolean;
+  isUnexpectedDisconnect?: boolean;
 }
 
 export interface Lead {

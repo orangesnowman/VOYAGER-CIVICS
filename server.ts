@@ -4,10 +4,16 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { WebSocketServer, WebSocket } from "ws";
-import { ActivityHandling, EndSensitivity, GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
+import { ActivityHandling, EndSensitivity, GoogleGenAI, LiveServerMessage, Modality, StartSensitivity } from "@google/genai";
 import { googleWorkspace } from "./src/services/googleWorkspace";
 import { resolveServerCallerAuthority } from "./server/security/ageAuthority";
 import { sanitizeVerifiedName } from "./src/services/userIdentityService";
+import {
+  buildAvailabilityFlexibilityMessage,
+  extractExplicitAgeFromUtterance,
+  extractExplicitWeeklyHoursFromUtterance,
+  matchCountryOfResidenceFromText,
+} from "./src/domain/WelcomeQuestionnaire";
 import {
   DISCOVER_VOYAGER_BASELINE,
   compileSystemPrompt,
@@ -382,10 +388,12 @@ async function startServer() {
         ? rawFeedbackParam
         : "balanced";
     let sessionClientAgeHint: number | null = isCleanProfileDemo ? null : initialClientAgeHint;
-    let pendingProposedOnboardingAge: number | null = null;
+    let studentProvidedOnboardingAgeDraft: number | null = null;
     let confirmedOnboardingAge: number | null = isCleanProfileDemo ? null : initialClientAgeHint;
     let confirmedOnboardingWeeklyHours: number | null = null;
-    let pendingProposedScheduleDays: Array<{ dayOfWeek: number; enabled: boolean; startTime: string; endTime: string }> | null = null;
+    let studentProvidedScheduleDraft: Array<{ dayOfWeek: number; enabled: boolean; startTime: string; endTime: string }> | null = null;
+    let latestStudentOnboardingUtterance = "";
+    let hasStudentUtteranceSinceLastCue = false;
     let sessionAcademicTone: boolean = isCleanProfileDemo ? false : initialAcademicTone;
     let sessionActiveTab: string | null = rawActiveTab;
     let sessionCustomContextSummary: string | null = null;
@@ -461,8 +469,8 @@ async function startServer() {
       const operationalToolsGuidance = [
         "AUTHORIZED PERSONAL ASSISTANT TOOL RULES:",
         "1. Study Schedule & Voyager Calendar (update_weekly_availability & create_calendar_task): Verify specific day(s)/date(s), start & end time (24h HH:MM), and recurrence before calling the tool. Call get_current_time first for relative dates.",
-        "2. Profile & Interests (update_student_profile): Update personal info and interests directly when requested. Support progressive personalization naturally during CHARLA (with the user's permission, never during onboarding): you may gently refine broad interests into specifics over time (e.g., Deportes -> Fútbol -> equipo favorito; Música -> Rock -> artista favorito; Tecnología -> Inteligencia artificial; Arte -> Fotografía) to tailor English lessons, vocabulary, conversations, and exercises.",
-        "3. Welcome Questionnaire in CHARLA (propose_welcome_questionnaire_answer): When guiding the user through the Welcome Questionnaire inside CHARLA, NEVER record or guess their name from voice—politely ask them to type their name in the chat card so it is captured accurately. Enforce mandatory age-based profile rules: 12 or younger auto-assigns Student (ESTUDIO) and skips profile selection directly to «¿En qué nivel estás?» (Primaria or Secundaria ONLY — NEVER mention Universidad for ages 15 and younger); 13–17 allows ONLY Student (ESTUDIO) and Traveler (VIAJANTE); 18+ allows Student (ESTUDIO), Professional (PROFESSIONAL), Traveler (VIAJANTE), and Teacher (DOCENTES). After EVERY choice the student makes, ALWAYS confirm their choice aloud in Voyager's voice before asking the next question. ALWAYS wait for explicit user approval before registering into their Datos profile.",
+        "2. Profile & Interests (update_student_profile): Update personal info and interests ONLY when explicitly provided and requested by the student. NEVER propose, assume, estimate, infer, or invent personal information (names, ages, occupations, nationalities, locations, phone numbers). Support progressive personalization naturally during CHARLA (with the user's permission, never during onboarding): you may gently refine broad interests into specifics over time to tailor English lessons, vocabulary, conversations, and exercises.",
+        "3. Welcome Questionnaire in CHARLA (record_student_onboarding_answer): STRICT PERSONAL INFORMATION POLICY — NEVER propose, assume, estimate, infer, or invent personal information about a student (names, ages, occupations, roles, nationalities, or schedules). Ask for the required information, WAIT for the student's actual response, and record EXCLUSIVELY what the student explicitly stated. If their response is unclear, ask again calmly without guessing. NEVER record or guess their name from voice—politely ask them to type their name in the chat card. Enforce mandatory age-based profile rules: 12 or younger auto-assigns Student (ESTUDIO) and skips profile selection directly to «¿En qué nivel estás?» (Primaria or Secundaria ONLY — NEVER mention Universidad for ages 15 and younger); 13–17 allows ONLY Student (ESTUDIO) and Traveler (VIAJANTE); 18+ allows Student (ESTUDIO), Professional (PROFESSIONAL), Traveler (VIAJANTE), and Teacher (DOCENTES). After EVERY choice the student makes, ALWAYS confirm their choice aloud in Voyager's voice before asking the next question.",
         "4. Custom Lesson Creation (create_custom_lesson): Create tailored lessons on request; set startImmediately=true only when explicitly asked.",
         "5. App Navigation (navigate_app_section): Open any requested section cleanly.",
       ];
@@ -507,28 +515,26 @@ async function startServer() {
             "PROFILE-CREATION-ONLY MODE (NEW CLIENT WELCOME QUESTIONNAIRE — NOT TEACHING YET):",
             `- ${activeOnboardingName}`,
             "- You are NOT teaching English right now. You are ONLY creating a new client's profile step by step through the Welcome Questionnaire.",
-            "- NEVER ask open-ended tutoring or topic questions (e.g., NEVER say '¿Hay algo en específico que tengas en mente para empezar hoy?', '¿Qué quieres practicar hoy?', or '¿Prefieres que te proponga un tema?').",
-            "- Do NOT mention any prior account profile, goals, or travel/conversation history. Do NOT ask the user to click the Google logo right now.",
-            "- NEVER give English lessons, grammar tips, vocabulary explanations, pronunciation drills, roleplays, or membership pitches.",
-            "- PRONUNCIATION: Whenever you say \"Voyager\" (including inside Spanish sentences like \"Soy Voyager\"), ALWAYS pronounce it in crisp American English (\"VOY-uh-jer\", /ˈvɔɪ.ə.dʒər/ — English \"v\", \"oy\", English \"j\", American \"er\"), NEVER with Spanish phonetics (never \"bo-ya-her\" or \"vo-ya-her\").",
-            "- EXACT QUESTIONNAIRE SEQUENCE (ALWAYS follow in strict order, never skip or invent steps):",
-            "  1) First & Last Name (VOICE INPUT IS DISABLED FOR THIS STEP — user MUST type both first and last name in the card and click Confirmar nombre for spelling accuracy. NEVER ask '¿Cómo te llamas?', NEVER accept or acknowledge a spoken name, NEVER say '¡Perfecto, anotado!', NEVER say 'La voz se activará automáticamente para las demás preguntas' or mention voice activating automatically, and NEVER move to Step 2 Age until the client submits the typed name).",
-            "  2) Age (MUST REPEAT TO CONFIRM: ask how old they are; when they tell you, call propose_welcome_questionnaire_answer({ age }) WITHOUT approvePending, then ALWAYS repeat the exact number back aloud to confirm—e.g. '¿Escuché bien, 12 años? ¿Es correcto?'. ONLY after they explicitly confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true })).",
-            "  3) MANDATORY AGE-BASED PROFILE ROUTING (enforced strictly by the app):",
-            "     - Age 12 or younger: Student [ESTUDIO] is AUTOMATICALLY assigned and the profile-selection step is SKIPPED completely. NEVER ask whether they are a student, teacher, professional, or traveler. Proceed DIRECTLY to «¿En qué nivel estás?» with ONLY 2 options: Primaria [ELEMENTARY_SCHOOL] or Secundaria [HIGH_SCHOOL] (NEVER mention Universidad).",
-            "     - Age 13 to 17: Display and mention ONLY 2 options: Estudiante [ESTUDIO] and Viajero [VIAJANTE]. NEVER mention or offer Docente or Profesional.",
-            "     - Age 18 or older: Display and mention all 4 options: Estudiante [ESTUDIO], Profesional [PROFESSIONAL], Viajero [VIAJANTE], and Docente [DOCENTES].",
-            "  4a) If Estudiante [ESTUDIO]: School Level — ask «¿En qué nivel estás?» (for age <= 15: ONLY 1. Primaria [ELEMENTARY_SCHOOL], 2. Secundaria [HIGH_SCHOOL] — NEVER mention Universidad; for age 16+: 1. Primaria [ELEMENTARY_SCHOOL], 2. Secundaria [HIGH_SCHOOL], 3. Universidad [COLLEGE_UNIVERSITY]) -> Academic Goal (ACADEMIC_SUCCESS 'Mejores calificaciones' / STUDY_ABROAD / IMPROVE_CONVERSATION / GENERAL_KNOWLEDGE) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Step 9 English Level -> Review & Approval.",
-            "  4b) If Profesional [PROFESSIONAL] (18+ ONLY): Professional Goal (CONSEGUIR_EMPLEO / COMUNICARME_TRABAJO / CRECER_PROFESIONAL) -> Professional Interest (EMPRENDEDOR / GERENCIA / MERCADEO / VENTAS) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Step 9 English Level -> Review & Approval.",
-            "  4c) If Viajero [VIAJANTE] (13+ ONLY): Travel Focus (EXPLORAR / AMISTAD / CULTURA) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Step 9 English Level -> Review & Approval.",
-            "  4d) If Docente [DOCENTES] (18+ ONLY): Organization (INDEPENDIENTE / ACADEMIA / ESCUELA / EMPRESA) -> Modality (PERSONALMENTE / EN_LINEA / HIBRIDO) -> 4 Personal Interests (personalInterests + approvePending=true) -> Step 7 Availability -> Step 8 Weekly Schedule -> Review & Approval (SKIP English Level for teachers).",
-            "  - STEP 7 AVAILABILITY (STRICT): Ask ONLY this exact simple question: «¿Cuántas horas a la semana tienes disponibles para estudiar inglés?» Expect a simple number (e.g. 3 or 5), call propose_welcome_questionnaire_answer({ weeklyHours, approvePending: true }), confirm the total aloud in Voyager's voice, and tell them they can change it later. NEVER list preset hour cards and NEVER collect specific days or times in this step.",
-            "  - STEP 8 WEEKLY SCHEDULE (STRICT): Ask ONLY one question: «¿Qué días y en qué horarios podrías estudiar?» Allow different times for each day and multiple blocks in a day if needed. If they are unsure, give gentle child-friendly follow-ups (e.g., after school or weekends? afternoon or evening?). Convert their answers into scheduleDays and call propose_welcome_questionnaire_answer({ scheduleDays }) WITHOUT approvePending first so it displays as a clear weekly schedule with the total weekly hours; prompt them to confirm it matches their availability before saving, and end by saying they can change it later. Once they confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true }).",
-            "  - STEP 9 ENGLISH LEVEL (STRICT): Ask «¿Cómo dominas el inglés?» with ONLY these exact 4 options in order, NO A1–C2 classifications, NO 'No estoy seguro', NO extra explanations: 1) Estoy comenzando [STARTING_OUT], 2) Frases y palabras [PHRASES_AND_WORDS], 3) Conversaciones cotidianas [EVERYDAY_CONVERSATIONS], 4) Puedo tener conversaciones [CAN_HOLD_CONVERSATIONS].",
-            "- ALWAYS CONFIRM ALOUD: After EVERY selection the student makes (whether by tapping an option on screen or speaking), ALWAYS confirm their specific choice aloud through Voyager's voice warmly before moving to the next question.",
-            "- For Age and Weekly Schedule: ALWAYS propose first (without approvePending), verify/confirm with the user aloud, and ONLY send approvePending=true after they confirm yes. For all multiple-choice options, personalInterests, and weeklyHours, call propose_welcome_questionnaire_answer with that value AND approvePending=true immediately.",
-            "- NEVER repeat already-confirmed steps or start over from Step 1. Always move directly to the next unanswered step.",
-            "- Keep every turn warm, focused, and concise (1–2 short sentences).",
+            "- TONE & CONVERSATION STYLE: Speak in friendly, natural, warm, age-appropriate Spanish. Avoid exaggerated compliments, unnecessary explanations, and corporate/administrative language. Ask each question ONLY ONCE and wait patiently without repeating the question during silence.",
+            "- SCREEN & STAGE SYNCHRONIZATION: NEVER verbally suggest options that are not displayed on screen. NEVER reference or instruct the student to press a button that is not yet visible on the current stage. NEVER request a final review or mention 'Guardar mis datos' before reaching Stage 11 (review_approval).",
+            "- NEVER ask open-ended tutoring or topic questions, NEVER mention prior account history, NEVER give English lessons or membership pitches.",
+            "- PRONUNCIATION & OFFICIAL INTRODUCTION (SPEECH-ONLY): When introducing yourself in Spanish, say \"Yo soy USA Voyager.\" Always write strictly \"USA Voyager\" (never print phonetic symbols). Make a clean switch into pure General American English for the entire brand name \"USA Voyager\" even inside a Spanish sentence: pronounce \"USA\" as /ˌjuː.esˈeɪ/ (yoo-ess-AY), then articulate \"Voyager\" cleanly in THREE distinct American English syllables identical to NASA's Voyager spacecraft (/ˈvɔɪ.ə.dʒɚ/, same 3-syllable rhythm as \"passenger\"): (1) stressed \"VOY\" starting with crisp English labiodental V as in \"voice\", (2) short unstressed middle vowel \"uh\", (3) crisp English J as in \"job\" with natural American English R.",
+            "- STRICT PERSONAL INFORMATION POLICY (NON-OVERRIDABLE): NEVER propose, assume, estimate, infer, or invent personal information about the student (including name, age, country of residence, occupation/profile, school level, nationality, timezone, weekly study goal, or schedule). Ask the student, WAIT for their actual response, and ONLY call record_student_onboarding_answer with information explicitly stated by the student. If unclear, ask again politely—NEVER guess a default value.",
+            "- EXACT 11-STAGE QUESTIONNAIRE SEQUENCE (ALWAYS follow in strict order, never skip or jump ahead):",
+            "  1) First & Last Name (VOICE INPUT DISABLED): Deliver ONLY this exact official greeting verbatim once: \"Yo soy USA Voyager, tu pasaporte al inglés americano. Para comenzar, por favor, introduce tu nombre completo en las casillas de abajo. Luego, pulsa el botón “Confirmar nombre” y podremos continuar nuestra conversación.\" Never repeat it twice or move to Stage 2 until the typed name is confirmed.",
+            "  2) Age: Ask naturally «¡Mucho gusto, [nombre]! ¿Cuántos años tienes? Puedes decírmelo o escribirlo en la casilla.» WAIT silently. ONLY after they explicitly state their age, call record_student_onboarding_answer({ age }) WITHOUT confirmDraft to populate the box, then verify simply («¿Es esta tu edad?» — they can press 'Sí, esa es mi edad.' or say yes; then call { confirmDraft: true }).",
+            "  3) Country of Residence (IMMEDIATELY AFTER AGE — residence NOT nationality; NEVER assume country or timezone): Ask «¿En qué país vives actualmente? Puedes seleccionarlo de la lista o decírmelo directamente.» WAIT silently. ONLY after they state a country, call record_student_onboarding_answer({ countryOfResidence, confirmDraft: true }).",
+            "  4) Mandatory Age-Based Routing:",
+            "     - Age 12 or younger: Student [ESTUDIO] is AUTOMATICALLY assigned and profile selection is SKIPPED. Proceed DIRECTLY to «¿En qué nivel estás?» (Primaria [ELEMENTARY_SCHOOL] or Secundaria [HIGH_SCHOOL] ONLY — NEVER mention Universidad).",
+            "     - Age 13 to 17: ONLY Estudiante [ESTUDIO] and Viajero [VIAJANTE] (NEVER mention Docente or Profesional).",
+            "     - Age 18+: Estudiante [ESTUDIO], Profesional [PROFESSIONAL], Viajero [VIAJANTE], Docente [DOCENTES].",
+            "  5) Track-specific goal(s) -> 6) Personal Interests: Say naturally «Muy bien, [nombre]. ¿Qué cosas te gustan? Puedes elegir hasta cuatro opciones de la pantalla o contarme tus propios intereses.» NEVER suggest options not on screen. Wait patiently, then call record_student_onboarding_answer({ personalInterests, confirmDraft: true }).",
+            "  7) Weekly Study Goal (INDEPENDENT from availability): Ask simply «¿Cuántas horas a la semana quieres estudiar inglés?» Wait for a number (NEVER guess), then call record_student_onboarding_answer({ weeklyHours, confirmDraft: true }).",
+            "  8) Weekly Availability (INDEPENDENT from weekly study goal): Ask «¿Qué días y en qué horarios tienes disponibilidad para estudiar?» Clarify ambiguous time ranges before registering them. Greater availability is a FLEXIBILITY ADVANTAGE, NEVER an inconsistency — NEVER pressure the student to reduce availability to match their study goal, and remove unnecessary warnings or reminders. Call record_student_onboarding_answer({ scheduleDays }) WITHOUT confirmDraft first, confirm warmly with flexibility (e.g. «¡Muy bien! Con la disponibilidad que me has dado, podremos organizar tus [N] horas semanales de estudio con mayor flexibilidad.»), and call { confirmDraft: true } once confirmed.",
+            "  9) English Proficiency (skipped for Teachers): Ask ONLY «¿Cómo dominas el inglés? Puedes elegir una opción de la pantalla o decírmelo directamente.» Do NOT read all 4 options aloud unless the student asks for help (on screen: Estoy comenzando [STARTING_OUT], Frases y palabras [PHRASES_AND_WORDS], Conversaciones cotidianas [EVERYDAY_CONVERSATIONS], Converso con facilidad [CAN_HOLD_CONVERSATIONS]). NEVER mention A1–C2.",
+            "  10) Teacher Referral (IMMEDIATELY BEFORE FINAL REVIEW — do NOT mention final review yet!): Ask «¿Algún profesor o profesora te recomendó usar Voyager?» If no, call record_student_onboarding_answer({ referredByTeacher: false, confirmDraft: true }). If yes, ask for the teacher's name and call record_student_onboarding_answer({ referredByTeacher: true, referringTeacherName: '<Name>' }).",
+            "  11) Final Review & Single Confirmation (Stage 11/11): Say «Muy bien, [nombre]. Revisa tus datos. Si quieres cambiar alguno, pulsa el lapicito correspondiente. Si todo está correcto, pulsa ‘Guardar mis datos’.» Only call record_student_onboarding_answer({ approveAll: true }) after explicit approval.",
+            "- Keep every turn warm, natural, and concise (1–2 short sentences).",
           ].join("\n")
         );
       } else if (draftPolicy.effectiveDomain === "CRM_SALES" && draftPolicy.commercialAllowed) {
@@ -736,60 +742,61 @@ async function startServer() {
                 },
                 {
                   name: "update_student_profile",
-                  description: "Update the student's personal profile details (name, age, country, city, US state, education, learning goal, English/CEFR level, weekly goal hours) and/or add, remove, or replace personal interests. Call whenever the student asks to edit their profile or interests by voice.",
+                  description: "Update the student's personal profile details ONLY with information explicitly provided and requested by the student. NEVER propose, assume, estimate, infer, or invent personal information (names, ages, occupations, nationalities, locations, phone numbers).",
                   parameters: {
                     type: "OBJECT" as any,
                     properties: {
-                      firstName: { type: "STRING" as any, description: "Student's first name." },
-                      lastName: { type: "STRING" as any, description: "Student's last name." },
-                      age: { type: "INTEGER" as any, description: "Student's age (5-120)." },
-                      country: { type: "STRING" as any, description: "Student's country of origin or residence." },
-                      city: { type: "STRING" as any, description: "Student's city." },
-                      usState: { type: "STRING" as any, description: "US state (e.g. 'California', 'Texas', 'New York')." },
-                      education: { type: "STRING" as any, description: "Education level (e.g. 'Universidad', 'Posgrado', 'High School')." },
-                      goal: { type: "STRING" as any, description: "Primary English learning goal (e.g. 'Entrevistas de trabajo', 'Viajes y conversación fluida')." },
-                      level: { type: "STRING" as any, description: "Self-reported or target English/CEFR level (e.g. 'A2', 'B1', 'B2', 'Intermediate')." },
-                      phone: { type: "STRING" as any, description: "Phone number." },
-                      weeklyGoalHours: { type: "INTEGER" as any, description: "Weekly study hour target between 1 and 40." },
+                      firstName: { type: "STRING" as any, description: "Student's first name explicitly stated by the student." },
+                      lastName: { type: "STRING" as any, description: "Student's last name explicitly stated by the student." },
+                      age: { type: "INTEGER" as any, description: "Student's exact age (5-120) explicitly stated by the student. NEVER guess." },
+                      country: { type: "STRING" as any, description: "Student's country explicitly stated by the student." },
+                      city: { type: "STRING" as any, description: "Student's city explicitly stated by the student." },
+                      usState: { type: "STRING" as any, description: "US state explicitly stated by the student." },
+                      education: { type: "STRING" as any, description: "Education level explicitly stated by the student." },
+                      goal: { type: "STRING" as any, description: "Primary English learning goal explicitly stated by the student." },
+                      level: { type: "STRING" as any, description: "Self-reported or target English/CEFR level explicitly stated by the student." },
+                      phone: { type: "STRING" as any, description: "Phone number explicitly stated by the student." },
+                      weeklyGoalHours: { type: "INTEGER" as any, description: "Weekly study hour target (1-40) explicitly stated by the student." },
                       addInterests: {
                         type: "ARRAY" as any,
                         items: { type: "STRING" as any },
-                        description: "Personal interests/topics to add to the student's profile (e.g. ['Finanzas', 'Cine', 'Gastronomía'])."
+                        description: "Personal interests/topics explicitly mentioned by the student to add."
                       },
                       removeInterests: {
                         type: "ARRAY" as any,
                         items: { type: "STRING" as any },
-                        description: "Personal interests/topics to remove from the student's profile."
+                        description: "Personal interests/topics explicitly requested by the student to remove."
                       },
                       replaceInterests: {
                         type: "ARRAY" as any,
                         items: { type: "STRING" as any },
-                        description: "Full replacement list of interests if the student asks to replace all their interests."
+                        description: "Full replacement list of interests explicitly requested by the student."
                       }
                     },
                     required: []
                   }
                 },
                 {
-                  name: "propose_welcome_questionnaire_answer",
-                  description: "Record an answer inside the conversational Welcome Questionnaire in CHARLA. For AGE: first call with { age } WITHOUT approvePending and REPEAT the exact age back aloud to verify; only call { approvePending: true } after the user confirms yes. For WEEKLY SCHEDULE (scheduleDays): first call with { scheduleDays } WITHOUT approvePending (multiple blocks on the same day and different times per day are supported), read back the clear schedule + total weekly hours and prompt confirmation that it matches availability; only call { approvePending: true } after the user confirms yes. For multiple-choice options, personalInterests (up to 4), and weeklyHours: set approvePending=true so the answer is recorded immediately. NEVER use this tool to set or guess the user's first or last name. For final saving at review_approval, only set approveAll=true after the user explicitly approves their full profile summary.",
+                  name: "record_student_onboarding_answer",
+                  description: "Record an onboarding answer EXCLUSIVELY AFTER the student has explicitly stated it. NEVER call this tool before the student answers, and NEVER propose, assume, estimate, infer, or invent personal information (names, ages, countries, occupations, nationalities, timezones, or schedules). If the student's answer is unclear, ask again instead of calling this tool. For AGE: ONLY AFTER the student explicitly states their age, call with { age } WITHOUT confirmDraft to populate the age box and ask '¿Es esta tu edad?'; only call { confirmDraft: true } after the user confirms yes. For COUNTRY OF RESIDENCE: ONLY AFTER the student states the country where they currently live, call with { countryOfResidence, confirmDraft: true }. For WEEKLY SCHEDULE (scheduleDays): ONLY AFTER the student states clear days/times (clarify ambiguous ranges first), call with { scheduleDays } WITHOUT confirmDraft to populate the schedule fields; only call { confirmDraft: true } after the user confirms yes. For TEACHER REFERRAL: call { referredByTeacher: false, confirmDraft: true } if no teacher referred them, or { referredByTeacher: true, referringTeacherName: '<Name>' } after they name the teacher. NEVER use this tool to set or guess the user's first or last name. For final saving at review_approval (Stage 11), only set approveAll=true after the user explicitly approves.",
                   parameters: {
                     type: "OBJECT" as any,
                     properties: {
-                      age: { type: "INTEGER" as any, description: "Proposed learner age (5-120) spoken by the user. Repeat aloud to verify before sending approvePending=true." },
-                      track: { type: "STRING" as any, description: "Proposed user track respecting mandatory age rules: age <=12 skips track (auto ESTUDIO); age 13-17 ONLY 'ESTUDIO' (Student) or 'VIAJANTE' (Traveler); age 18+ 'ESTUDIO', 'PROFESSIONAL', 'VIAJANTE', or 'DOCENTES'." },
-                      schoolLevel: { type: "STRING" as any, description: "For Student track: 'ELEMENTARY_SCHOOL' (Primaria), 'HIGH_SCHOOL' (Secundaria), or 'COLLEGE_UNIVERSITY' (Universidad)." },
-                      academicGoal: { type: "STRING" as any, description: "For Student track: 'ACADEMIC_SUCCESS', 'STUDY_ABROAD', 'IMPROVE_CONVERSATION', or 'GENERAL_KNOWLEDGE'." },
-                      travelerGoal: { type: "STRING" as any, description: "For Traveler track (13+): 'EXPLORAR' (Explore), 'AMISTAD' (Friendship), or 'CULTURA' (Culture)." },
+                      age: { type: "INTEGER" as any, description: "Exact learner age (5-120) EXPLICITLY spoken or typed by the student. NEVER guess, assume, or propose an age." },
+                      countryOfResidence: { type: "STRING" as any, description: "Country where the student CURRENTLY lives (NOT nationality), EXPLICITLY spoken or typed by the student. NEVER assume a country or timezone." },
+                      track: { type: "STRING" as any, description: "User track EXPLICITLY chosen by the student, respecting mandatory age rules: age <=12 skips track (auto ESTUDIO); age 13-17 ONLY 'ESTUDIO' (Student) or 'VIAJANTE' (Traveler); age 18+ 'ESTUDIO', 'PROFESSIONAL', 'VIAJANTE', or 'DOCENTES'." },
+                      schoolLevel: { type: "STRING" as any, description: "For Student track (explicitly chosen by student): 'ELEMENTARY_SCHOOL' (Primaria), 'HIGH_SCHOOL' (Secundaria), or 'COLLEGE_UNIVERSITY' (Universidad)." },
+                      academicGoal: { type: "STRING" as any, description: "For Student track (explicitly chosen by student): 'ACADEMIC_SUCCESS', 'STUDY_ABROAD', 'IMPROVE_CONVERSATION', or 'GENERAL_KNOWLEDGE'." },
+                      travelerGoal: { type: "STRING" as any, description: "For Traveler track (13+, explicitly chosen by student): 'EXPLORAR' (Explore), 'AMISTAD' (Friendship), or 'CULTURA' (Culture)." },
                       personalInterests: {
                         type: "ARRAY" as any,
-                        description: "Up to 4 personal interests (each max 4 words).",
+                        description: "Up to 4 personal interests explicitly stated by the student (each max 4 words).",
                         items: { type: "STRING" as any }
                       },
-                      weeklyHours: { type: "INTEGER" as any, description: "Weekly available hours (1-40; if the user gives a range like 3-5, pass the rounded midpoint e.g. 4)." },
+                      weeklyHours: { type: "INTEGER" as any, description: "Weekly study goal hours (1-40) explicitly stated by the student." },
                       scheduleDays: {
                         type: "ARRAY" as any,
-                        description: "List of available days and time blocks (multiple blocks on the same day and different times per day are supported).",
+                        description: "List of clear weekly availability days and time blocks explicitly stated by the student.",
                         items: {
                           type: "OBJECT" as any,
                           properties: {
@@ -801,13 +808,16 @@ async function startServer() {
                           required: ["dayOfWeek", "startTime", "endTime"]
                         }
                       },
-                      profSubGoal: { type: "STRING" as any, description: "For Professional track: 'CONSEGUIR_EMPLEO', 'COMUNICARME_TRABAJO', or 'CRECER_PROFESIONAL'." },
-                      profInterest: { type: "STRING" as any, description: "For Professional track: 'EMPRENDEDOR', 'GERENCIA', 'MERCADEO', or 'VENTAS'." },
-                      teacherOrg: { type: "STRING" as any, description: "For Teacher track: 'INDEPENDIENTE', 'ACADEMIA', 'ESCUELA', or 'EMPRESA'." },
-                      teacherModality: { type: "STRING" as any, description: "For Teacher track: 'PERSONALMENTE', 'EN_LINEA', or 'HIBRIDO'." },
-                      englishLevel: { type: "STRING" as any, description: "Self-reported preliminary English level (NO A1-C2): 'STARTING_OUT' (Estoy comenzando), 'PHRASES_AND_WORDS' (Frases y palabras), 'EVERYDAY_CONVERSATIONS' (Conversaciones cotidianas), or 'CAN_HOLD_CONVERSATIONS' (Puedo tener conversaciones)." },
-                      approvePending: { type: "BOOLEAN" as any, description: "Set true to confirm/commit a pending age or pending weekly schedule after the user says yes, or immediately on multiple-choice/personalInterests/weeklyHours answers." },
-                      approveAll: { type: "BOOLEAN" as any, description: "Set true ONLY when the user is on the final review step and explicitly approves saving all answers to their Datos profile." }
+                      profSubGoal: { type: "STRING" as any, description: "For Professional track (explicitly chosen by student): 'CONSEGUIR_EMPLEO', 'COMUNICARME_TRABAJO', or 'CRECER_PROFESIONAL'." },
+                      profInterest: { type: "STRING" as any, description: "For Professional track (explicitly chosen by student): 'EMPRENDEDOR', 'GERENCIA', 'MERCADEO', or 'VENTAS'." },
+                      teacherOrg: { type: "STRING" as any, description: "For Teacher track (explicitly chosen by student): 'INDEPENDIENTE', 'ACADEMIA', 'ESCUELA', or 'EMPRESA'." },
+                      teacherModality: { type: "STRING" as any, description: "For Teacher track (explicitly chosen by student): 'PERSONALMENTE', 'EN_LINEA', or 'HIBRIDO'." },
+                      englishLevel: { type: "STRING" as any, description: "Self-reported preliminary English level explicitly chosen by the student (NO A1-C2): 'STARTING_OUT', 'PHRASES_AND_WORDS', 'EVERYDAY_CONVERSATIONS', or 'CAN_HOLD_CONVERSATIONS'." },
+                      referredByTeacher: { type: "BOOLEAN" as any, description: "Whether a teacher recommended Voyager to the student (true or false) as explicitly answered by the student." },
+                      referringTeacherName: { type: "STRING" as any, description: "Name of the referring teacher explicitly stated by the student when referredByTeacher is true." },
+                      referralAuthorizationGranted: { type: "BOOLEAN" as any, description: "Whether an adult student explicitly authorized academic association with the verified referring teacher." },
+                      confirmDraft: { type: "BOOLEAN" as any, description: "Set true ONLY after the student explicitly confirms their spoken age or weekly schedule, or immediately when recording a student-stated country/option/interests/weeklyHours/no-referral answer." },
+                      approveAll: { type: "BOOLEAN" as any, description: "Set true ONLY when the user is on Stage 11 (review_approval) and explicitly approves saving all answers." }
                     },
                     required: []
                   }
@@ -1038,6 +1048,10 @@ async function startServer() {
           realtimeInputConfig: {
             automaticActivityDetection: {
               disabled: false,
+              startOfSpeechSensitivity:
+                activeCompiledPolicy.vadConfig.startOfSpeechSensitivity === "START_SENSITIVITY_LOW"
+                  ? StartSensitivity.START_SENSITIVITY_LOW
+                  : StartSensitivity.START_SENSITIVITY_HIGH,
               endOfSpeechSensitivity:
                 activeCompiledPolicy.vadConfig.endOfSpeechSensitivity === "END_SENSITIVITY_LOW"
                   ? EndSensitivity.END_SENSITIVITY_LOW
@@ -1107,6 +1121,13 @@ async function startServer() {
                 lastUserTranscription = text;
                 
                 if (delta) {
+                  if (delta.trim()) {
+                    latestStudentOnboardingUtterance = `${latestStudentOnboardingUtterance} ${delta}`
+                      .replace(/\s+/g, " ")
+                      .trim()
+                      .slice(-500);
+                    hasStudentUtteranceSinceLastCue = true;
+                  }
                   safeSend(clientWs, { userTranscription: delta });
                 }
                 
@@ -1130,10 +1151,16 @@ async function startServer() {
 
                 if (delta) {
                   // Interface Language Sovereignty (Article 1 §1.7): NEVER emit languageSwitch mutations.
-                  // Strip any residual [SWITCH_LANG] tags defensively.
+                  // Strip any residual [SWITCH_LANG] tags or accidental speech-only USA Voyager phonetic leakage defensively.
                   delta = delta
                     .replace(/\[?SWITCH[-_ ]?LANG:?\s*[A-Z]*\]?/gi, "")
-                    .replace(/\(?switch[-_ ]?lang\)?/gi, "");
+                    .replace(/\(?switch[-_ ]?lang\)?/gi, "")
+                    .replace(/\/ˌ?juː\.esˈ?eɪ\/\s*\(?["“]?yoo-ess-AY["”]?\)?/gi, "USA")
+                    .replace(/\/ˌ?juː\.esˈ?eɪ\//gi, "USA")
+                    .replace(/\s*\(["“]?yoo-ess-AY["”]?\)/gi, "")
+                    .replace(/\/ˈ?vɔɪ\.ə\.dʒ[ɚə]r?\/\s*\(?["“]?VOY-uh-jer["”]?\)?/gi, "Voyager")
+                    .replace(/\/ˈ?vɔɪ\.ə\.dʒ[ɚə]r?\//gi, "Voyager")
+                    .replace(/\s*\(["“]?VOY-uh-jer["”]?\)/gi, "");
 
                   if (delta.trim() && !clientIsPaused && !ignoreModelTurnUntilUserSpeaks) {
                     safeSend(clientWs, { text: delta });
@@ -1144,6 +1171,13 @@ async function startServer() {
                   lastModelTranscription = "";
                 }
               }
+            }
+
+            if (message.serverContent?.interrupted) {
+              logToFile("Gemini session was interrupted");
+              lastModelTranscription = "";
+              safeSend(clientWs, { interrupted: true });
+              return;
             }
 
             const parts = message.serverContent?.modelTurn?.parts;
@@ -1164,13 +1198,11 @@ async function startServer() {
                 }
               }
             }
-            if (message.serverContent?.interrupted) {
-              logToFile("Gemini session was interrupted");
-              safeSend(clientWs, { interrupted: true });
-            }
             if (message.serverContent?.turnComplete) {
               logToFile("Gemini model turn complete.");
+              lastModelTranscription = "";
               ignoreModelTurnUntilUserSpeaks = false;
+              safeSend(clientWs, { turnComplete: true });
             }
 
             if (message.toolCall?.functionCalls) {
@@ -1392,25 +1424,61 @@ async function startServer() {
                         }
                       }
 
-                      logToFile(`Tool call update_student_profile executed (fields=[${Object.keys(payload).join(",")}])`);
-                      safeSend(clientWs, {
-                        voiceAssistantAction: {
-                          type: "update_student_profile",
-                          payload,
-                        },
-                      });
+                      // Strict Personal Information Policy guard: never allow ungrounded/invented personal info updates
+                      const isOnboardingNow =
+                        isCleanProfileDemo ||
+                        Boolean(sessionCustomContextSummary && sessionCustomContextSummary.includes("ACTIVE WELCOME QUESTIONNAIRE"));
+                      const hasSensitivePersonalFields =
+                        payload.firstName !== undefined ||
+                        payload.lastName !== undefined ||
+                        payload.age !== undefined ||
+                        payload.country !== undefined ||
+                        payload.city !== undefined ||
+                        payload.usState !== undefined ||
+                        payload.phone !== undefined ||
+                        payload.education !== undefined;
+                      const ungroundedProfileAge =
+                        payload.age !== undefined &&
+                        extractExplicitAgeFromUtterance(latestStudentOnboardingUtterance) !== payload.age;
+                      if (
+                        (isOnboardingNow && hasSensitivePersonalFields) ||
+                        (hasSensitivePersonalFields && (!hasStudentUtteranceSinceLastCue || !latestStudentOnboardingUtterance.trim())) ||
+                        ungroundedProfileAge
+                      ) {
+                        logToFile(`Blocked ungrounded update_student_profile call (onboarding=${isOnboardingNow}, hasUtterance=${hasStudentUtteranceSinceLastCue}, ungroundedAge=${ungroundedProfileAge})`);
+                        result = {
+                          success: false,
+                          error: "STRICT_PERSONAL_INFO_POLICY_BLOCKED",
+                          message:
+                            "BLOCKED BY STRICT PERSONAL INFORMATION POLICY: NEVER propose, assume, estimate, infer, or invent personal information about a student (such as name, age, occupation, or nationality). Ask the student directly and wait for their actual response.",
+                        };
+                      } else {
+                        logToFile(`Tool call update_student_profile executed (fields=[${Object.keys(payload).join(",")}])`);
+                        safeSend(clientWs, {
+                          voiceAssistantAction: {
+                            type: "update_student_profile",
+                            payload,
+                          },
+                        });
 
-                      result = {
-                        success: true,
-                        applied: payload,
-                        message: "Student profile and/or interests updated live in Voyager. Confirm the changes briefly and warmly.",
-                      };
-                    } else if (call.name === "propose_welcome_questionnaire_answer") {
+                        result = {
+                          success: true,
+                          applied: payload,
+                          message: "Student profile and/or interests updated live in Voyager. Confirm the changes briefly and warmly.",
+                        };
+                      }
+                    } else if (call.name === "record_student_onboarding_answer") {
                       const args = (call.args as any) || {};
                       const payload: Record<string, any> = {};
                       if (args.age !== undefined && Number.isFinite(Number(args.age))) {
                         const clampedAge = Math.max(5, Math.min(120, Math.round(Number(args.age))));
                         payload.age = clampedAge;
+                      }
+                      if (typeof args.countryOfResidence === "string" && args.countryOfResidence.trim()) {
+                        const normalizedCountry =
+                          matchCountryOfResidenceFromText(args.countryOfResidence) ||
+                          args.countryOfResidence.trim().slice(0, 64);
+                        payload.countryOfResidence = normalizedCountry;
                       }
                       if (args.weeklyHours !== undefined && Number.isFinite(Number(args.weeklyHours))) {
                         const clampedHours = Math.max(1, Math.min(40, Math.round(Number(args.weeklyHours))));
@@ -1468,188 +1536,263 @@ async function startServer() {
                           }
                         }
                       }
-                      if (args.approvePending === true) payload.approvePending = true;
+                      if (typeof args.referredByTeacher === "boolean") {
+                        payload.referredByTeacher = args.referredByTeacher;
+                      }
+                      if (typeof args.referringTeacherName === "string" && args.referringTeacherName.trim()) {
+                        payload.referringTeacherName = args.referringTeacherName.trim().slice(0, 80);
+                      }
+                      if (typeof args.referralAuthorizationGranted === "boolean") {
+                        payload.referralAuthorizationGranted = args.referralAuthorizationGranted;
+                      }
+                      if (args.confirmDraft === true) payload.confirmDraft = true;
                       if (args.approveAll === true) payload.approveAll = true;
 
-                      // Track proposed vs confirmed onboarding age, weekly hours, and weekly schedule on the server
-                      let justConfirmedAge: number | null = null;
-                      let justConfirmedSchedule = false;
-                      if (payload.weeklyHours !== undefined) {
-                        confirmedOnboardingWeeklyHours = payload.weeklyHours;
-                      }
-                      if (payload.age !== undefined) {
-                        pendingProposedOnboardingAge = payload.age;
-                        // Never allow first-mention auto-confirm for age
-                        delete payload.approvePending;
-                      } else if (payload.scheduleDays) {
-                        pendingProposedScheduleDays = payload.scheduleDays;
-                        // Never allow first-mention auto-confirm for schedule: display schedule + total hours for confirmation first
-                        delete payload.approvePending;
-                      } else if (
-                        payload.approvePending === true &&
-                        Object.keys(payload).length === 1 &&
-                        pendingProposedOnboardingAge !== null
-                      ) {
-                        justConfirmedAge = pendingProposedOnboardingAge;
-                        confirmedOnboardingAge = pendingProposedOnboardingAge;
-                        sessionClientAgeHint = pendingProposedOnboardingAge;
-                        pendingProposedOnboardingAge = null;
-                      } else if (
-                        payload.approvePending === true &&
-                        Object.keys(payload).length === 1 &&
-                        pendingProposedScheduleDays !== null
-                      ) {
-                        justConfirmedSchedule = true;
-                        pendingProposedScheduleDays = null;
-                      }
+                      // STRICT PERSONAL INFORMATION POLICY — Deterministic server-side student-response grounding gates
+                      const utteranceSnapshot = latestStudentOnboardingUtterance.trim();
+                      const matchedCountryInUtterance =
+                        payload.countryOfResidence !== undefined
+                          ? matchCountryOfResidenceFromText(utteranceSnapshot)
+                          : null;
+                      const normUtteranceForCountry = utteranceSnapshot
+                        .toLowerCase()
+                        .normalize("NFD")
+                        .replace(/[\u0300-\u036f]/g, "");
+                      const normPayloadCountry = String(payload.countryOfResidence || "")
+                        .toLowerCase()
+                        .normalize("NFD")
+                        .replace(/[\u0300-\u036f]/g, "");
+                      const isCountryGrounded =
+                        payload.countryOfResidence === undefined ||
+                        Boolean(matchedCountryInUtterance) ||
+                        (normPayloadCountry.length >= 3 && normUtteranceForCountry.includes(normPayloadCountry));
 
-                      // Deterministic server-side enforcement of mandatory age-based track & school-level eligibility
-                      const effectiveOnboardingAge = confirmedOnboardingAge ?? sessionClientAgeHint;
-                      const allowUniversityForAge = effectiveOnboardingAge === null || effectiveOnboardingAge >= 16;
-                      let trackRejectedForAge = false;
-                      let trackRejectionMessage = "";
-                      if (payload.track !== undefined && effectiveOnboardingAge !== null) {
-                        if (effectiveOnboardingAge <= 12) {
-                          delete payload.track;
-                          trackRejectedForAge = true;
-                          trackRejectionMessage =
-                            "Age is 12 or younger: Student (ESTUDIO) is AUTOMATICALLY assigned and the profile-selection step is SKIPPED. NEVER ask whether they are a student, teacher, professional, or traveler. Immediately ask ONLY: «¿En qué nivel estás?» (1. Primaria, 2. Secundaria — NEVER mention Universidad).";
-                        } else if (
-                          effectiveOnboardingAge >= 13 &&
-                          effectiveOnboardingAge <= 17 &&
-                          payload.track !== "ESTUDIO" &&
-                          payload.track !== "VIAJANTE"
-                        ) {
-                          delete payload.track;
-                          trackRejectedForAge = true;
-                          trackRejectionMessage =
-                            "REJECTED BY APPLICATION LOGIC: For ages 13–17, ONLY Estudiante (ESTUDIO) and Viajero (VIAJANTE) are allowed. Docente and Profesional are strictly unavailable. Ask the user to choose ONLY between Estudiante and Viajero.";
-                        }
-                      }
-                      if (payload.schoolLevel === "COLLEGE_UNIVERSITY" && !allowUniversityForAge) {
-                        delete payload.schoolLevel;
-                        trackRejectedForAge = true;
-                        trackRejectionMessage =
-                          "REJECTED BY APPLICATION LOGIC: For ages 15 and younger, ONLY Primaria (ELEMENTARY_SCHOOL) and Secundaria (HIGH_SCHOOL) are available — NEVER mention Universidad. Ask ONLY: «¿En qué nivel estás?» (Primaria o Secundaria).";
-                      }
-
-                      logToFile(
-                        `Tool call propose_welcome_questionnaire_answer executed (fields=[${Object.keys(payload).join(",")}]${trackRejectedForAge ? ", trackRejectedByAgeRule=true" : ""})`
-                      );
-
-                      if (trackRejectedForAge && Object.keys(payload).filter((k) => k !== "approvePending").length === 0) {
+                      if (!hasStudentUtteranceSinceLastCue || !utteranceSnapshot) {
+                        logToFile(
+                          `Blocked record_student_onboarding_answer (NO_STUDENT_RESPONSE_YET, attemptedFields=[${Object.keys(payload).join(",")}])`
+                        );
                         result = {
                           success: false,
-                          error: "DISALLOWED_TRACK_FOR_AGE",
-                          message: trackRejectionMessage,
+                          error: "NO_STUDENT_RESPONSE_YET",
+                          message:
+                            "BLOCKED BY STRICT PERSONAL INFORMATION POLICY: The student has NOT answered yet. NEVER propose, assume, estimate, infer, or invent personal information (such as age, country, name, occupation, or nationality). Leave the field empty, ask the student clearly once, and WAIT for their actual response.",
+                        };
+                      } else if (
+                        payload.age !== undefined &&
+                        extractExplicitAgeFromUtterance(utteranceSnapshot) !== payload.age
+                      ) {
+                        logToFile(
+                          `Blocked record_student_onboarding_answer (UNGROUNDED_AGE: model=${payload.age}, studentStated=${extractExplicitAgeFromUtterance(utteranceSnapshot) ?? "none"})`
+                        );
+                        result = {
+                          success: false,
+                          error: "UNGROUNDED_PERSONAL_INFO",
+                          message:
+                            "BLOCKED BY STRICT PERSONAL INFORMATION POLICY: The student's actual response did not clearly state that age. NEVER guess, assume, estimate, or propose an age. Leave the age field empty and politely ask the student again for their age.",
+                        };
+                      } else if (!isCountryGrounded) {
+                        logToFile(
+                          `Blocked record_student_onboarding_answer (UNGROUNDED_COUNTRY: attempted=${payload.countryOfResidence})`
+                        );
+                        result = {
+                          success: false,
+                          error: "UNGROUNDED_COUNTRY",
+                          message:
+                            "BLOCKED BY STRICT PERSONAL INFORMATION POLICY: Never assume or assign a country of residence. Leave the country field empty and ask the student directly: «¿En qué país vives actualmente? Puedes seleccionarlo de la lista o decírmelo directamente.»",
+                        };
+                      } else if (
+                        payload.weeklyHours !== undefined &&
+                        extractExplicitWeeklyHoursFromUtterance(utteranceSnapshot) === null
+                      ) {
+                        logToFile(
+                          `Blocked record_student_onboarding_answer (UNGROUNDED_WEEKLY_HOURS: model=${payload.weeklyHours})`
+                        );
+                        result = {
+                          success: false,
+                          error: "UNGROUNDED_WEEKLY_HOURS",
+                          message:
+                            "BLOCKED BY STRICT PERSONAL INFORMATION POLICY: The student's actual response did not clearly state a number of weekly hours. Leave the field empty and politely ask again without guessing.",
                         };
                       } else {
-                        safeSend(clientWs, {
-                          voiceAssistantAction: {
-                            type: "propose_welcome_questionnaire_answer",
-                            payload,
-                          },
-                        });
-
-                        let nextStepGuidance =
-                          "Answer selected and recorded! Warmly confirm the student's choice aloud in Voyager's voice, then move directly to the next unanswered questionnaire step.";
-                        if (payload.approveAll) {
-                          nextStepGuidance =
-                            "User explicitly approved saving all Welcome Questionnaire answers to their Datos profile. Warmly confirm their profile is ready aloud in 1 short sentence.";
-                        } else if (payload.age !== undefined) {
-                          nextStepGuidance =
-                            `Age (${payload.age}) proposed — NOT confirmed yet! You MUST repeat the exact age (${payload.age}) aloud clearly to verify before moving on (e.g. "¿Escuché bien, ${payload.age} años? ¿Es correcto?"). Do NOT ask about profile or school level yet. Wait for the user's explicit confirmation; once they say yes, call propose_welcome_questionnaire_answer({ approvePending: true }).`;
+                        if (matchedCountryInUtterance && payload.countryOfResidence !== undefined) {
+                          payload.countryOfResidence = matchedCountryInUtterance;
+                        }
+                        let justConfirmedAge: number | null = null;
+                        let justConfirmedSchedule = false;
+                        if (payload.weeklyHours !== undefined) {
+                          confirmedOnboardingWeeklyHours = payload.weeklyHours;
+                        }
+                        if (payload.age !== undefined) {
+                          studentProvidedOnboardingAgeDraft = payload.age;
+                          delete payload.confirmDraft;
                         } else if (payload.scheduleDays) {
-                          const totalMinutes = (payload.scheduleDays as Array<{ enabled?: boolean; startTime: string; endTime: string }>)
-                            .filter((d) => d.enabled !== false)
-                            .reduce((sum, d) => {
-                              const [sh, sm] = String(d.startTime || "18:00").split(":").map(Number);
-                              const [eh, em] = String(d.endTime || "19:00").split(":").map(Number);
-                              const mins = (eh * 60 + em) - (sh * 60 + sm);
-                              return sum + (Number.isFinite(mins) && mins > 0 ? mins : 0);
-                            }, 0);
-                          const hrs = Math.floor(totalMinutes / 60);
-                          const rem = totalMinutes % 60;
-                          const totalText =
-                            hrs === 0
-                              ? `${rem} minutos`
-                              : rem === 0
-                                ? hrs === 1
-                                  ? "1 hora"
-                                  : `${hrs} horas`
-                                : `${hrs} h ${rem} min`;
-                          const availCompare =
-                            confirmedOnboardingWeeklyHours !== null
-                              ? ` Compare against their stated weekly availability (${confirmedOnboardingWeeklyHours} hours/week).`
-                              : "";
-                          nextStepGuidance =
-                            `Weekly schedule proposed on screen — NOT saved yet! Read back their clear weekly schedule and total weekly hours (${totalText} por semana).${availCompare} Prompt them to confirm it matches their availability before saving, and end by reminding them they can change it later. Once they confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true }).`;
-                        } else if (payload.approvePending === true && Object.keys(payload).length === 1) {
-                          if (justConfirmedAge !== null && justConfirmedAge <= 12) {
-                            nextStepGuidance =
-                              `Age (${justConfirmedAge}) confirmed! MANDATORY RULE FOR AGE <= 12: Student (ESTUDIO) is AUTOMATICALLY assigned and profile selection is SKIPPED. NEVER mention Teacher, Professional, Traveler, or Universidad. Confirm their age (${justConfirmedAge} años) aloud warmly in 2–4 words and wait — the session is immediately advancing to «¿En qué nivel estás?» (Primaria o Secundaria ONLY).`;
-                          } else if (justConfirmedAge !== null && justConfirmedAge >= 13 && justConfirmedAge <= 17) {
-                            nextStepGuidance =
-                              `Age (${justConfirmedAge}) confirmed! MANDATORY RULE FOR AGES 13–17: ONLY Estudiante and Viajero are allowed — NEVER mention Docente or Profesional. Confirm their age (${justConfirmedAge} años) aloud warmly in 2–4 words and wait — the session is immediately advancing to the profile step.`;
-                          } else if (justConfirmedAge !== null && justConfirmedAge >= 18) {
-                            nextStepGuidance =
-                              `Age (${justConfirmedAge}) confirmed! Confirm their age (${justConfirmedAge} años) aloud warmly in 2–4 words and wait — the session is immediately advancing to the 4-option profile step (Estudiante, Profesional, Viajero, Docente).`;
-                          } else if (justConfirmedSchedule) {
-                            nextStepGuidance =
-                              "Weekly schedule confirmed and saved! First confirm their saved schedule aloud warmly and remind them briefly they can change it later. If the user is a Teacher (DOCENTES), skip English Level and invite them to review and confirm their profile summary ('Ok, guarda mis datos'). Otherwise, immediately ask ONLY: «¿Cómo dominas el inglés?» with ONLY these exact 4 options (NO A1–C2, NO 'No estoy seguro', NO explanations): 1) Estoy comenzando, 2) Frases y palabras, 3) Conversaciones cotidianas, 4) Puedo tener conversaciones.";
-                          } else {
-                            nextStepGuidance =
-                              "Pending answer confirmed! Say ONLY a very short 2–3 word confirmation aloud (e.g. '¡Perfecto, anotado!') and wait — the session is immediately advancing and will cue you for the next step right away. Do NOT ask open-ended tutoring questions.";
-                          }
-                        } else if (payload.track === "ESTUDIO") {
-                          const schoolLevelOpts = allowUniversityForAge
-                            ? "1) Primaria, 2) Secundaria, 3) Universidad"
-                            : "1) Primaria, 2) Secundaria (NEVER mention Universidad)";
-                          nextStepGuidance =
-                            `Track ESTUDIO (Estudiante) selected! First confirm their choice aloud in Voyager's voice (e.g. '¡Perfecto, elegiste Estudiante!'), then immediately ask ONLY: «¿En qué nivel estás?» with ONLY these options: ${schoolLevelOpts}.`;
-                        } else if (payload.schoolLevel) {
-                          const schoolLabelMap: Record<string, string> = {
-                            ELEMENTARY_SCHOOL: "Primaria",
-                            HIGH_SCHOOL: "Secundaria",
-                            COLLEGE_UNIVERSITY: "Universidad",
-                          };
-                          const pickedSchool = schoolLabelMap[String(payload.schoolLevel)] || String(payload.schoolLevel);
-                          nextStepGuidance =
-                            `School level (${pickedSchool}) selected! First warmly confirm their choice ("${pickedSchool}") aloud in Voyager's voice, then immediately ask ONLY the next step (Academic Goal) and briefly describe the 4 options aloud: 1) Mejores calificaciones, 2) Estudiar en el Extranjero, 3) Mejorar Conversación, 4) Cultura general.`;
-                        } else if (payload.track === "VIAJANTE") {
-                          nextStepGuidance =
-                            "Track VIAJANTE (Viajero) selected! First warmly confirm their choice ('Viajero') aloud in Voyager's voice, then immediately ask ONLY the next step (Travel Focus) and briefly describe the 3 options aloud: 1) Explorar, 2) Amistad, 3) Cultura.";
-                        } else if (payload.academicGoal || payload.travelerGoal || payload.profInterest || payload.teacherModality) {
-                          nextStepGuidance =
-                            "Goal/context selected! First warmly confirm their chosen goal aloud in Voyager's voice, then immediately ask ONLY the next step (Personal Interests): invite them to pick up to 4 general interests from the 6 age-appropriate suggestions shown on screen (or tell you their own). Do NOT ask follow-up sub-questions during onboarding. As soon as they answer, call propose_welcome_questionnaire_answer({ personalInterests: [...], approvePending: true }).";
-                        } else if (payload.personalInterests) {
-                          nextStepGuidance =
-                            `Personal interests (${(payload.personalInterests as string[]).join(", ")}) recorded! First warmly confirm their chosen interests aloud in Voyager's voice, then ask ONLY this exact simple question (Step 7 Availability — do NOT ask for days or times in this step): «¿Cuántas horas a la semana tienes disponibles para estudiar inglés?» Expect a simple number; as soon as they answer, call propose_welcome_questionnaire_answer({ weeklyHours: <number>, approvePending: true }).`;
-                        } else if (payload.weeklyHours !== undefined) {
-                          nextStepGuidance =
-                            `Weekly availability (${payload.weeklyHours} ${payload.weeklyHours === 1 ? "hora" : "horas"} a la semana) recorded! First confirm this exact total aloud in Voyager's voice and tell them they can change it later. Then ask ONLY this single question (Step 8 Weekly Schedule): «¿Qué días y en qué horarios podrías estudiar?» Allow different times per day and multiple blocks per day; offer child-friendly follow-ups if they are unsure; then call propose_welcome_questionnaire_answer({ scheduleDays: [...] }) WITHOUT approvePending first so we show the schedule and total weekly hours for confirmation.`;
-                        } else if (payload.track === "PROFESSIONAL") {
-                          nextStepGuidance =
-                            "Track PROFESSIONAL (Profesional) selected! First warmly confirm their choice ('Profesional') aloud in Voyager's voice, then immediately ask ONLY the next step (Professional Goal) and briefly describe the 3 options aloud: 1) Conseguir empleo, 2) Comunicarme mejor en mi trabajo, 3) Crecer profesionalmente.";
-                        } else if (payload.profSubGoal) {
-                          nextStepGuidance =
-                            "Professional goal selected! First warmly confirm their chosen goal aloud in Voyager's voice, then immediately ask ONLY the next step (Area of Interest) and briefly describe the 4 options aloud: 1) Emprendedor, 2) Gerencia, 3) Mercadeo, 4) Ventas.";
-                        } else if (payload.track === "DOCENTES") {
-                          nextStepGuidance =
-                            "Track DOCENTES (Docente) selected! First warmly confirm their choice ('Docente') aloud in Voyager's voice, then immediately ask ONLY the next step (Teacher Organization) and briefly describe the 4 options aloud: 1) Independiente, 2) Academia, 3) Escuela, 4) Empresa.";
-                        } else if (payload.teacherOrg) {
-                          nextStepGuidance =
-                            "Teacher organization selected! First warmly confirm their chosen organization aloud in Voyager's voice, then immediately ask ONLY the next step (Teaching Modality) and briefly describe the 3 options aloud: 1) Personalmente (presencial), 2) En línea, 3) Híbrido (presencial y en línea).";
-                        } else if (payload.englishLevel) {
-                          nextStepGuidance =
-                            "Preliminary English level selected! First warmly confirm their chosen English level aloud in Voyager's voice. ALL profile questions are now complete — briefly invite the user to review their profile summary on screen and click 'Ok, guarda mis datos' (or edit any field).";
+                          studentProvidedScheduleDraft = payload.scheduleDays;
+                          delete payload.confirmDraft;
+                        } else if (
+                          payload.confirmDraft === true &&
+                          Object.keys(payload).length === 1 &&
+                          studentProvidedOnboardingAgeDraft !== null
+                        ) {
+                          justConfirmedAge = studentProvidedOnboardingAgeDraft;
+                          confirmedOnboardingAge = studentProvidedOnboardingAgeDraft;
+                          sessionClientAgeHint = studentProvidedOnboardingAgeDraft;
+                          studentProvidedOnboardingAgeDraft = null;
+                        } else if (
+                          payload.confirmDraft === true &&
+                          Object.keys(payload).length === 1 &&
+                          studentProvidedScheduleDraft !== null
+                        ) {
+                          justConfirmedSchedule = true;
+                          studentProvidedScheduleDraft = null;
                         }
 
-                        result = {
-                          success: true,
-                          selected: payload,
-                          message: nextStepGuidance,
-                        };
+                        const effectiveOnboardingAge = confirmedOnboardingAge ?? sessionClientAgeHint;
+                        const allowUniversityForAge = effectiveOnboardingAge === null || effectiveOnboardingAge >= 16;
+                        let trackRejectedForAge = false;
+                        let trackRejectionMessage = "";
+                        if (payload.track !== undefined && effectiveOnboardingAge !== null) {
+                          if (effectiveOnboardingAge <= 12) {
+                            delete payload.track;
+                            trackRejectedForAge = true;
+                            trackRejectionMessage =
+                              "Age is 12 or younger: Student (ESTUDIO) is AUTOMATICALLY assigned and the profile-selection step is SKIPPED. NEVER ask whether they are a student, teacher, professional, or traveler. Immediately ask ONLY: «¿En qué nivel estás?» (Primaria o Secundaria — NEVER mention Universidad).";
+                          } else if (
+                            effectiveOnboardingAge >= 13 &&
+                            effectiveOnboardingAge <= 17 &&
+                            payload.track !== "ESTUDIO" &&
+                            payload.track !== "VIAJANTE"
+                          ) {
+                            delete payload.track;
+                            trackRejectedForAge = true;
+                            trackRejectionMessage =
+                              "REJECTED BY APPLICATION LOGIC: For ages 13–17, ONLY Estudiante (ESTUDIO) and Viajero (VIAJANTE) are allowed. Ask the user to choose ONLY between Estudiante and Viajero.";
+                          }
+                        }
+                        if (payload.schoolLevel === "COLLEGE_UNIVERSITY" && !allowUniversityForAge) {
+                          delete payload.schoolLevel;
+                          trackRejectedForAge = true;
+                          trackRejectionMessage =
+                            "REJECTED BY APPLICATION LOGIC: For ages 15 and younger, ONLY Primaria (ELEMENTARY_SCHOOL) and Secundaria (HIGH_SCHOOL) are available — NEVER mention Universidad. Ask ONLY: «¿En qué nivel estás?» (Primaria o Secundaria).";
+                        }
+
+                        logToFile(
+                          `Tool call record_student_onboarding_answer executed (fields=[${Object.keys(payload).join(",")}]${trackRejectedForAge ? ", trackRejectedByAgeRule=true" : ""})`
+                        );
+
+                        if (trackRejectedForAge && Object.keys(payload).filter((k) => k !== "confirmDraft").length === 0) {
+                          result = {
+                            success: false,
+                            error: "DISALLOWED_TRACK_FOR_AGE",
+                            message: trackRejectionMessage,
+                          };
+                        } else {
+                          latestStudentOnboardingUtterance = "";
+                          hasStudentUtteranceSinceLastCue = false;
+
+                          safeSend(clientWs, {
+                            voiceAssistantAction: {
+                              type: "record_student_onboarding_answer",
+                              payload: {
+                                ...payload,
+                                studentVerifiedUtterance: utteranceSnapshot.slice(0, 160),
+                              },
+                            },
+                          });
+
+                          const firstNameOnly = (sessionUserName || "").trim().split(/\s+/)[0] || "";
+                          const nameComma = firstNameOnly ? `, ${firstNameOnly}` : "";
+
+                          let nextStepGuidance =
+                            "Answer registered! Confirm briefly and naturally in Voyager's voice without exaggerated praise, then wait for the synchronized next stage.";
+                          if (payload.approveAll) {
+                            nextStepGuidance =
+                              "Student confirmed 'Guardar mis datos'. Warmly confirm in ONE short sentence that their profile and personalized calendar are ready.";
+                          } else if (payload.age !== undefined) {
+                            nextStepGuidance =
+                              `Student's stated age (${payload.age}) is now shown in the age box — NOT confirmed yet! Say naturally: «${payload.age} años. ¿Es esta tu edad?» They can press "Sí, esa es mi edad." or say yes; once they confirm yes aloud, call record_student_onboarding_answer({ confirmDraft: true }).`;
+                          } else if (payload.countryOfResidence !== undefined) {
+                            if (effectiveOnboardingAge !== null && effectiveOnboardingAge <= 12) {
+                              nextStepGuidance =
+                                `Country of residence (${payload.countryOfResidence}) recorded! Do NOT assume a timezone. Confirm "${payload.countryOfResidence}" briefly and proceed directly to Stage 4: ask «¿En qué nivel estás? Puede ser Primaria o Secundaria.» (NEVER mention Universidad or profile selection).`;
+                            } else if (effectiveOnboardingAge !== null && effectiveOnboardingAge >= 13 && effectiveOnboardingAge <= 17) {
+                              nextStepGuidance =
+                                `Country of residence (${payload.countryOfResidence}) recorded! Do NOT assume a timezone. Confirm "${payload.countryOfResidence}" briefly and proceed to the profile step: ask whether they identify with Estudiante or Viajero (ONLY those 2 options).`;
+                            } else {
+                              nextStepGuidance =
+                                `Country of residence (${payload.countryOfResidence}) recorded! Do NOT assume a timezone. Confirm "${payload.countryOfResidence}" briefly and proceed to the profile step shown on screen.`;
+                            }
+                          } else if (payload.scheduleDays) {
+                            const flexLine = buildAvailabilityFlexibilityMessage(confirmedOnboardingWeeklyHours, "ES");
+                            nextStepGuidance =
+                              `Student's weekly availability populated on screen — NOT confirmed yet! Weekly availability and weekly study goals are TWO INDEPENDENT VALUES: greater availability is an advantage, NEVER an inconsistency. NEVER pressure them to reduce availability and omit unnecessary warnings or reminders. Say warmly: «${flexLine}» and invite them to confirm with "Confirmar horario" or by saying yes. Once they confirm yes aloud, call record_student_onboarding_answer({ confirmDraft: true }).`;
+                          } else if (payload.confirmDraft === true && Object.keys(payload).length === 1) {
+                            if (justConfirmedAge !== null) {
+                              nextStepGuidance =
+                                `Age (${justConfirmedAge}) confirmed! The interface is now on Stage 3 (Country of Residence). Confirm "${justConfirmedAge} años" briefly and ask ONLY: «¿En qué país vives actualmente? Puedes seleccionarlo de la lista o decírmelo directamente.» Never assume a country or timezone.`;
+                            } else if (justConfirmedSchedule) {
+                              nextStepGuidance =
+                                "Weekly availability confirmed! If the user is a Teacher (DOCENTES), skip English level and move to Stage 10 Teacher Referral: «¿Algún profesor o profesora te recomendó usar Voyager?» Otherwise move to Stage 9 English Proficiency and ask ONLY: «¿Cómo dominas el inglés? Puedes elegir una opción de la pantalla o decírmelo directamente.» Do NOT read all 4 options aloud unless the student asks for help.";
+                            } else {
+                              nextStepGuidance =
+                                "Answer confirmed! Say a brief 2–3 word confirmation and follow the synchronized next stage on screen.";
+                            }
+                          } else if (payload.track === "ESTUDIO") {
+                            nextStepGuidance = allowUniversityForAge
+                              ? "Track Estudiante recorded! Confirm briefly and ask: «¿En qué nivel estás? Puede ser Primaria, Secundaria o Universidad.»"
+                              : "Track Estudiante recorded! Confirm briefly and ask: «¿En qué nivel estás? Puede ser Primaria o Secundaria.» (NEVER mention Universidad).";
+                          } else if (payload.schoolLevel) {
+                            const schoolLabelMap: Record<string, string> = {
+                              ELEMENTARY_SCHOOL: "Primaria",
+                              HIGH_SCHOOL: "Secundaria",
+                              COLLEGE_UNIVERSITY: "Universidad",
+                            };
+                            const pickedSchool = schoolLabelMap[String(payload.schoolLevel)] || String(payload.schoolLevel);
+                            nextStepGuidance =
+                              `School level (${pickedSchool}) recorded! Confirm briefly and ask naturally: «¿Por qué quieres estudiar inglés? Puedes elegir una opción de la pantalla o decírmelo.» Do NOT suggest options not on screen.`;
+                          } else if (payload.track === "VIAJANTE") {
+                            nextStepGuidance =
+                              "Track Viajero recorded! Confirm briefly and ask naturally: «¿Cuál es tu enfoque principal al viajar? Puedes elegir una opción de la pantalla o decírmelo.»";
+                          } else if (payload.academicGoal || payload.travelerGoal || payload.profInterest || payload.teacherModality) {
+                            nextStepGuidance =
+                              `Goal recorded! Say naturally (no exaggerated praise, NEVER mention options not displayed on screen): «Muy bien${nameComma}. ¿Qué cosas te gustan? Puedes elegir hasta cuatro opciones de la pantalla o contarme tus propios intereses.» Wait patiently until they answer.`;
+                          } else if (payload.personalInterests) {
+                            nextStepGuidance =
+                              `Personal interests (${(payload.personalInterests as string[]).join(", ")}) recorded! Confirm briefly and ask simply (weekly study goal): «¿Cuántas horas a la semana quieres estudiar inglés?» Wait for a number without guessing.`;
+                          } else if (payload.weeklyHours !== undefined) {
+                            nextStepGuidance =
+                              `Weekly study goal (${payload.weeklyHours} ${payload.weeklyHours === 1 ? "hora" : "horas"} a la semana) recorded! Confirm briefly without extra warnings, then ask: «¿Qué días y en qué horarios tienes disponibilidad para estudiar?» Clarify ambiguous time ranges before calling scheduleDays.`;
+                          } else if (payload.track === "PROFESSIONAL") {
+                            nextStepGuidance =
+                              "Track Profesional recorded! Confirm briefly and ask naturally: «¿Cuál es tu meta profesional principal? Puedes elegir una opción de la pantalla o decírmelo.»";
+                          } else if (payload.profSubGoal) {
+                            nextStepGuidance =
+                              "Professional goal recorded! Confirm briefly and ask naturally: «¿Cuál es tu área de interés profesional? Puedes elegir una opción de la pantalla o decírmelo.»";
+                          } else if (payload.track === "DOCENTES") {
+                            nextStepGuidance =
+                              "Track Docente recorded! Confirm briefly and ask naturally: «¿A qué tipo de organización perteneces? Puedes elegir una opción de la pantalla o decírmelo.»";
+                          } else if (payload.teacherOrg) {
+                            nextStepGuidance =
+                              "Teacher organization recorded! Confirm briefly and ask naturally: «¿Cómo das tus clases? Puedes elegir una opción de la pantalla o decírmelo.»";
+                          } else if (payload.englishLevel) {
+                            nextStepGuidance =
+                              "English proficiency recorded! Confirm briefly, then move to Stage 10 Teacher Referral (DO NOT mention final review or 'Guardar mis datos' yet!): ask «¿Algún profesor o profesora te recomendó usar Voyager?»";
+                          } else if (payload.referredByTeacher === false) {
+                            nextStepGuidance =
+                              `No referring teacher recorded! We have now reached Stage 11 (Final Review). Say warmly: «Muy bien${nameComma}. Revisa tus datos. Si quieres cambiar alguno, pulsa el lapicito correspondiente. Si todo está correcto, pulsa ‘Guardar mis datos’.»`;
+                          } else if (payload.referredByTeacher === true && payload.referringTeacherName) {
+                            nextStepGuidance =
+                              `Referring teacher name ("${payload.referringTeacherName}") entered on screen for verification. Let the student confirm the referral card on screen so we can proceed to the final review.`;
+                          } else if (payload.referredByTeacher === true) {
+                            nextStepGuidance =
+                              "The student said a teacher recommended Voyager! Ask warmly for the teacher's name and wait for their answer.";
+                          }
+
+                          result = {
+                            success: true,
+                            selected: payload,
+                            message: nextStepGuidance,
+                          };
+                        }
                       }
                     } else if (call.name === "create_custom_lesson") {
                       const args = (call.args as any) || {};
@@ -2299,7 +2442,7 @@ async function startServer() {
             const flooredAge = Math.floor(cu.clientAgeHint);
             sessionClientAgeHint = flooredAge;
             confirmedOnboardingAge = flooredAge;
-            pendingProposedOnboardingAge = null;
+            studentProvidedOnboardingAgeDraft = null;
           }
           if (typeof cu.userGoal === "string") {
             sessionUserGoal = cu.userGoal.replace(/[\r\n\0]/g, " ").trim().slice(0, 160);
@@ -2342,8 +2485,12 @@ async function startServer() {
                 : sessionLessonInstructions;
           }
           if (typeof cu.customContextSummary === "string") {
-            sessionCustomContextSummary =
-              cu.customContextSummary.replace(/[\r\n\0]/g, " ").trim().slice(0, 800) || null;
+            const nextSummary = cu.customContextSummary.replace(/[\r\n\0]/g, " ").trim().slice(0, 800) || null;
+            if (nextSummary !== sessionCustomContextSummary) {
+              latestStudentOnboardingUtterance = "";
+              hasStudentUtteranceSinceLastCue = false;
+            }
+            sessionCustomContextSummary = nextSummary;
           }
           const isOnboardingContextActive =
             isCleanProfileDemo ||
@@ -2486,6 +2633,17 @@ async function startServer() {
               return;
             }
             const cleanText = payload.text.slice(0, 24_000);
+            const isSystemCueText = /^\[(?:SYSTEM|INSTRUCCIÓN|INSTRUCCION|CONSTITUTIONAL)/i.test(cleanText.trim());
+            if (isSystemCueText) {
+              latestStudentOnboardingUtterance = "";
+              hasStudentUtteranceSinceLastCue = false;
+            } else if (cleanText.trim()) {
+              latestStudentOnboardingUtterance = `${latestStudentOnboardingUtterance} ${cleanText.trim()}`
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(-500);
+              hasStudentUtteranceSinceLastCue = true;
+            }
             if (isServerNonBillablePrompt(cleanText)) {
               flushSessionUsage(false);
               sessionIsNonBillable = true;

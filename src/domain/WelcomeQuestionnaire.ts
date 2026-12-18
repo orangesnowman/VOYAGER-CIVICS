@@ -23,6 +23,7 @@ export type WelcomeTrackId = 'ESTUDIO' | 'PROFESSIONAL' | 'VIAJANTE' | 'DOCENTES
 export type WelcomeQuestionnaireStep =
   | 'name'
   | 'age'
+  | 'country_of_residence'
   | 'track'
   | 'student_school_level'
   | 'student_goal'
@@ -35,8 +36,25 @@ export type WelcomeQuestionnaireStep =
   | 'student_weekly_time'
   | 'student_schedule'
   | 'english_level'
+  | 'teacher_referral'
   | 'review_approval'
   | 'completed';
+
+export type TeacherReferralStatus =
+  | 'NONE'
+  | 'PENDING_VERIFICATION'
+  | 'PENDING_AUTHORIZATION'
+  | 'PENDING_PARENTAL_CONSENT'
+  | 'ASSOCIATED';
+
+export interface TeacherReferralAnswerValue {
+  referredByTeacher: boolean;
+  referringTeacherName: string;
+  referringTeacherId?: string | null;
+  referringTeacherRegistered?: boolean | null;
+  referralAuthorizationGranted?: boolean;
+  referralStatus?: TeacherReferralStatus;
+}
 
 export interface QuestionnaireOption {
   id: string;
@@ -52,6 +70,8 @@ export interface WelcomeQuestionnaireAnswers {
   nameConfirmedByTyping: boolean;
   age: number | null;
   ageApproved: boolean;
+  countryOfResidence: string | null;
+  countryApproved: boolean;
   track: WelcomeTrackId | null;
   schoolLevel: string | null;
   academicGoal: string | null;
@@ -64,6 +84,14 @@ export interface WelcomeQuestionnaireAnswers {
   teacherOrg: string | null;
   teacherModality: string | null;
   englishLevel: string | null;
+  referredByTeacher: boolean | null;
+  referringTeacherName: string;
+  referringTeacherId: string | null;
+  referringTeacherRegistered: boolean | null;
+  referralAuthorizationGranted: boolean;
+  referralStatus: TeacherReferralStatus;
+  invitedByTeacherName?: string | null;
+  invitedByTeacherId?: string | null;
 }
 
 export interface WelcomeQuestionnaireScheduleDayInput {
@@ -73,8 +101,9 @@ export interface WelcomeQuestionnaireScheduleDayInput {
   endTime?: string;
 }
 
-export interface WelcomeQuestionnaireProposal {
+export interface StudentOnboardingAnswerInput {
   age?: number;
+  countryOfResidence?: string;
   track?: WelcomeTrackId;
   schoolLevel?: string;
   academicGoal?: string;
@@ -87,7 +116,10 @@ export interface WelcomeQuestionnaireProposal {
   teacherOrg?: string;
   teacherModality?: string;
   englishLevel?: string;
-  approvePending?: boolean;
+  referredByTeacher?: boolean;
+  referringTeacherName?: string;
+  referralAuthorizationGranted?: boolean;
+  confirmDraft?: boolean;
   approveAll?: boolean;
 }
 
@@ -95,12 +127,10 @@ export interface WelcomeQuestionnaireState {
   active: boolean;
   step: WelcomeQuestionnaireStep;
   answers: WelcomeQuestionnaireAnswers;
-  /** Answer proposed by Voyager (from voice/chat) awaiting explicit user approval */
-  pendingProposal: {
+  /** Value explicitly provided by the student (via voice/text) populating the active field until confirmed via the existing confirmation button or verbal confirmation */
+  studentProvidedDraft: {
     step: WelcomeQuestionnaireStep;
-    value: string | number | string[] | StudentScheduleWindow[];
-    labelES: string;
-    labelEN: string;
+    value: string | number | string[] | StudentScheduleWindow[] | TeacherReferralAnswerValue;
   } | null;
   /** True when user explicitly declined saving at the review step (keeps profile untouched) */
   reviewRejected?: boolean;
@@ -236,8 +266,8 @@ export function parseWeeklyHoursValue(raw: string | number | null | undefined): 
   if (trimmed === 'HOURS_6') return 6;
   if (trimmed === 'HOURS_10') return 10;
 
-  // Support ranges such as "3-5", "3–5", "3 a 5 horas", "entre 4 y 6", "3 to 5"
-  const rangeMatch = trimmed.match(/\b(\d{1,2})\s*(?:-|–|—|A|TO|Y)\s*(\d{1,2})\b/);
+  // Support ranges such as "3-5", "3–5", "3 a 5 horas", "entre 4 y 6", "3 to 5", "between 3 and 5"
+  const rangeMatch = trimmed.match(/\b(\d{1,2})\s*(?:-|–|—|A|TO|Y|AND)\s*(\d{1,2})\b/);
   if (rangeMatch) {
     const first = Number(rangeMatch[1]);
     const second = Number(rangeMatch[2]);
@@ -609,6 +639,138 @@ export const TEACHER_MODALITY_OPTIONS: readonly QuestionnaireOption[] = [
   { id: 'HIBRIDO', labelES: 'Sistema híbrido', labelEN: 'Hybrid System' },
 ];
 
+export const COUNTRY_OF_RESIDENCE_OPTIONS: readonly QuestionnaireOption[] = [
+  { id: 'Argentina', labelES: 'Argentina', labelEN: 'Argentina' },
+  { id: 'Bolivia', labelES: 'Bolivia', labelEN: 'Bolivia' },
+  { id: 'Brasil', labelES: 'Brasil', labelEN: 'Brazil' },
+  { id: 'Canadá', labelES: 'Canadá', labelEN: 'Canada' },
+  { id: 'Chile', labelES: 'Chile', labelEN: 'Chile' },
+  { id: 'Colombia', labelES: 'Colombia', labelEN: 'Colombia' },
+  { id: 'Costa Rica', labelES: 'Costa Rica', labelEN: 'Costa Rica' },
+  { id: 'Cuba', labelES: 'Cuba', labelEN: 'Cuba' },
+  { id: 'Ecuador', labelES: 'Ecuador', labelEN: 'Ecuador' },
+  { id: 'El Salvador', labelES: 'El Salvador', labelEN: 'El Salvador' },
+  { id: 'España', labelES: 'España', labelEN: 'Spain' },
+  { id: 'Estados Unidos', labelES: 'Estados Unidos', labelEN: 'United States' },
+  { id: 'Guatemala', labelES: 'Guatemala', labelEN: 'Guatemala' },
+  { id: 'Honduras', labelES: 'Honduras', labelEN: 'Honduras' },
+  { id: 'México', labelES: 'México', labelEN: 'Mexico' },
+  { id: 'Nicaragua', labelES: 'Nicaragua', labelEN: 'Nicaragua' },
+  { id: 'Panamá', labelES: 'Panamá', labelEN: 'Panama' },
+  { id: 'Paraguay', labelES: 'Paraguay', labelEN: 'Paraguay' },
+  { id: 'Perú', labelES: 'Perú', labelEN: 'Peru' },
+  { id: 'Puerto Rico', labelES: 'Puerto Rico', labelEN: 'Puerto Rico' },
+  { id: 'República Dominicana', labelES: 'República Dominicana', labelEN: 'Dominican Republic' },
+  { id: 'Uruguay', labelES: 'Uruguay', labelEN: 'Uruguay' },
+  { id: 'Venezuela', labelES: 'Venezuela', labelEN: 'Venezuela' },
+  { id: 'Alemania', labelES: 'Alemania', labelEN: 'Germany' },
+  { id: 'Australia', labelES: 'Australia', labelEN: 'Australia' },
+  { id: 'Francia', labelES: 'Francia', labelEN: 'France' },
+  { id: 'Italia', labelES: 'Italia', labelEN: 'Italy' },
+  { id: 'Japón', labelES: 'Japón', labelEN: 'Japan' },
+  { id: 'Portugal', labelES: 'Portugal', labelEN: 'Portugal' },
+  { id: 'Reino Unido', labelES: 'Reino Unido', labelEN: 'United Kingdom' },
+  { id: 'Otro país', labelES: 'Otro país', labelEN: 'Other country' },
+];
+
+const COUNTRY_RESIDENCE_ALIASES: Record<string, string> = {
+  usa: 'Estados Unidos',
+  'u.s.a.': 'Estados Unidos',
+  'u.s.': 'Estados Unidos',
+  us: 'Estados Unidos',
+  eeuu: 'Estados Unidos',
+  'ee.uu.': 'Estados Unidos',
+  'estados unidos': 'Estados Unidos',
+  'united states': 'Estados Unidos',
+  'united states of america': 'Estados Unidos',
+  mexico: 'México',
+  colombia: 'Colombia',
+  argentina: 'Argentina',
+  peru: 'Perú',
+  chile: 'Chile',
+  ecuador: 'Ecuador',
+  venezuela: 'Venezuela',
+  bolivia: 'Bolivia',
+  paraguay: 'Paraguay',
+  uruguay: 'Uruguay',
+  brasil: 'Brasil',
+  brazil: 'Brasil',
+  espana: 'España',
+  spain: 'España',
+  canada: 'Canadá',
+  guatemala: 'Guatemala',
+  honduras: 'Honduras',
+  nicaragua: 'Nicaragua',
+  'el salvador': 'El Salvador',
+  'costa rica': 'Costa Rica',
+  panama: 'Panamá',
+  cuba: 'Cuba',
+  'puerto rico': 'Puerto Rico',
+  'republica dominicana': 'República Dominicana',
+  'dominican republic': 'República Dominicana',
+  alemania: 'Alemania',
+  germany: 'Alemania',
+  francia: 'Francia',
+  france: 'Francia',
+  italia: 'Italia',
+  italy: 'Italia',
+  portugal: 'Portugal',
+  'reino unido': 'Reino Unido',
+  'united kingdom': 'Reino Unido',
+  uk: 'Reino Unido',
+  inglaterra: 'Reino Unido',
+  england: 'Reino Unido',
+  australia: 'Australia',
+  japon: 'Japón',
+  japan: 'Japón',
+};
+
+/**
+ * Matches a country of residence explicitly spoken or typed by the student.
+ * NEVER assumes a default country and NEVER infers a timezone.
+ */
+export function matchCountryOfResidenceFromText(rawText: string): string | null {
+  const normalized = (rawText || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9.\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return null;
+
+  if (COUNTRY_RESIDENCE_ALIASES[normalized]) {
+    return COUNTRY_RESIDENCE_ALIASES[normalized];
+  }
+
+  for (const opt of COUNTRY_OF_RESIDENCE_OPTIONS) {
+    if (opt.id === 'Otro país') continue;
+    const normEs = opt.labelES
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const normEn = opt.labelEN
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const reEs = new RegExp(`\\b${normEs.replace(/\s+/g, '\\s+')}\\b`, 'i');
+    const reEn = new RegExp(`\\b${normEn.replace(/\s+/g, '\\s+')}\\b`, 'i');
+    if (reEs.test(normalized) || reEn.test(normalized)) {
+      return opt.id;
+    }
+  }
+
+  for (const [alias, canonical] of Object.entries(COUNTRY_RESIDENCE_ALIASES)) {
+    if (alias.length < 3) continue;
+    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    if (new RegExp(`\\b${escaped}\\b`, 'i').test(normalized)) {
+      return canonical;
+    }
+  }
+
+  return null;
+}
+
 export const ENGLISH_LEVEL_OPTIONS: readonly QuestionnaireOption[] = [
   {
     id: 'STARTING_OUT',
@@ -627,8 +789,8 @@ export const ENGLISH_LEVEL_OPTIONS: readonly QuestionnaireOption[] = [
   },
   {
     id: 'CAN_HOLD_CONVERSATIONS',
-    labelES: 'Puedo tener conversaciones',
-    labelEN: 'Puedo tener conversaciones',
+    labelES: 'Converso con facilidad',
+    labelEN: 'Converso con facilidad',
   },
 ];
 
@@ -641,6 +803,8 @@ export function getOptionsForStep(
   age?: number | null
 ): readonly QuestionnaireOption[] {
   switch (step) {
+    case 'country_of_residence':
+      return COUNTRY_OF_RESIDENCE_OPTIONS;
     case 'track': {
       if (shouldAutoAssignStudentForAge(age)) {
         return [];
@@ -691,7 +855,7 @@ export function getOptionLabel(
     COORDINADOR_ACADEMICO: { ES: 'Coordinador Académico', EN: 'Academic Coordinator' },
     BEGINNER: { ES: 'Estoy comenzando', EN: 'Estoy comenzando' },
     INTERMEDIATE: { ES: 'Conversaciones cotidianas', EN: 'Conversaciones cotidianas' },
-    ADVANCED: { ES: 'Puedo tener conversaciones', EN: 'Puedo tener conversaciones' },
+    ADVANCED: { ES: 'Converso con facilidad', EN: 'Converso con facilidad' },
     NOT_SURE: { ES: 'Estoy comenzando', EN: 'Estoy comenzando' },
   };
   const legacy = legacyMap[id];
@@ -754,12 +918,26 @@ export function createInitialQuestionnaireState(
       ? candidateTrack
       : null;
 
+  const savedCountry =
+    typeof existingResponses.countryOfResidence === 'string' && existingResponses.countryOfResidence.trim()
+      ? existingResponses.countryOfResidence.trim()
+      : typeof profile?.country === 'string' && profile.country.trim()
+        ? profile.country.trim()
+        : null;
+
+  const existingReferral =
+    existingResponses.teacherReferral && typeof existingResponses.teacherReferral === 'object'
+      ? existingResponses.teacherReferral
+      : null;
+
   const answers: WelcomeQuestionnaireAnswers = {
     firstName,
     lastName,
     nameConfirmedByTyping: false,
     age: validAge,
     ageApproved: false,
+    countryOfResidence: savedCountry,
+    countryApproved: false,
     track: validTrack,
     schoolLevel: typeof existingResponses.schoolLevel === 'string' ? existingResponses.schoolLevel : null,
     academicGoal: typeof existingResponses.academicGoal === 'string' ? existingResponses.academicGoal : null,
@@ -782,13 +960,30 @@ export function createInitialQuestionnaireState(
     teacherModality:
       typeof existingResponses.teacherModality === 'string' ? existingResponses.teacherModality : null,
     englishLevel: typeof existingResponses.englishLevel === 'string' ? existingResponses.englishLevel : null,
+    referredByTeacher:
+      typeof existingReferral?.referredByTeacher === 'boolean' ? existingReferral.referredByTeacher : null,
+    referringTeacherName:
+      typeof existingReferral?.referringTeacherName === 'string' ? existingReferral.referringTeacherName : '',
+    referringTeacherId:
+      typeof existingReferral?.referringTeacherId === 'string' ? existingReferral.referringTeacherId : null,
+    referringTeacherRegistered:
+      typeof existingReferral?.referringTeacherRegistered === 'boolean'
+        ? existingReferral.referringTeacherRegistered
+        : null,
+    referralAuthorizationGranted: Boolean(existingReferral?.referralAuthorizationGranted),
+    referralStatus:
+      typeof existingReferral?.status === 'string'
+        ? (existingReferral.status as TeacherReferralStatus)
+        : 'NONE',
+    invitedByTeacherName: null,
+    invitedByTeacherId: null,
   };
 
   return {
     active,
     step: 'name',
     answers,
-    pendingProposal: null,
+    studentProvidedDraft: null,
     isDemoMode: false,
     demoSavedPreview: null,
   };
@@ -799,7 +994,10 @@ export function createInitialQuestionnaireState(
  * Super Administrator can experience and test every track, minor protection,
  * approval, and rejection without altering their real account profile.
  */
-export function createDemoOnboardingState(): WelcomeQuestionnaireState {
+export function createDemoOnboardingState(inviteContext?: {
+  invitedByTeacherName?: string | null;
+  invitedByTeacherId?: string | null;
+}): WelcomeQuestionnaireState {
   return {
     active: true,
     step: 'name',
@@ -809,6 +1007,8 @@ export function createDemoOnboardingState(): WelcomeQuestionnaireState {
       nameConfirmedByTyping: false,
       age: null,
       ageApproved: false,
+      countryOfResidence: null,
+      countryApproved: false,
       track: null,
       schoolLevel: null,
       academicGoal: null,
@@ -821,8 +1021,16 @@ export function createDemoOnboardingState(): WelcomeQuestionnaireState {
       teacherOrg: null,
       teacherModality: null,
       englishLevel: null,
+      referredByTeacher: null,
+      referringTeacherName: '',
+      referringTeacherId: null,
+      referringTeacherRegistered: null,
+      referralAuthorizationGranted: false,
+      referralStatus: 'NONE',
+      invitedByTeacherName: inviteContext?.invitedByTeacherName || null,
+      invitedByTeacherId: inviteContext?.invitedByTeacherId || null,
     },
-    pendingProposal: null,
+    studentProvidedDraft: null,
     reviewRejected: false,
     isDemoMode: true,
     demoSavedPreview: null,
@@ -835,6 +1043,9 @@ export function getNextQuestionnaireStep(answers: WelcomeQuestionnaireAnswers): 
   }
   if (!answers.ageApproved || answers.age === null) {
     return 'age';
+  }
+  if (!answers.countryApproved || !answers.countryOfResidence) {
+    return 'country_of_residence';
   }
   const autoStudent = shouldAutoAssignStudentForAge(answers.age);
   const effectiveTrack: WelcomeTrackId | null = autoStudent
@@ -867,12 +1078,12 @@ export function getNextQuestionnaireStep(answers: WelcomeQuestionnaireAnswers): 
   if (!answers.studentSchedule || !answers.studentSchedule.some((w) => w.enabled)) {
     return 'student_schedule';
   }
-  // Teachers do not need to be asked their English level
-  if (effectiveTrack === 'DOCENTES') {
-    return 'review_approval';
-  }
-  if (!answers.englishLevel) {
+  // Teachers do not need to be asked their English level or student teacher-referral
+  if (effectiveTrack !== 'DOCENTES' && !answers.englishLevel) {
     return 'english_level';
+  }
+  if (effectiveTrack !== 'DOCENTES' && answers.referredByTeacher === null) {
+    return 'teacher_referral';
   }
   return 'review_approval';
 }
@@ -883,22 +1094,25 @@ export function getQuestionnaireStepOrder(
 ): WelcomeQuestionnaireStep[] {
   const autoStudent = shouldAutoAssignStudentForAge(age);
   if (autoStudent) {
+    // Exactly 11 stages for Student (<=12), with final review at 11/11
     return [
       'name',
       'age',
+      'country_of_residence',
       'student_school_level',
       'student_goal',
       'personal_interests',
       'student_weekly_time',
       'student_schedule',
       'english_level',
+      'teacher_referral',
       'review_approval',
     ];
   }
 
   const effectiveTrack =
     track && isTrackAllowedForAge(track, age) ? track : null;
-  const base: WelcomeQuestionnaireStep[] = ['name', 'age', 'track'];
+  const base: WelcomeQuestionnaireStep[] = ['name', 'age', 'country_of_residence', 'track'];
   if (effectiveTrack === 'ESTUDIO') {
     base.push('student_school_level', 'student_goal');
   } else if (effectiveTrack === 'VIAJANTE') {
@@ -916,9 +1130,77 @@ export function getQuestionnaireStepOrder(
     );
     return base;
   }
-  base.push('personal_interests', 'student_weekly_time', 'student_schedule', 'english_level', 'review_approval');
+  base.push(
+    'personal_interests',
+    'student_weekly_time',
+    'student_schedule',
+    'english_level',
+    'teacher_referral',
+    'review_approval'
+  );
   return base;
 }
+
+export const OFFICIAL_WELCOME_MESSAGE_ES =
+  'Yo soy USA Voyager, tu pasaporte al inglés americano. Para comenzar, por favor, introduce tu nombre completo en las casillas de abajo. Luego, pulsa el botón “Confirmar nombre” y podremos continuar nuestra conversación.';
+
+export const OFFICIAL_WELCOME_MESSAGE_EN =
+  'I am USA Voyager, your passport to American English. To get started, please enter your full name in the boxes below. Then, press the “Confirm name” button and we can continue our conversation.';
+
+export const FRIENDLY_PAUSE_MESSAGE_ES =
+  '¿Sigues ahí? Como llevamos un ratito sin conversar, voy a ponerme en pausa. Cuando regreses, pulsa ‘Continuar conversación’ y seguimos donde nos quedamos.';
+
+export const FRIENDLY_PAUSE_MESSAGE_EN =
+  'Are you still there? Since we have been quiet for a little while, I am going to pause. When you come back, press ‘Continue conversation’ and we will pick up right where we left off.';
+
+export function buildFriendlyInactivityPauseMessage(
+  firstName: string | null | undefined,
+  lang: 'ES' | 'EN' = 'ES'
+): string {
+  const cleanName = typeof firstName === 'string' ? firstName.trim().split(/\s+/)[0] || '' : '';
+  if (lang === 'EN') {
+    return cleanName
+      ? `${cleanName}, are you still there? Since we have been quiet for a little while, I am going to pause. When you come back, press ‘Continue conversation’ and we will pick up right where we left off.`
+      : FRIENDLY_PAUSE_MESSAGE_EN;
+  }
+  return cleanName
+    ? `${cleanName}, ¿sigues ahí? Como llevamos un ratito sin conversar, voy a ponerme en pausa. Cuando regreses, pulsa ‘Continuar conversación’ y seguimos donde nos quedamos.`
+    : FRIENDLY_PAUSE_MESSAGE_ES;
+}
+
+export function buildAvailabilityFlexibilityMessage(
+  weeklyStudyGoalHours: number | null | undefined,
+  lang: 'ES' | 'EN' = 'ES'
+): string {
+  const hasGoal =
+    typeof weeklyStudyGoalHours === 'number' &&
+    Number.isFinite(weeklyStudyGoalHours) &&
+    weeklyStudyGoalHours > 0;
+  if (lang === 'EN') {
+    if (hasGoal) {
+      const hrs = Math.round(weeklyStudyGoalHours!);
+      return `Great! With the availability you shared, we can organize your ${hrs} weekly study ${hrs === 1 ? 'hour' : 'hours'} with greater flexibility.`;
+    }
+    return 'Great! Your weekly availability is saved.';
+  }
+  if (hasGoal) {
+    const hrs = Math.round(weeklyStudyGoalHours!);
+    return hrs === 1
+      ? '¡Muy bien! Con la disponibilidad que me has dado, podremos organizar tu hora semanal de estudio con mayor flexibilidad.'
+      : `¡Muy bien! Con la disponibilidad que me has dado, podremos organizar tus ${hrs} horas semanales de estudio con mayor flexibilidad.`;
+  }
+  return '¡Muy bien! Ya guardé tu disponibilidad semanal.';
+}
+
+export const RESUME_CONVERSATION_LABEL_ES = 'Continuar conversación';
+export const RESUME_CONVERSATION_LABEL_EN = 'Continue conversation';
+
+export const AGE_VALIDATION_PROMPT_ES = '¿Es esta tu edad?';
+export const AGE_VALIDATION_PROMPT_EN = 'Is this your age?';
+export const AGE_CONFIRM_BUTTON_ES = 'Sí, esa es mi edad.';
+export const AGE_CONFIRM_BUTTON_EN = 'Yes, that is my age.';
+export const FINAL_SAVE_BUTTON_ES = 'Guardar mis datos';
+export const FINAL_SAVE_BUTTON_EN = 'Save my information';
 
 export function buildQuestionnaireStepPrompt(
   step: WelcomeQuestionnaireStep,
@@ -930,103 +1212,235 @@ export function buildQuestionnaireStepPrompt(
 
   switch (step) {
     case 'name':
-      return lang === 'ES'
-        ? 'Soy Voyager, tu tutor de inglés. Puedes hablarme o escribir. Por favor pon tu nombre completo para que quede correcto.'
-        : 'I am Voyager, your English tutor. You can speak or type to me. Please enter your full name so it is spelled correctly.';
+      return lang === 'ES' ? OFFICIAL_WELCOME_MESSAGE_ES : OFFICIAL_WELCOME_MESSAGE_EN;
     case 'age':
       return lang === 'ES'
-        ? `¡Mucho gusto${greetName}! ¿Cuántos años tienes? Solo dímelo en voz alta y yo lo anoto por ti (tu edad me ayuda a adaptar mi tono, vocabulario y ejemplos).`
-        : `Nice to meet you${greetName}! How old are you? Just tell me out loud and I will fill it in for you (your age helps me adapt my tone, vocabulary, and examples).`;
+        ? `¡Mucho gusto${greetName}! ¿Cuántos años tienes? Puedes decírmelo o escribirlo en la casilla.`
+        : `Nice to meet you${greetName}! How old are you? You can tell me or type it in the box.`;
+    case 'country_of_residence':
+      return lang === 'ES'
+        ? '¿En qué país vives actualmente? Puedes seleccionarlo de la lista o decírmelo directamente.'
+        : 'Which country do you currently live in? You can select it from the list or tell me directly.';
     case 'track': {
       const allowedOpts = getOptionsForStep('track', answers.age);
       if (allowedOpts.length === 2) {
         return lang === 'ES'
-          ? '¿Con cuál de estos dos perfiles te identificas mejor? Estudiante (escuela, colegio o universidad) o Viajero (viajes y comunicación cotidiana). Dímelo y yo lo marco por ti.'
-          : 'Which of these two profiles fits you best? Student (school, high school, or university) or Traveler (travel and everyday communication). Tell me and I will mark it for you.';
+          ? '¿Con cuál de estos dos perfiles te identificas mejor? Estudiante o Viajero. Puedes elegirlo en la pantalla o decírmelo.'
+          : 'Which of these two profiles fits you best? Student or Traveler. You can choose it on screen or tell me.';
       }
       return lang === 'ES'
-        ? '¿Con cuál de estos cuatro perfiles te identificas mejor? Estudiante, Profesional, Viajero o Docente. Dímelo y yo lo marco por ti.'
-        : 'Which of these four profiles fits you best? Student, Professional, Traveler, or Teacher. Tell me and I will mark it for you.';
+        ? '¿Con cuál de estos perfiles te identificas mejor? Puedes elegir una opción de la pantalla o decírmelo.'
+        : 'Which of these profiles fits you best? You can choose an option on screen or tell me.';
     }
     case 'student_school_level': {
       const allowUni = isUniversityAllowedForAge(answers.age);
       if (lang === 'ES') {
         return allowUni
-          ? '¿En qué nivel estás? Puede ser Primaria, Secundaria o Universidad. Solo dímelo y yo lo marco por ti.'
-          : '¿En qué nivel estás? Puede ser Primaria o Secundaria. Solo dímelo y yo lo marco por ti.';
+          ? '¿En qué nivel estás? Puede ser Primaria, Secundaria o Universidad.'
+          : '¿En qué nivel estás? Puede ser Primaria o Secundaria.';
       }
       return allowUni
-        ? 'What school level are you in? It can be Elementary, High School, or College / University. Just tell me and I will pick it for you.'
-        : 'What school level are you in? It can be Elementary or High School. Just tell me and I will pick it for you.';
+        ? 'What school level are you in? Elementary, High School, or College / University.'
+        : 'What school level are you in? Elementary or High School.';
     }
     case 'student_goal':
       return lang === 'ES'
-        ? '¿Por qué quieres estudiar inglés? Puedes elegir entre: Mejores calificaciones, Estudiar en el Extranjero, Mejorar Conversación o Cultura General. Dime cuál prefieres y la selecciono por ti.'
-        : 'Why do you want to study English? You can choose from: Better Grades, Study Abroad, Improve Conversation, or General Culture. Tell me which one you prefer and I will select it for you.';
+        ? '¿Por qué quieres estudiar inglés? Puedes elegir una opción de la pantalla o decírmelo.'
+        : 'Why do you want to study English? You can choose an option on screen or tell me.';
     case 'traveler_goal':
       return lang === 'ES'
-        ? '¿Cuál es tu enfoque principal al viajar? Puedes elegir entre: Explorar, Amistad o Cultura. Dime cuál prefieres y la marco por ti.'
-        : 'What is your main focus as a traveler? You can choose from: Explore, Friendship, or Culture. Tell me which one you prefer and I will pick it for you.';
-    case 'personal_interests': {
-      const presets = getAgeAdaptiveInterestPresets({
-        age: answers.age,
-        track: answers.track,
-        schoolLevel: answers.schoolLevel,
-      });
-      const listES = presets.map((p) => p.labelES).join(', ');
-      const listEN = presets.map((p) => p.labelEN).join(', ');
+        ? '¿Cuál es tu enfoque principal al viajar? Puedes elegir una opción de la pantalla o decírmelo.'
+        : 'What is your main focus as a traveler? You can choose an option on screen or tell me.';
+    case 'personal_interests':
       return lang === 'ES'
-        ? `Elige hasta 4 intereses que te llamen la atención (o dime los tuyos en voz alta). En pantalla tienes estas 6 opciones pensadas para ti: ${listES}.`
-        : `Pick up to 4 interests you enjoy (or tell me your own out loud). On screen you have these 6 tailored options: ${listEN}.`;
-    }
+        ? `Muy bien${greetName}. ¿Qué cosas te gustan? Puedes elegir hasta cuatro opciones de la pantalla o contarme tus propios intereses.`
+        : `Great${greetName}. What things do you like? You can choose up to four options on screen or tell me your own interests.`;
     case 'student_weekly_time':
       return lang === 'ES'
-        ? '¿Cuántas horas a la semana tienes disponibles para estudiar inglés?'
-        : 'How many hours per week do you have available to study English?';
+        ? '¿Cuántas horas a la semana quieres estudiar inglés?'
+        : 'How many hours per week would you like to study English?';
     case 'student_schedule':
       return lang === 'ES'
-        ? '¿Qué días y en qué horarios podrías estudiar?'
-        : 'Which days and at what times could you study?';
+        ? '¿Qué días y en qué horarios tienes disponibilidad para estudiar?'
+        : 'Which days and times are you available to study?';
     case 'prof_goal':
       return lang === 'ES'
-        ? '¿Cuál es tu meta profesional principal? Las opciones son: Conseguir Empleo, Mejorar Comunicación o Mejorar Salario. Dímelo y yo la marco por ti.'
-        : 'What is your main professional goal? The options are: Get a Job, Improve Communication, or Increase Salary. Tell me and I will mark it for you.';
+        ? '¿Cuál es tu meta profesional principal? Puedes elegir una opción de la pantalla o decírmelo.'
+        : 'What is your main professional goal? You can choose an option on screen or tell me.';
     case 'prof_interest':
       return lang === 'ES'
-        ? '¿Cuál es tu área de interés profesional? Puedes elegir entre: Emprendedor, Gerencia, Mercadeo o Ventas. Solo dímelo y la marco por ti.'
-        : 'What is your area of professional interest? You can choose from: Entrepreneur, Management, Marketing, or Sales. Just tell me and I will pick it for you.';
+        ? '¿Cuál es tu área de interés profesional? Puedes elegir una opción de la pantalla o decírmelo.'
+        : 'What is your area of professional interest? You can choose an option on screen or tell me.';
     case 'teacher_org':
       return lang === 'ES'
-        ? '¿A qué tipo de organización perteneces? Las opciones son: Docente Independiente, Academia de Idiomas, Escuela o Universidad, o Empresa / Organización. Dímelo y lo selecciono por ti.'
-        : 'What type of organization do you belong to? The options are: Independent Teacher, Language Academy, School or University, or Company / Organization. Tell me and I will select it for you.';
+        ? '¿A qué tipo de organización perteneces? Puedes elegir una opción de la pantalla o decírmelo.'
+        : 'What type of organization do you belong to? You can choose an option on screen or tell me.';
     case 'teacher_modality':
       return lang === 'ES'
-        ? '¿Cómo das tus clases? Las opciones son: Personalmente, En línea o Sistema híbrido. Dime cuál usas y la marco por ti.'
-        : 'How do you teach your classes? The options are: In Person, Online, or Hybrid System. Tell me which one you use and I will select it for you.';
+        ? '¿Cómo das tus clases? Puedes elegir una opción de la pantalla o decírmelo.'
+        : 'How do you teach your classes? You can choose an option on screen or tell me.';
     case 'english_level':
-      return '¿Cómo dominas el inglés?';
+      return lang === 'ES'
+        ? '¿Cómo dominas el inglés? Puedes elegir una opción de la pantalla o decírmelo directamente.'
+        : 'How well do you know English? You can choose an option on screen or tell me directly.';
+    case 'teacher_referral': {
+      const invitedName = (answers.invitedByTeacherName || '').trim();
+      if (invitedName) {
+        return lang === 'ES'
+          ? `Veo que llegaste con la invitación de ${invitedName}. ¿Confirmas que te recomendó usar Voyager?`
+          : `I see you arrived via an invitation from ${invitedName}. Do you confirm they recommended Voyager to you?`;
+      }
+      return lang === 'ES'
+        ? '¿Algún profesor o profesora te recomendó usar Voyager?'
+        : 'Did a teacher recommend Voyager to you?';
+    }
     case 'review_approval':
       return lang === 'ES'
-        ? `¡Excelente${greetName}! Revisa el resumen de tu perfil aquí abajo. Si todo está bien, dímelo o toca Aprobar para guardarlo; también puedes cambiar cualquier dato.`
-        : `Awesome${greetName}! Please review your profile summary below. If everything looks right, let me know or tap Approve to save it; you can also edit any answer.`;
+        ? `Muy bien${greetName}. Revisa tus datos. Si quieres cambiar alguno, pulsa el lapicito correspondiente. Si todo está correcto, pulsa “Guardar mis datos”.`
+        : `Great${greetName}. Review your information. If you want to change anything, tap the pencil icon next to it. If everything is correct, press “Save my information”.`;
     case 'completed':
       return lang === 'ES'
-        ? `¡Listo${greetName}! Tu perfil ha quedado configurado.`
-        : `All set${greetName}! Your profile is ready.`;
+        ? `¡Listo${greetName}! Tus datos quedaron guardados y ya organicé tu calendario.`
+        : `All set${greetName}! Your information is saved and your calendar is ready.`;
   }
+}
+
+/**
+ * Converts Spanish or English number words (0–120) inside a student's spoken/typed utterance
+ * into numeric values so server-side grounding verifies the student actually stated the number.
+ */
+function parseSpokenIntegerWords(text: string): number[] {
+  const normalized = (text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/-/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return [];
+
+  const found: number[] = [];
+
+  // 1. Explicit digits (e.g., "14", "25", "3")
+  const digitMatches = normalized.match(/\b\d{1,3}\b/g);
+  if (digitMatches) {
+    for (const d of digitMatches) {
+      const n = Number(d);
+      if (Number.isFinite(n)) found.push(n);
+    }
+  }
+
+  // 2. Single-token Spanish & English numbers (1–30, tens, hundred)
+  const unitsMap: Record<string, number> = {
+    uno: 1, una: 1, un: 1, one: 1,
+    dos: 2, two: 2,
+    tres: 3, three: 3,
+    cuatro: 4, four: 4,
+    cinco: 5, five: 5,
+    seis: 6, six: 6,
+    siete: 7, seven: 7,
+    ocho: 8, eight: 8,
+    nueve: 9, nine: 9,
+    diez: 10, ten: 10,
+    once: 11, eleven: 11,
+    doce: 12, twelve: 12,
+    trece: 13, thirteen: 13,
+    catorce: 14, fourteen: 14,
+    quince: 15, fifteen: 15,
+    dieciseis: 16, sixteen: 16,
+    diecisiete: 17, seventeen: 17,
+    dieciocho: 18, eighteen: 18,
+    diecinueve: 19, nineteen: 19,
+    veinte: 20, twenty: 20,
+    veintiuno: 21, veintiun: 21,
+    veintidos: 22,
+    veintitres: 23,
+    veinticuatro: 24,
+    veinticinco: 25,
+    veintiseis: 26,
+    veintisiete: 27,
+    veintiocho: 28,
+    veintinueve: 29,
+  };
+  const tensMap: Record<string, number> = {
+    veinte: 20, twenty: 20,
+    treinta: 30, thirty: 30,
+    cuarenta: 40, forty: 40,
+    cincuenta: 50, fifty: 50,
+    sesenta: 60, sixty: 60,
+    setenta: 70, seventy: 70,
+    ochenta: 80, eighty: 80,
+    noventa: 90, ninety: 90,
+  };
+
+  const tokens = normalized.split(' ');
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok === 'cien' || tok === 'ciento' || (tok === 'one' && tokens[i + 1] === 'hundred') || tok === 'hundred') {
+      let base = 100;
+      let nextIdx = tok === 'one' && tokens[i + 1] === 'hundred' ? i + 2 : i + 1;
+      if (tokens[nextIdx] === 'and') nextIdx++;
+      const nextTok = tokens[nextIdx];
+      if (nextTok && nextTok in unitsMap) {
+        base += unitsMap[nextTok];
+        i = nextIdx;
+      } else if (nextTok && nextTok in tensMap) {
+        base += tensMap[nextTok];
+        i = nextIdx;
+      }
+      found.push(base);
+      continue;
+    }
+
+    if (tok in tensMap) {
+      const tensVal = tensMap[tok];
+      const nextTok = tokens[i + 1];
+      const afterY = nextTok === 'y' ? tokens[i + 2] : nextTok;
+      if (afterY && afterY in unitsMap && unitsMap[afterY] >= 1 && unitsMap[afterY] <= 9) {
+        found.push(tensVal + unitsMap[afterY]);
+        i = nextTok === 'y' ? i + 2 : i + 1;
+        continue;
+      }
+      found.push(tensVal);
+      continue;
+    }
+
+    if (tok in unitsMap) {
+      found.push(unitsMap[tok]);
+    }
+  }
+
+  return found;
+}
+
+/**
+ * Extracts a realistic learner age (5–120) explicitly stated by the student
+ * in digits OR spoken Spanish/English number words. Returns null if unclear or absent.
+ */
+export function extractExplicitAgeFromUtterance(text: string): number | null {
+  const candidates = parseSpokenIntegerWords(text).filter((n) => n >= 5 && n <= 120);
+  if (candidates.length === 0) return null;
+  return Math.floor(candidates[candidates.length - 1]);
+}
+
+/**
+ * Extracts explicit weekly study hours (1–40) stated by the student in digits,
+ * ranges, or spoken Spanish/English number words. Returns null if unclear or absent.
+ */
+export function extractExplicitWeeklyHoursFromUtterance(text: string): number | null {
+  const direct = parseWeeklyHoursValue(text);
+  if (direct !== null) return direct;
+  const candidates = parseSpokenIntegerWords(text).filter((n) => n >= 1 && n <= 40);
+  if (candidates.length === 0) return null;
+  return Math.round(candidates[candidates.length - 1]);
 }
 
 /**
  * Extracts a realistic learner age (5–120) from a natural-language chat message.
  */
 export function parseAgeFromText(text: string): number | null {
-  const cleaned = (text || '').trim();
-  if (!cleaned) return null;
-  const match = cleaned.match(/\b(\d{1,3})\b/);
-  if (!match) return null;
-  const num = Number(match[1]);
-  if (!Number.isFinite(num) || num < 5 || num > 120) return null;
-  return Math.floor(num);
+  return extractExplicitAgeFromUtterance(text);
 }
 
 /**
@@ -1085,7 +1499,7 @@ export function matchOptionFromText(
     if (/\b(cotidianas|diarias|intermedio|everyday|daily)/.test(normInput)) {
       return ENGLISH_LEVEL_OPTIONS[2];
     }
-    if (/\b(puedo tener|conversaciones|fluido|avanzado|hold conversations|fluent)/.test(normInput)) {
+    if (/\b(converso con facilidad|facilidad|puedo tener|conversaciones|fluido|avanzado|hold conversations|fluent)/.test(normInput)) {
       return ENGLISH_LEVEL_OPTIONS[3];
     }
   }
@@ -1094,53 +1508,116 @@ export function matchOptionFromText(
 }
 
 /**
- * Applies a Voyager tool proposal onto the questionnaire state WITHOUT auto-saving
- * and NEVER allowing voice to overwrite the user's typed name.
+ * Applies a verified student-provided onboarding answer onto the questionnaire state:
+ *  - NEVER allows voice to overwrite or bypass the typed 'name' step
+ *  - NEVER generates Voyager proposals or approval banners
+ *  - Strictly populates ONLY the currently active step with what the student explicitly stated
  */
-export function applyVoyagerProposalToState(
+export function applyStudentOnboardingAnswerToState(
   prev: WelcomeQuestionnaireState,
-  proposal: WelcomeQuestionnaireProposal
+  answerInput: StudentOnboardingAnswerInput
 ): {
   nextState: WelcomeQuestionnaireState;
-  shouldConfirmPending: boolean;
+  shouldConfirmDraft: boolean;
   shouldFinalizeAll: boolean;
 } {
   if (!prev.active) {
-    return { nextState: prev, shouldConfirmPending: false, shouldFinalizeAll: false };
+    return { nextState: prev, shouldConfirmDraft: false, shouldFinalizeAll: false };
   }
 
   // Never allow voice to advance or overwrite the typed 'name' step
   if (prev.step === 'name') {
-    return { nextState: prev, shouldConfirmPending: false, shouldFinalizeAll: false };
+    return { nextState: prev, shouldConfirmDraft: false, shouldFinalizeAll: false };
   }
 
-  if (proposal.approveAll === true && prev.step === 'review_approval') {
-    return { nextState: prev, shouldConfirmPending: false, shouldFinalizeAll: true };
+  if (answerInput.approveAll === true && prev.step === 'review_approval') {
+    return { nextState: prev, shouldConfirmDraft: false, shouldFinalizeAll: true };
   }
 
-  if (proposal.approvePending === true && prev.pendingProposal) {
-    // For age, only confirm if no DIFFERENT age is being newly proposed
+  if (answerInput.confirmDraft === true && prev.studentProvidedDraft) {
     const isReplacingAge =
-      prev.pendingProposal.step === 'age' &&
-      typeof proposal.age === 'number' &&
-      Number.isFinite(proposal.age) &&
-      Math.max(5, Math.min(120, Math.round(proposal.age))) !== prev.pendingProposal.value;
-    // For schedule, only confirm if no NEW scheduleDays list is replacing the pending schedule
+      prev.studentProvidedDraft.step === 'age' &&
+      typeof answerInput.age === 'number' &&
+      Number.isFinite(answerInput.age) &&
+      Math.max(5, Math.min(120, Math.round(answerInput.age))) !== prev.studentProvidedDraft.value;
     const isReplacingSchedule =
-      prev.pendingProposal.step === 'student_schedule' &&
-      Array.isArray(proposal.scheduleDays) &&
-      proposal.scheduleDays.length > 0;
+      prev.studentProvidedDraft.step === 'student_schedule' &&
+      Array.isArray(answerInput.scheduleDays) &&
+      answerInput.scheduleDays.length > 0;
     if (!isReplacingAge && !isReplacingSchedule) {
-      return { nextState: prev, shouldConfirmPending: true, shouldFinalizeAll: false };
+      return { nextState: prev, shouldConfirmDraft: true, shouldFinalizeAll: false };
     }
   }
 
-  // Check if proposal provides a value for the current step (or any upcoming field)
+  // Handle teacher_referral step explicitly (can receive referredByTeacher=false or referringTeacherName)
+  if (prev.step === 'teacher_referral') {
+    if (answerInput.referredByTeacher === false) {
+      return {
+        nextState: {
+          ...prev,
+          step: 'teacher_referral',
+          studentProvidedDraft: {
+            step: 'teacher_referral',
+            value: {
+              referredByTeacher: false,
+              referringTeacherName: '',
+              referralStatus: 'NONE',
+            },
+          },
+        },
+        shouldConfirmDraft: answerInput.confirmDraft !== false,
+        shouldFinalizeAll: false,
+      };
+    }
+    if (
+      typeof answerInput.referringTeacherName === 'string' &&
+      answerInput.referringTeacherName.trim().length > 0
+    ) {
+      return {
+        nextState: {
+          ...prev,
+          step: 'teacher_referral',
+          studentProvidedDraft: {
+            step: 'teacher_referral',
+            value: {
+              referredByTeacher: true,
+              referringTeacherName: answerInput.referringTeacherName.trim(),
+              referralAuthorizationGranted: Boolean(answerInput.referralAuthorizationGranted),
+            },
+          },
+        },
+        shouldConfirmDraft: false,
+        shouldFinalizeAll: false,
+      };
+    }
+    if (answerInput.referredByTeacher === true) {
+      return {
+        nextState: {
+          ...prev,
+          step: 'teacher_referral',
+          studentProvidedDraft: {
+            step: 'teacher_referral',
+            value: {
+              referredByTeacher: true,
+              referringTeacherName: prev.answers.invitedByTeacherName || '',
+              referringTeacherId: prev.answers.invitedByTeacherId || null,
+            },
+          },
+        },
+        shouldConfirmDraft: false,
+        shouldFinalizeAll: false,
+      };
+    }
+    return { nextState: prev, shouldConfirmDraft: false, shouldFinalizeAll: false };
+  }
+
+  // Strictly match ONLY the current active step so no unrelated personal field is ever populated
   const stepFieldMap: Array<{
     step: WelcomeQuestionnaireStep;
-    key: keyof WelcomeQuestionnaireProposal;
+    key: keyof StudentOnboardingAnswerInput;
   }> = [
     { step: 'age', key: 'age' },
+    { step: 'country_of_residence', key: 'countryOfResidence' },
     { step: 'track', key: 'track' },
     { step: 'student_school_level', key: 'schoolLevel' },
     { step: 'student_goal', key: 'academicGoal' },
@@ -1155,14 +1632,11 @@ export function applyVoyagerProposalToState(
     { step: 'english_level', key: 'englishLevel' },
   ];
 
-  // Prioritize the current step first
-  const orderedMatches = [
-    ...stepFieldMap.filter((m) => m.step === prev.step),
-    ...stepFieldMap.filter((m) => m.step !== prev.step),
-  ];
+  const currentStepItem = stepFieldMap.find((m) => m.step === prev.step);
+  const orderedMatches = currentStepItem ? [currentStepItem] : [];
 
   for (const item of orderedMatches) {
-    const val = proposal[item.key];
+    const val = answerInput[item.key];
     if (val === undefined || val === null || val === '') continue;
 
     if (item.step === 'age' && typeof val === 'number' && Number.isFinite(val)) {
@@ -1171,14 +1645,28 @@ export function applyVoyagerProposalToState(
         nextState: {
           ...prev,
           step: 'age',
-          pendingProposal: {
+          studentProvidedDraft: {
             step: 'age',
             value: clamped,
-            labelES: `${clamped} años`,
-            labelEN: `${clamped} years old`,
           },
         },
-        shouldConfirmPending: false,
+        shouldConfirmDraft: false,
+        shouldFinalizeAll: false,
+      };
+    }
+
+    if (item.step === 'country_of_residence' && typeof val === 'string' && val.trim()) {
+      const matchedCountry = matchCountryOfResidenceFromText(val) || val.trim();
+      return {
+        nextState: {
+          ...prev,
+          step: 'country_of_residence',
+          studentProvidedDraft: {
+            step: 'country_of_residence',
+            value: matchedCountry,
+          },
+        },
+        shouldConfirmDraft: answerInput.confirmDraft !== false,
         shouldFinalizeAll: false,
       };
     }
@@ -1186,19 +1674,16 @@ export function applyVoyagerProposalToState(
     if (item.step === 'personal_interests' && Array.isArray(val) && val.length > 0) {
       const cleaned = sanitizePersonalInterests(val as string[], 4);
       if (cleaned.length > 0) {
-        const joined = cleaned.join(', ');
         return {
           nextState: {
             ...prev,
             step: 'personal_interests',
-            pendingProposal: {
+            studentProvidedDraft: {
               step: 'personal_interests',
               value: cleaned,
-              labelES: joined,
-              labelEN: joined,
             },
           },
-          shouldConfirmPending: false,
+          shouldConfirmDraft: false,
           shouldFinalizeAll: false,
         };
       }
@@ -1211,14 +1696,12 @@ export function applyVoyagerProposalToState(
           nextState: {
             ...prev,
             step: 'student_weekly_time',
-            pendingProposal: {
+            studentProvidedDraft: {
               step: 'student_weekly_time',
               value: parsedHours,
-              labelES: formatWeeklyHoursLabel(parsedHours, 'ES'),
-              labelEN: formatWeeklyHoursLabel(parsedHours, 'EN'),
             },
           },
-          shouldConfirmPending: false,
+          shouldConfirmDraft: false,
           shouldFinalizeAll: false,
         };
       }
@@ -1240,28 +1723,22 @@ export function applyVoyagerProposalToState(
         }));
       const multiBlock = buildMultiBlockScheduleWindows(normalizedPatches);
       if (multiBlock.length > 0) {
-        const totalMins = calculateWeeklyScheduleMinutes(multiBlock);
-        const totalES = formatWeeklyMinutesSummary(totalMins, 'ES');
-        const totalEN = formatWeeklyMinutesSummary(totalMins, 'EN');
         return {
           nextState: {
             ...prev,
             step: 'student_schedule',
-            pendingProposal: {
+            studentProvidedDraft: {
               step: 'student_schedule',
               value: multiBlock,
-              labelES: `${formatStudentScheduleSummary(multiBlock, 'ES')} (Total: ${totalES}/sem)`,
-              labelEN: `${formatStudentScheduleSummary(multiBlock, 'EN')} (Total: ${totalEN}/wk)`,
             },
           },
-          shouldConfirmPending: false,
+          shouldConfirmDraft: false,
           shouldFinalizeAll: false,
         };
       }
     }
 
     if (typeof val === 'string') {
-      // Hard enforcement: <=12 automatically skips the track step entirely; 13-17 only allows ESTUDIO & VIAJANTE
       if (item.step === 'track' && shouldAutoAssignStudentForAge(prev.answers.age)) {
         continue;
       }
@@ -1272,21 +1749,19 @@ export function applyVoyagerProposalToState(
           nextState: {
             ...prev,
             step: item.step,
-            pendingProposal: {
+            studentProvidedDraft: {
               step: item.step,
               value: matched.id,
-              labelES: matched.labelES,
-              labelEN: matched.labelEN,
             },
           },
-          shouldConfirmPending: false,
+          shouldConfirmDraft: false,
           shouldFinalizeAll: false,
         };
       }
     }
   }
 
-  return { nextState: prev, shouldConfirmPending: false, shouldFinalizeAll: false };
+  return { nextState: prev, shouldConfirmDraft: false, shouldFinalizeAll: false };
 }
 
 /**
@@ -1296,7 +1771,13 @@ export function applyVoyagerProposalToState(
 export function commitApprovedStepAnswer(
   prev: WelcomeQuestionnaireState,
   step: WelcomeQuestionnaireStep,
-  value: string | number | string[] | { firstName: string; lastName: string } | StudentScheduleWindow[]
+  value:
+    | string
+    | number
+    | string[]
+    | { firstName: string; lastName: string }
+    | StudentScheduleWindow[]
+    | TeacherReferralAnswerValue
 ): WelcomeQuestionnaireState {
   const answers: WelcomeQuestionnaireAnswers = { ...prev.answers };
 
@@ -1313,7 +1794,7 @@ export function commitApprovedStepAnswer(
     answers.teacherModality = null;
   };
 
-  if (step === 'name' && typeof value === 'object' && value !== null && !Array.isArray(value)) {
+  if (step === 'name' && typeof value === 'object' && value !== null && !Array.isArray(value) && 'firstName' in value) {
     answers.firstName = value.firstName.trim();
     answers.lastName = value.lastName.trim();
     answers.nameConfirmedByTyping = answers.firstName.length > 0;
@@ -1323,19 +1804,22 @@ export function commitApprovedStepAnswer(
     answers.ageApproved = true;
 
     if (shouldAutoAssignStudentForAge(clamped)) {
-      // Mandatory rule: <= 12 automatically assigns Student and skips profile selection completely
       if (answers.track !== 'ESTUDIO') {
         resetBranchFields();
       }
       answers.track = 'ESTUDIO';
     } else if (answers.track && !isTrackAllowedForAge(answers.track, clamped)) {
-      // Mandatory rule: if a previously selected track is disallowed for the updated age (e.g. Teacher/Professional for 13-17), reset it
       answers.track = null;
       resetBranchFields();
     }
+  } else if (step === 'country_of_residence' && typeof value === 'string') {
+    const cleanedCountry = value.trim();
+    if (cleanedCountry) {
+      answers.countryOfResidence = cleanedCountry;
+      answers.countryApproved = true;
+    }
   } else if (step === 'track' && typeof value === 'string') {
     if (shouldAutoAssignStudentForAge(answers.age)) {
-      // Hard lock: age <= 12 is always Student
       if (answers.track !== 'ESTUDIO') {
         resetBranchFields();
       }
@@ -1346,10 +1830,9 @@ export function commitApprovedStepAnswer(
       }
       answers.track = value;
     } else {
-      // Reject disallowed track for this age without altering state
       return {
         ...prev,
-        pendingProposal: null,
+        studentProvidedDraft: null,
       };
     }
   } else if (step === 'student_school_level' && typeof value === 'string') {
@@ -1384,6 +1867,47 @@ export function commitApprovedStepAnswer(
     answers.teacherModality = value;
   } else if (step === 'english_level' && typeof value === 'string') {
     answers.englishLevel = value;
+  } else if (
+    step === 'teacher_referral' &&
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'referredByTeacher' in value
+  ) {
+    const refVal = value as TeacherReferralAnswerValue;
+    answers.referredByTeacher = Boolean(refVal.referredByTeacher);
+    if (!refVal.referredByTeacher) {
+      answers.referringTeacherName = '';
+      answers.referringTeacherId = null;
+      answers.referringTeacherRegistered = null;
+      answers.referralAuthorizationGranted = false;
+      answers.referralStatus = 'NONE';
+    } else {
+      const cleanTeacherName = (refVal.referringTeacherName || '').trim();
+      answers.referringTeacherName = cleanTeacherName;
+      answers.referringTeacherId = refVal.referringTeacherId || null;
+      answers.referringTeacherRegistered =
+        typeof refVal.referringTeacherRegistered === 'boolean'
+          ? refVal.referringTeacherRegistered
+          : null;
+      answers.referralAuthorizationGranted = Boolean(refVal.referralAuthorizationGranted);
+      const minorActive = isMinorAge(answers.age);
+      if (refVal.referralStatus) {
+        answers.referralStatus = refVal.referralStatus;
+      } else if (answers.referringTeacherRegistered === false) {
+        answers.referralStatus = 'PENDING_VERIFICATION';
+      } else if (answers.referringTeacherRegistered === true) {
+        if (minorActive) {
+          answers.referralStatus = 'PENDING_PARENTAL_CONSENT';
+        } else if (answers.referralAuthorizationGranted) {
+          answers.referralStatus = 'ASSOCIATED';
+        } else {
+          answers.referralStatus = 'PENDING_AUTHORIZATION';
+        }
+      } else {
+        answers.referralStatus = 'PENDING_VERIFICATION';
+      }
+    }
   }
 
   const nextStep = getNextQuestionnaireStep(answers);
@@ -1391,7 +1915,7 @@ export function commitApprovedStepAnswer(
     ...prev,
     step: nextStep,
     answers,
-    pendingProposal: null,
+    studentProvidedDraft: null,
     reviewRejected: false,
   };
 }
@@ -1407,7 +1931,7 @@ export function rejectQuestionnaireReview(
     ...prev,
     active: true,
     step: 'review_approval',
-    pendingProposal: null,
+    studentProvidedDraft: null,
     reviewRejected: true,
   };
 }
@@ -1422,6 +1946,7 @@ export function isMinorAge(age: number | null | undefined): boolean {
 /**
  * Builds the safe, owner-writable Firestore profile payload (NEVER includes `role`
  * or privileged admin fields) preserving backward-compatible field shapes used in Datos.
+ * NEVER assumes a timezone from the student's country of residence.
  */
 export function buildQuestionnaireProfilePayload(
   answers: WelcomeQuestionnaireAnswers,
@@ -1432,7 +1957,6 @@ export function buildQuestionnaireProfilePayload(
   const lastName = answers.lastName.trim();
   const fullName = [firstName, lastName].filter(Boolean).join(' ').trim();
 
-  // Map track & sub-options to Datos fields (enforcing mandatory age rules)
   const effectiveTrack: WelcomeTrackId | null = shouldAutoAssignStudentForAge(answers.age)
     ? 'ESTUDIO'
     : answers.track && isTrackAllowedForAge(answers.track, answers.age)
@@ -1496,12 +2020,45 @@ export function buildQuestionnaireProfilePayload(
       ? cleanedInterests.join(', ')
       : existingProfile?.interests || '';
   const minorActive = isMinorAge(answers.age);
+  const cleanedCountry =
+    typeof answers.countryOfResidence === 'string' && answers.countryOfResidence.trim()
+      ? answers.countryOfResidence.trim()
+      : undefined;
+
+  const teacherReferralRecord =
+    answers.referredByTeacher === true
+      ? {
+          referredByTeacher: true,
+          referringTeacherName: answers.referringTeacherName.trim(),
+          referringTeacherId: answers.referringTeacherId || null,
+          referringTeacherRegistered: answers.referringTeacherRegistered,
+          referralAuthorizationGranted: Boolean(answers.referralAuthorizationGranted) && !minorActive,
+          parentalConsentRequired: minorActive,
+          status: answers.referralStatus,
+          referralType: 'ACADEMIC_RECOGNITION' as const,
+          financialCommission: false as const,
+          personalInfoShared: false as const,
+          recordedAt: nowIso,
+        }
+      : {
+          referredByTeacher: false,
+          referringTeacherName: '',
+          referringTeacherId: null,
+          referringTeacherRegistered: null,
+          referralAuthorizationGranted: false,
+          parentalConsentRequired: false,
+          status: 'NONE' as const,
+          referralType: 'ACADEMIC_RECOGNITION' as const,
+          financialCommission: false as const,
+          personalInfoShared: false as const,
+        };
 
   const payload: Partial<UserProfileData> = {
     ...(firstName ? { firstName } : {}),
     lastName,
     ...(fullName ? { name: fullName } : {}),
     ...(answers.age !== null ? { age: answers.age } : {}),
+    ...(cleanedCountry ? { country: cleanedCountry } : {}),
     ...(categoryText ? { category: categoryText } : {}),
     ...(educationText ? { education: educationText } : {}),
     ...(goalText ? { goal: goalText } : {}),
@@ -1512,18 +2069,23 @@ export function buildQuestionnaireProfilePayload(
     welcomeQuestionnaireCompleted: true,
     onboardingResponses: {
       ...(existingProfile?.onboardingResponses || {}),
+      countryOfResidence: cleanedCountry || null,
+      timezoneAssumedFromCountry: false,
       track: effectiveTrack,
       schoolLevel: answers.schoolLevel,
       academicGoal: answers.academicGoal,
       travelerGoal: answers.travelerGoal,
       personalInterests: cleanedInterests,
       studentWeeklyHours: answers.studentWeeklyHours,
+      weeklyStudyGoalHours: answers.studentWeeklyHours,
       studentSchedule: answers.studentSchedule,
+      weeklyAvailabilityWindows: answers.studentSchedule,
       profSubGoal: answers.profSubGoal,
       profInterest: answers.profInterest,
       teacherOrg: answers.teacherOrg,
       teacherModality: answers.teacherModality,
       englishLevel: answers.englishLevel,
+      teacherReferral: teacherReferralRecord,
       ...(effectiveTrack !== 'DOCENTES' && levelEstimate
         ? {
             selfReportedEnglishLevel: levelEstimate,
@@ -1555,9 +2117,6 @@ export function buildQuestionnaireLiveContextSummary(
   const optList = options
     .map((o) => `${o.id} ("${lang === 'ES' ? o.labelES : o.labelEN}")`)
     .join(', ');
-  const pendingNote = state.pendingProposal
-    ? ` Pending unapproved proposal: ${state.pendingProposal.labelES} — ask the user to confirm/approve.`
-    : '';
 
   const confirmedParts: string[] = [];
   if (state.answers.nameConfirmedByTyping && state.answers.firstName) {
@@ -1565,6 +2124,9 @@ export function buildQuestionnaireLiveContextSummary(
   }
   if (state.answers.ageApproved && state.answers.age !== null) {
     confirmedParts.push(`Age=${state.answers.age}`);
+  }
+  if (state.answers.countryApproved && state.answers.countryOfResidence) {
+    confirmedParts.push(`CountryOfResidence="${state.answers.countryOfResidence}"`);
   }
   if (state.answers.track) {
     confirmedParts.push(`Track=${state.answers.track}`);
@@ -1579,29 +2141,39 @@ export function buildQuestionnaireLiveContextSummary(
   if (Array.isArray(state.answers.personalInterests) && state.answers.personalInterests.length > 0) {
     confirmedParts.push(`PersonalInterests="${state.answers.personalInterests.join(', ')}"`);
   }
-  if (state.answers.studentWeeklyHours !== null) confirmedParts.push(`WeeklyHours=${state.answers.studentWeeklyHours}`);
+  if (state.answers.studentWeeklyHours !== null) confirmedParts.push(`WeeklyStudyGoalHours=${state.answers.studentWeeklyHours}`);
   if (state.answers.studentSchedule && state.answers.studentSchedule.some((w) => w.enabled)) {
-    confirmedParts.push(`Schedule="${formatStudentScheduleSummary(state.answers.studentSchedule, lang)}"`);
+    confirmedParts.push(`WeeklyAvailability="${formatStudentScheduleSummary(state.answers.studentSchedule, lang)}"`);
   }
   if (state.answers.englishLevel) confirmedParts.push(`EnglishLevel=${state.answers.englishLevel}`);
+  if (state.answers.referredByTeacher !== null) {
+    confirmedParts.push(
+      state.answers.referredByTeacher
+        ? `TeacherReferral="${state.answers.referringTeacherName || 'Pending'}"`
+        : 'TeacherReferral=None'
+    );
+  }
   const confirmedSummary =
     confirmedParts.length > 0
       ? ` CONFIRMED SO FAR (DO NOT ASK AGAIN OR RESTART): ${confirmedParts.join(', ')}.`
       : '';
 
   const strictProfileBoundary =
-    'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): You are NOT teaching English right now and do NOT ask the user to click Google. ALWAYS pronounce "Voyager" in crisp American English ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NEVER with Spanish phonetics ("bo-ya-her" / "vo-ya-her"). Your ONLY job is to create the user profile step by step in 1–2 short sentences per turn.';
+    'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): Speak in warm, natural, age-appropriate Spanish (avoid exaggerated compliments, unnecessary explanations, and corporate/administrative language). Ask each question ONLY ONCE and wait patiently without repeating yourself during silence. NEVER mention options that are not displayed on screen, NEVER reference buttons that are not yet visible, and NEVER request a final review before Stage 11 (review_approval). STRICT PERSONAL INFORMATION POLICY: NEVER propose, assume, estimate, infer, or invent personal information (name, age, country, occupation, nationality, timezone, or schedule). Wait for the student\'s actual response before calling record_student_onboarding_answer. Always write "USA Voyager" and pronounce it in crisp General American English ("yoo-ess-AY VOY-uh-jer").';
 
   if (state.step === 'name') {
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step 1: FIRST & LAST NAME (VOICE INPUT IS DISABLED FOR THIS STEP). Ask the user to TYPE both their first name and last name in the card below and press Confirmar nombre (so there are no spelling mistakes). NEVER say "La voz se activará automáticamente para las demás preguntas" or mention voice activating automatically. NEVER ask "¿Cómo te llamas?" or "What is your name?", NEVER say "¡Perfecto, anotado!", and NEVER move to Step 2 (Age) until the system confirms their typed name.`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Stage 1: FIRST & LAST NAME (VOICE INPUT DISABLED). Deliver ONLY this exact official greeting verbatim once: "${lang === 'ES' ? OFFICIAL_WELCOME_MESSAGE_ES : OFFICIAL_WELCOME_MESSAGE_EN}". NEVER repeat it twice or move to Stage 2 until the typed name is confirmed.`;
   }
   if (state.step === 'age') {
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step 2: AGE (MUST REPEAT TO CONFIRM). Ask ONLY how old they are (they can say it out loud). As soon as they tell you their age, call propose_welcome_questionnaire_answer({ age }) WITHOUT approvePending, then ALWAYS repeat the exact age back aloud to confirm (e.g. "¿Escuché bien, 12 años? ¿Es correcto?"). Wait for their confirmation before moving on; as soon as they confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true }). MANDATORY AGE BRANCHING: age <= 12 auto-assigns Student and SKIPS Track to ask "¿En qué nivel estás?" (Primaria o Secundaria ONLY — NEVER mention Universidad); age 13–17 offers ONLY Student & Traveler; age 18+ offers Student, Professional, Traveler, Teacher.${pendingNote}`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Stage 2: AGE. Ask warmly: "${buildQuestionnaireStepPrompt('age', state.answers, lang)}" and WAIT silently. NEVER guess or propose an age. ONLY AFTER the student explicitly states their age, call record_student_onboarding_answer({ age }) to populate the field, then ask naturally "${AGE_VALIDATION_PROMPT_ES}" (they can press "${AGE_CONFIRM_BUTTON_ES}" or say yes; then call { confirmDraft: true }).`;
+  }
+  if (state.step === 'country_of_residence') {
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Stage 3: COUNTRY OF RESIDENCE (NOT nationality, NEVER assume country or timezone). Ask warmly: "${buildQuestionnaireStepPrompt('country_of_residence', state.answers, lang)}" and WAIT. NEVER assume or guess a country. ONLY AFTER the student explicitly states their country of residence, call record_student_onboarding_answer({ countryOfResidence: "<Country>", confirmDraft: true }).`;
   }
   if (state.step === 'student_school_level') {
     const allowUni = isUniversityAllowedForAge(state.answers.age);
     const noUniRule = allowUni ? '' : ' NEVER mention Universidad for this age.';
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Current Step: student_school_level. Ask EXACTLY: "${lang === 'ES' ? '¿En qué nivel estás?' : 'What school level are you in?'}" Valid options: ${optList}.${noUniRule} NEVER ask if they are a teacher, professional, or traveler. As soon as they answer, call propose_welcome_questionnaire_answer({ schoolLevel: <ID>, approvePending: true }) and ALWAYS confirm their selection aloud in Voyager's voice.${pendingNote}`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Current Step: student_school_level. Ask: "${buildQuestionnaireStepPrompt('student_school_level', state.answers, lang)}" Valid on-screen options: ${optList}.${noUniRule} Wait for the student's actual answer; ONLY AFTER they answer, call record_student_onboarding_answer({ schoolLevel: <ID>, confirmDraft: true }).`;
   }
   if (state.step === 'personal_interests') {
     const presets = getAgeAdaptiveInterestPresets({
@@ -1611,24 +2183,27 @@ export function buildQuestionnaireLiveContextSummary(
     })
       .map((o) => `"${lang === 'ES' ? o.labelES : o.labelEN}"`)
       .join(', ');
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step: PERSONAL INTERESTS (EXACTLY 6 AGE-ADAPTIVE SUGGESTIONS ON SCREEN: ${presets}). Ask the user to pick up to 4 general interests from these 6 on-screen options or mention their own (do NOT ask follow-up sub-questions about favorite teams/artists during onboarding—keep it quick and general). As soon as they answer, call propose_welcome_questionnaire_answer({ personalInterests: [...], approvePending: true }) immediately and confirm their chosen interests aloud.${pendingNote}`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Step: PERSONAL INTERESTS. On-screen options ONLY: ${presets}. Say naturally: "${buildQuestionnaireStepPrompt('personal_interests', state.answers, lang)}" NEVER suggest options that are not displayed on screen, avoid exaggerated compliments, and wait patiently. ONLY AFTER they answer, call record_student_onboarding_answer({ personalInterests: [...], confirmDraft: true }).`;
   }
   if (state.step === 'student_weekly_time') {
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step: AVAILABILITY (WEEKLY HOURS ONLY). Ask ONLY this exact simple question: "${lang === 'ES' ? '¿Cuántas horas a la semana tienes disponibles para estudiar inglés?' : 'How many hours per week do you have available to study English?'}" Expect a simple number (e.g. 3 or 5). Do NOT list preset hour cards and do NOT ask for specific days or times in this step. When they answer, call propose_welcome_questionnaire_answer({ weeklyHours: <number>, approvePending: true }), confirm the total hours aloud, and remind them they can change it later.${pendingNote}`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Step: WEEKLY STUDY GOAL (independent from weekly availability). Ask simply: "${buildQuestionnaireStepPrompt('student_weekly_time', state.answers, lang)}" Wait for a number (NEVER guess). ONLY AFTER they answer, call record_student_onboarding_answer({ weeklyHours: <number>, confirmDraft: true }).`;
   }
   if (state.step === 'student_schedule') {
     const goalHint =
       state.answers.studentWeeklyHours !== null
-        ? ` Their stated weekly availability is ${state.answers.studentWeeklyHours} hours/week.`
+        ? ` The student's weekly study goal is ${state.answers.studentWeeklyHours} hours/week. Weekly availability and weekly study goals are TWO INDEPENDENT VALUES: greater availability is a FLEXIBILITY ADVANTAGE, NEVER an inconsistency. NEVER pressure them to reduce availability to match their study goal.`
         : '';
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step: WEEKLY SCHEDULE.${goalHint} Ask ONLY this single question: "${lang === 'ES' ? '¿Qué días y en qué horarios podrías estudiar?' : 'Which days and at what times could you study?'}" Allow different times per day and multiple blocks on the same day if needed. If the student is unsure (especially children), offer gentle child-friendly follow-ups (e.g., after school or weekends? afternoon or evening?). When they answer, call propose_welcome_questionnaire_answer({ scheduleDays: [{ dayOfWeek: 0..6 (0=Sun,1=Mon..6=Sat), enabled: true, startTime: "HH:MM", endTime: "HH:MM" }] }) WITHOUT approvePending first so it displays as a clear weekly schedule with total weekly hours for confirmation; prompt them to confirm it matches their availability before saving, and end by saying they can change it later. Once they confirm yes, call propose_welcome_questionnaire_answer({ approvePending: true }).${pendingNote}`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Step: WEEKLY AVAILABILITY.${goalHint} Ask: "${buildQuestionnaireStepPrompt('student_schedule', state.answers, lang)}" Clarify ambiguous time ranges before registering them. NEVER invent days or times. ONLY AFTER they state clear days and times, call record_student_onboarding_answer({ scheduleDays: [...] }) WITHOUT confirmDraft first, then confirm warmly with flexibility (e.g. "${buildAvailabilityFlexibilityMessage(state.answers.studentWeeklyHours, lang)}") and wait for confirmation.`;
   }
   if (state.step === 'english_level') {
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Step: PRELIMINARY ENGLISH LEVEL. Ask ONLY: "«¿Cómo dominas el inglés?»" Valid options (EXACTLY these 4, NEVER mention A1–C2 or "No estoy seguro", NO extra explanations): ${optList}. As soon as they answer, call propose_welcome_questionnaire_answer({ englishLevel: <ID>, approvePending: true }) immediately.${pendingNote}`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Step: ENGLISH PROFICIENCY. Ask ONLY: "${buildQuestionnaireStepPrompt('english_level', state.answers, lang)}" Do NOT read every option aloud unless the student asks for help (the 4 options are visible on screen: ${optList}). NEVER mention A1–C2. Wait patiently; ONLY AFTER they answer, call record_student_onboarding_answer({ englishLevel: <ID>, confirmDraft: true }).`;
+  }
+  if (state.step === 'teacher_referral') {
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Stage 10: TEACHER REFERRAL (BEFORE final review — do NOT mention final review or "Guardar mis datos" yet!). Ask: "${buildQuestionnaireStepPrompt('teacher_referral', state.answers, lang)}" If no, call record_student_onboarding_answer({ referredByTeacher: false, confirmDraft: true }). If yes, ask for the teacher's name, wait for their answer, then call record_student_onboarding_answer({ referredByTeacher: true, referringTeacherName: "<Name>" }).`;
   }
   if (state.step === 'review_approval') {
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Final Step: REVIEW & APPROVAL. Briefly invite the user to review their profile summary on screen and confirm ("Ok, guarda mis datos") so we can save it. Only call propose_welcome_questionnaire_answer({ approveAll: true }) after they explicitly approve.`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Final Stage (Review): Say warmly: "${buildQuestionnaireStepPrompt('review_approval', state.answers, lang)}" Only call record_student_onboarding_answer({ approveAll: true }) after they explicitly approve.`;
   }
 
-  return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE IN CHARLA — Current Step: ${state.step}. Valid options (ONLY mention these): ${optList}. Briefly describe ONLY these allowed options aloud and tell the user they can say which one fits best and you will choose it for them. As soon as they answer, call propose_welcome_questionnaire_answer with the matching option ID AND approvePending: true.${pendingNote}`;
+  return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Current Step: ${state.step}. Valid on-screen options ONLY: ${optList}. Ask naturally without reading unnecessary lists or inventing off-screen options, wait patiently, and ONLY AFTER they answer call record_student_onboarding_answer with the matching ID and confirmDraft: true.`;
 }

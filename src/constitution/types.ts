@@ -139,6 +139,7 @@ export interface SessionActivityContext {
 }
 
 export interface VadConfiguration {
+  startOfSpeechSensitivity?: 'START_SENSITIVITY_HIGH' | 'START_SENSITIVITY_LOW';
   endOfSpeechSensitivity: 'END_SENSITIVITY_LOW' | 'END_SENSITIVITY_HIGH';
   silenceDurationMs: number;
   prefixPaddingMs: number;

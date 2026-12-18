@@ -73,6 +73,10 @@ function buildTier6ProfileAndSessionMemory(
     );
   }
 
+  lines.push(
+    'STRICT PERSONAL INFORMATION POLICY (NON-OVERRIDABLE): NEVER propose, assume, estimate, infer, or invent personal information about a student (such as names, ages, occupations, roles, nationalities, locations, phone numbers, or schedules). You may recommend lessons, exercises, educational activities, and learning strategies, but NEVER personal information. During onboarding, ask the student for the required information, WAIT for the student\'s actual response, record EXCLUSIVELY what the student explicitly provided, and if a response is unclear or silent, ask again calmly without guessing.'
+  );
+
   if (input.learner?.learningGoal) {
     lines.push(`Learning Goal: ${input.learner.learningGoal}`);
   }

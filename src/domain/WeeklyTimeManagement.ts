@@ -126,9 +126,8 @@ export function computeWeeklyScheduleMetrics(
     grayWidthPct = 0;
   }
 
-  const overGoalWarningEs = isOverGoal
-    ? `⚠️ Has programado ${formatHoursSpanishPhrase(scheduledMinutes)} de estudio. Tu meta semanal es de ${formatHoursSpanishPhrase(weeklyGoalMinutes)}. Has excedido tu meta por ${formatHoursSpanishPhrase(excessMinutes)}.`
-    : null;
+  // Weekly availability and weekly study goals are independent: greater availability is a flexibility advantage, not a warning.
+  const overGoalWarningEs: string | null = null;
 
   return {
     weeklyGoalHours,

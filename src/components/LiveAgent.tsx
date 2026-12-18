@@ -25,14 +25,17 @@ import { parseAndRenderEmojis } from './VoyagerEmoji';
 import {
   VOYAGER_ASSISTANT_NAVIGATE_EVENT,
   VOYAGER_ASSISTANT_START_LESSON_EVENT,
-  VOYAGER_QUESTIONNAIRE_PROPOSAL_EVENT,
+  VOYAGER_QUESTIONNAIRE_ANSWER_EVENT,
   VoiceAssistantSection,
-  type VoiceWelcomeQuestionnaireProposalPayload,
+  type VoiceWelcomeQuestionnaireAnswerPayload,
 } from '../domain/VoyagerVoiceAssistant';
 import {
+  type TeacherReferralAnswerValue,
   type WelcomeQuestionnaireState,
   type WelcomeQuestionnaireStep,
-  applyVoyagerProposalToState,
+  applyStudentOnboardingAnswerToState,
+  buildAvailabilityFlexibilityMessage,
+  buildFriendlyInactivityPauseMessage,
   buildQuestionnaireLiveContextSummary,
   buildQuestionnaireProfilePayload,
   buildQuestionnaireStepPrompt,
@@ -42,10 +45,14 @@ import {
   formatStudentScheduleSummary,
   formatWeeklyHoursLabel,
   getOptionLabel,
+  OFFICIAL_WELCOME_MESSAGE_ES,
+  RESUME_CONVERSATION_LABEL_EN,
+  RESUME_CONVERSATION_LABEL_ES,
   getOptionsForStep,
   isMinorAge,
   isTrackAllowedForAge,
   isUniversityAllowedForAge,
+  matchCountryOfResidenceFromText,
   matchOptionFromText,
   parseAgeFromText,
   parseWeeklyHoursValue,
@@ -54,10 +61,17 @@ import {
   shouldAutoAssignStudentForAge,
   shouldStartWelcomeQuestionnaire,
 } from '../domain/WelcomeQuestionnaire';
+import type { DisconnectReason } from './useConversationSession';
 import {
   applyVoiceAvailabilityToLocalStorage,
   type StudentScheduleWindow,
 } from '../domain/WeeklyTimeManagement';
+import { applyOnboardingPersonalizedCalendar } from '../domain/PersonalizedCalendarPlanner';
+import {
+  extractTeacherInviteFromLocation,
+  lookupRegisteredTeacher,
+  saveOnboardingTeacherReferral,
+} from '../services/teacherReferralService';
 import { WelcomeQuestionnaireCard } from './WelcomeQuestionnaireCard';
 
 import { ProgressDashboard } from './ProgressDashboard';
@@ -1804,7 +1818,7 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
   }, [welcomeQuestionnaire]);
   const [voyagerSelectedIndicator, setVoyagerSelectedIndicator] = useState<{
     step: WelcomeQuestionnaireStep;
-    value: string | number | string[] | StudentScheduleWindow[];
+    value: string | number | string[] | StudentScheduleWindow[] | TeacherReferralAnswerValue;
   } | null>(null);
   const voyagerSelectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1960,41 +1974,103 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
   const [inputText, setInputText] = useState<string>('');
   const [isTtsSpeaking, setIsTtsSpeaking] = useState<boolean>(false);
   const [isInactivityPaused, setIsInactivityPaused] = useState<boolean>(false);
+  const [isResumingFromInactivity, setIsResumingFromInactivity] = useState<boolean>(false);
+  const [isUnexpectedlyDisconnected, setIsUnexpectedlyDisconnected] = useState<boolean>(false);
   const selectedLangRef = useRef<'EN' | 'ES'>('ES');
+  const rightPanelTabRef = useRef(rightPanelTab);
+  rightPanelTabRef.current = rightPanelTab;
+  const isLoggedInRef = useRef<boolean>(false);
   const isConnectedRef = useRef<boolean>(false);
   const sendTextRef = useRef<((text: string) => void) | null>(null);
 
-  // Silent automatic pause: stops timers without any spoken prompt
+  const activeStudentFirstNameRef = useRef<string>('');
+  activeStudentFirstNameRef.current = (
+    welcomeQuestionnaire.answers.firstName ||
+    verifiedIdentity.firstName ||
+    extractVerifiedFirstName(userName) ||
+    ''
+  ).trim();
+
+  // Friendly intentional inactivity pause: display personalized canonical message ONCE (Puck speaks it verbally before closing WS)
   const handleAutoPause = useCallback((reason: 'inactivity') => {
     if (reason === 'inactivity') {
-      const announcementText = selectedLangRef.current === 'EN'
-        ? "Lesson paused due to inactivity."
-        : "Sesión en pausa por inactividad.";
+      const lang: 'EN' | 'ES' = isLoggedInRef.current ? selectedLangRef.current : 'ES';
+      const studentFirstName =
+        welcomeQuestionnaireRef.current.answers.firstName || activeStudentFirstNameRef.current;
+      const pauseText = buildFriendlyInactivityPauseMessage(studentFirstName, lang);
+      const targetTab = rightPanelTabRef.current === 'home' ? 'home' : 'chat';
 
       setIsInactivityPaused(true);
+      setIsResumingFromInactivity(false);
+      setIsUnexpectedlyDisconnected(false);
 
-      // Automatic pausing must NOT produce any spoken announcement (silent pause)
-      voyagerVoice.silenceAll();
-
-      setChatMessages(prev => [
-        ...prev,
-        {
-          id: `msg_pause_${Date.now()}`,
-          sender: 'system',
-          text: `⏸️ ${announcementText}`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          timeMs: Date.now()
+      setChatMessages(prev => {
+        const lastOnTab = [...prev].reverse().find(m => (m.tab || 'chat') === targetTab);
+        if (lastOnTab?.isInactivityPause) {
+          return prev;
         }
-      ]);
+        return [
+          ...prev,
+          {
+            id: `msg_inactivity_pause_${Date.now()}`,
+            sender: 'voyager',
+            text: pauseText,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            timeMs: Date.now(),
+            tab: targetTab,
+            isInactivityPause: true,
+          }
+        ];
+      });
+    }
+  }, []);
+
+  const handleSessionConnected = useCallback(() => {
+    setIsInactivityPaused(false);
+    setIsResumingFromInactivity(false);
+    setIsUnexpectedlyDisconnected(false);
+  }, []);
+
+  const handleSessionDisconnect = useCallback((reason: DisconnectReason) => {
+    setIsResumingFromInactivity(false);
+    if (reason === 'inactivity_pause') {
+      setIsInactivityPaused(true);
+      setIsUnexpectedlyDisconnected(false);
+      return;
+    }
+    if (reason === 'unexpected') {
+      const lang: 'EN' | 'ES' = isLoggedInRef.current ? selectedLangRef.current : 'ES';
+      const targetTab = rightPanelTabRef.current === 'home' ? 'home' : 'chat';
+      setIsUnexpectedlyDisconnected(true);
+      setChatMessages(prev => {
+        const lastOnTab = [...prev].reverse().find(m => (m.tab || 'chat') === targetTab);
+        if (lastOnTab?.isInactivityPause || lastOnTab?.isUnexpectedDisconnect) {
+          return prev;
+        }
+        return [
+          ...prev,
+          {
+            id: `msg_unexpected_disconnect_${Date.now()}`,
+            sender: 'voyager',
+            text: translations[lang].unexpectedDisconnectMsg,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            timeMs: Date.now(),
+            tab: targetTab,
+            isUnexpectedDisconnect: true,
+          }
+        ];
+      });
     }
   }, []);
 
   const handleResumeFromInactivity = useCallback(() => {
-    if (isInactivityPaused) {
+    if (isInactivityPaused || isUnexpectedlyDisconnected) {
       setIsInactivityPaused(false);
+      setIsUnexpectedlyDisconnected(false);
+      setIsResumingFromInactivity(false);
       voyagerVoice.silenceAll();
     }
-  }, [isInactivityPaused]);
+  }, [isInactivityPaused, isUnexpectedlyDisconnected]);
 
   const [isNonBillableSession, setIsNonBillableSession] = useState<boolean>(false);
 
@@ -2038,6 +2114,7 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
   addUserMessage,
   connect,
   disconnect,
+  enableVoiceInput,
   sendText,
   sendContextUpdate,
   stopPlayback,
@@ -2065,8 +2142,15 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
      isSpeakingOrTtsActive: isTtsSpeaking,
      isUserTyping: inputText.trim().length > 0,
      onAutoPause: handleAutoPause,
+     onConnected: handleSessionConnected,
+     onDisconnect: handleSessionDisconnect,
      isNonBillableSession,
      isMicDisabled: welcomeQuestionnaire.active && welcomeQuestionnaire.step === 'name',
+     inactivityUserFirstName:
+       welcomeQuestionnaire.answers.firstName ||
+       verifiedIdentity.firstName ||
+       extractVerifiedFirstName(userName) ||
+       undefined,
      userAge:
        welcomeQuestionnaire.answers.ageApproved && welcomeQuestionnaire.answers.age !== null
          ? String(welcomeQuestionnaire.answers.age)
@@ -2076,6 +2160,11 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
   useEffect(() => {
     isConnectedRef.current = isConnected;
     sendTextRef.current = sendText;
+    if (isConnected) {
+      setIsInactivityPaused(false);
+      setIsResumingFromInactivity(false);
+      setIsUnexpectedlyDisconnected(false);
+    }
   }, [isConnected, sendText]);
 
   useEffect(() => {
@@ -3368,6 +3457,10 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
   const isLoggedIn = useMemo(() => {
     return Boolean(authUser || auth.currentUser);
   }, [authUser]);
+
+  useEffect(() => {
+    isLoggedInRef.current = isLoggedIn;
+  }, [isLoggedIn]);
 
   const isCurrentUserAdmin = useMemo(() => {
     if (!isLoggedIn) return false;
@@ -5134,11 +5227,12 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
           ? 'The user has just entered the Main Landing Page and has NOT selected a lesson. Give a warm, natural, open-ended welcome and DO NOT assume or suggest continuing a previous lesson.'
           : 'El usuario acaba de ingresar a la página principal y NO ha seleccionado ninguna lección. Da una bienvenida cálida, natural y abierta, y NO asumas ni sugieras continuar una lección anterior.';
 
+      const brandSpeechCue = `[MANDATORY SPEECH-ONLY DELIVERY — APPLY SILENTLY: Speak natural Spanish for "Yo soy", then make a clean phonological switch into pure General American English for the full brand name "USA Voyager" — the American English letters "U-S-A", followed by NASA's "Voyager" articulated cleanly in THREE distinct American English syllables (same 3-syllable rhythm as "passenger"): (1) stressed "VOY" starting with crisp English labiodental V as in "voice", (2) distinct short unstressed middle vowel "uh", (3) crisp English J as in "job" + natural American English R. Write strictly "USA Voyager" with zero phonetic notation.]`;
       const welcomePrompt = isGuestVisitor
-        ? `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA (VOZ DESACTIVADA EN EL PASO DE NOMBRE): Habla en español natural y cercano con tu voz de Voyager. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA en español ("bo-ya-her" ni "vo-ya-her"). NO inventes nombres, NO enseñes inglés todavía y NO pidas hacer clic en Google por ahora; estamos practicando el onboarding de un nuevo cliente. Di exactamente esta bienvenida breve: "Soy Voyager, tu tutor de inglés. Puedes hablarme o escribir. Por favor pon tu nombre completo para que quede correcto en las casillas de abajo y toca \"Confirmar nombre\"." NO digas "La voz se activará automáticamente para las demás preguntas" ni menciones que la voz se activará después, NO agregues "¿Cómo te llamas?" al final, NO digas "¡Perfecto, anotado!" y NO pases a la edad todavía.]`
+        ? `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA (VOZ DESACTIVADA EN EL PASO DE NOMBRE): Habla en español natural y cercano con tu voz de USA Voyager. ${brandSpeechCue} NO inventes nombres, NO enseñes inglés todavía y NO pidas hacer clic en Google por ahora; estamos practicando el onboarding de un nuevo cliente. Di EXACTAMENTE y SOLO esta bienvenida oficial palabra por palabra una sola vez (NUNCA reemplaces "tu pasaporte al inglés americano" por "tu tutor de inglés", NO agregues texto antes ni después): "${OFFICIAL_WELCOME_MESSAGE_ES}" NO repitas el saludo dos veces, NO agregues "¿Cómo te llamas?" al final, NO digas "¡Perfecto, anotado!" y NO pases a la edad todavía.]`
         : selectedLang === 'EN'
-          ? `[MANDATORY SYSTEM INSTRUCTION — MAIN LANDING PAGE WELCOME: Greet the user immediately in your natural Voyager voice in English (always pronounce "Voyager" in crisp American English "VOY-uh-jer"). ${nameAccuracyRule} ${landingBoundaryRule} Deliver a warm, conversational greeting such as: "${roleWelcomeText}". Keep it concise and open-ended.]`
-          : `[INSTRUCCIÓN DE SISTEMA MANDATORIA — BIENVENIDA EN PÁGINA PRINCIPAL: Saluda al usuario inmediatamente en tu voz natural de Voyager en español. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA con fonética española ("bo-ya-her" ni "vo-ya-her"). ${nameAccuracyRule} ${landingBoundaryRule} Ofrece un saludo cálido y conversacional como: "${roleWelcomeText}". Manténlo breve y abierto.]`;
+          ? `[MANDATORY SYSTEM INSTRUCTION — MAIN LANDING PAGE WELCOME: Greet the user immediately in your natural USA Voyager voice in English. ${brandSpeechCue} ${nameAccuracyRule} ${landingBoundaryRule} Deliver a warm, conversational greeting such as: "${roleWelcomeText}". Keep it concise and open-ended.]`
+          : `[INSTRUCCIÓN DE SISTEMA MANDATORIA — BIENVENIDA EN PÁGINA PRINCIPAL: Saluda al usuario inmediatamente en tu voz natural de USA Voyager en español. ${brandSpeechCue} ${nameAccuracyRule} ${landingBoundaryRule} Ofrece un saludo cálido y conversacional como: "${roleWelcomeText}". Manténlo breve y abierto.]`;
 
       if (typeof window !== 'undefined' && window.speechSynthesis) {
         try {
@@ -5585,12 +5679,15 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
      const nextPrompt = buildQuestionnaireStepPrompt(nextState.step, nextState.answers, lang);
      const nextOptions = getOptionsForStep(nextState.step, nextState.answers.age);
-     const optionsHint =
-       nextOptions.length > 0
-         ? ` Briefly describe these exact options aloud so the user can tell you which one to pick: ${nextOptions
-             .map((o) => (lang === 'ES' ? `${o.labelES}${o.descriptionES ? ` (${o.descriptionES})` : ''}` : `${o.labelEN}${o.descriptionEN ? ` (${o.descriptionEN})` : ''}`))
-             .join('; ')}.`
-         : '';
+     const shouldMentionOptionsBrief =
+       nextOptions.length > 0 &&
+       nextState.step !== 'english_level' &&
+       nextState.step !== 'personal_interests';
+     const optionsHint = shouldMentionOptionsBrief
+       ? ` Only mention options that are actually visible on screen (${nextOptions
+           .map((o) => (lang === 'ES' ? o.labelES : o.labelEN))
+           .join(', ')}). NEVER suggest options not shown on screen.`
+       : '';
      const typedFirst = (nextState.answers.firstName || '').trim();
      const nameRule = typedFirst
        ? `Address the user ONLY as "${typedFirst}" — NEVER use any other name or prior account name.`
@@ -5598,15 +5695,15 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      const approvedAge = nextState.answers.ageApproved ? nextState.answers.age : null;
      const ageRule =
        approvedAge !== null && isMinorAge(approvedAge)
-         ? `Approved age is ${approvedAge} (MINOR <18): immediately use warm, encouraging, age-appropriate language and strict minor protections.`
+         ? `Approved age is ${approvedAge} (MINOR <18): use friendly, natural, warm, age-appropriate language with strict minor protections.`
          : approvedAge !== null
-           ? `Approved age is ${approvedAge}: adapt your tone, vocabulary, and examples to this age immediately.`
+           ? `Approved age is ${approvedAge}: adapt your tone naturally to this age.`
            : '';
      const profileOnlyRule =
-       'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): Do NOT teach English, do NOT ask open-ended tutoring or topic questions (e.g. never ask what they want to practice today), do NOT mention prior goals/travel history, and do NOT go off-topic. Always pronounce "Voyager" in crisp American English ("VOY-uh-jer"). Max 1–2 short sentences.';
+       'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): Use friendly, natural, concise, age-appropriate language — NO exaggerated compliments, NO unnecessary explanations, NO corporate language. NEVER suggest options that are not displayed on screen. STRICT STAGE SYNCHRONIZATION: ONLY talk about the current visible step; NEVER ask the student to press a button that is not yet on screen; NEVER ask for final review or mention "Guardar mis datos" before review_approval. STRICT PERSONAL INFORMATION POLICY: NEVER propose, assume, estimate, infer, or invent personal information (age, country, timezone, occupation, schedule). Ask each question ONCE and wait patiently. Pronounce "USA Voyager" in crisp American English ("yoo-ess-AY VOY-uh-jer"). Max 1–2 short sentences.';
      const choiceVoiceConfirm = confirmedLabel
-       ? `MANDATORY VOICE CONFIRMATION: First explicitly confirm the student's chosen answer ("${confirmedLabel}") aloud in Voyager's voice warmly.`
-       : 'MANDATORY VOICE CONFIRMATION: First briefly confirm the student\'s selection aloud in Voyager\'s voice warmly.';
+       ? `Briefly and naturally confirm "${confirmedLabel}" aloud without exaggerated praise.`
+       : 'Briefly confirm their answer aloud naturally.';
 
      const deliverVoiceCue = (cue: string) => {
        if (isConnectedRef.current) {
@@ -5618,48 +5715,79 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
 
      if (nextState.step === 'review_approval') {
        deliverVoiceCue(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE REVIEW: ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} All profile questions are answered. Then briefly invite them in ${lang === 'ES' ? 'Spanish' : 'English'} to review their summary on screen and approve to save or edit any answer. ${ageRule}]`
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STAGE 11 FINAL REVIEW: ${profileOnlyRule} ${nameRule} Say naturally in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" ${ageRule}]`
        );
        return;
      }
 
      if (nextState.step === 'completed') {
        deliverVoiceCue(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE COMPLETED: ${profileOnlyRule} ${nameRule} ${nextState.isDemoMode ? 'The Demo Onboarding profile summary was approved (no real profile modified).' : 'The user explicitly approved and saved their profile.'} Warmly confirm aloud in Voyager's voice in ${lang === 'ES' ? 'Spanish' : 'English'} that their profile is ready using their name (${typedFirst}). ${ageRule}]`
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE COMPLETED: ${profileOnlyRule} ${nameRule} ${nextState.isDemoMode ? 'The Demo Onboarding profile summary was saved (no real account modified).' : 'The student saved their profile and personalized calendar.'} Warmly confirm aloud in ${lang === 'ES' ? 'Spanish' : 'English'} that their profile and calendar are ready using their name (${typedFirst}). ${ageRule}]`
+       );
+       return;
+     }
+
+     if (nextState.step === 'age') {
+       deliverVoiceCue(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (age): ${profileOnlyRule} ${nameRule} Ask ONLY this exact natural question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" Wait silently for the student's actual age. ${ageRule}]`
+       );
+       return;
+     }
+
+     if (nextState.step === 'country_of_residence') {
+       deliverVoiceCue(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (country_of_residence): ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} Ask ONLY this exact question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" This asks where they currently live (NOT nationality), and NEVER assume a country or timezone. ${ageRule}]`
+       );
+       return;
+     }
+
+     if (nextState.step === 'personal_interests') {
+       deliverVoiceCue(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (personal_interests): ${profileOnlyRule} ${nameRule} Say ONLY this natural message in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" NEVER suggest options not visible on screen and avoid exaggerated compliments. ${ageRule}]`
        );
        return;
      }
 
      if (nextState.step === 'student_weekly_time') {
        deliverVoiceCue(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (student_weekly_time): ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} Then ask ONLY this exact simple question in ${lang === 'ES' ? 'Spanish' : 'English'} (expect a simple number; do NOT list preset hour cards and do NOT collect specific days or times in this step): "${nextPrompt}". ${ageRule}]`
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (student_weekly_time): ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} Ask ONLY this simple study-goal question in ${lang === 'ES' ? 'Spanish' : 'English'} (expect a number): "${nextPrompt}" ${ageRule}]`
        );
        return;
      }
 
      if (nextState.step === 'student_schedule') {
-       const weeklyConfirmNote =
-         nextState.answers.studentWeeklyHours !== null
-           ? lang === 'ES'
-             ? ` MANDATORY VOICE CONFIRMATION: First explicitly confirm their total weekly availability (${formatWeeklyHoursLabel(nextState.answers.studentWeeklyHours, 'ES')}) aloud in Voyager's voice and tell them they can change it later.`
-             : ` MANDATORY VOICE CONFIRMATION: First explicitly confirm their total weekly availability (${formatWeeklyHoursLabel(nextState.answers.studentWeeklyHours, 'EN')}) aloud in Voyager's voice and tell them they can change it later.`
-           : ` ${choiceVoiceConfirm}`;
+       const goalHours = nextState.answers.studentWeeklyHours;
+       const flexibilityContext =
+         goalHours !== null
+           ? ` Weekly availability and weekly study goal (${goalHours}h) are TWO INDEPENDENT VALUES. Greater availability than ${goalHours} hours is an ADVANTAGE (more flexibility), NEVER an inconsistency or error. NEVER tell them to reduce availability, NEVER add warnings, and NEVER add "puedes cambiarlo después". After they share availability, respond warmly like: "${buildAvailabilityFlexibilityMessage(goalHours, lang)}". Clarify ambiguous time ranges before registering.`
+           : '';
        deliverVoiceCue(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (student_schedule): ${profileOnlyRule} ${nameRule}${weeklyConfirmNote} Then ask ONLY this single question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}". Allow different times per day and multiple blocks per day; provide child-friendly follow-ups if they are unsure; then show the weekly schedule with total weekly hours for confirmation against availability and say they can change it later. ${ageRule}]`
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (student_schedule): ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} Ask ONLY this single question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".${flexibilityContext} ${ageRule}]`
        );
        return;
      }
 
      if (nextState.step === 'english_level') {
+       const flexAck =
+         nextState.answers.studentWeeklyHours !== null
+           ? `First say warmly: "${buildAvailabilityFlexibilityMessage(nextState.answers.studentWeeklyHours, lang)}".`
+           : choiceVoiceConfirm;
        deliverVoiceCue(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (english_level): ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} Then ask ONLY: "${nextPrompt}" with ONLY these exact 4 options (NO A1–C2 labels, NO "No estoy seguro", NO extra descriptions): ${nextOptions.map((o) => (lang === 'ES' ? o.labelES : o.labelEN)).join(', ')}. ${ageRule}]`
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (english_level): ${profileOnlyRule} ${nameRule} ${flexAck} Then ask ONLY: "${nextPrompt}" IMPORTANT: Do NOT read every option aloud because the options are already visible on screen (only read them if the student asks for help). ${ageRule}]`
+       );
+       return;
+     }
+
+     if (nextState.step === 'teacher_referral') {
+       deliverVoiceCue(
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (teacher_referral): ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} Ask ONLY this exact question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" Do NOT mention final review or "Guardar mis datos" yet. ${ageRule}]`
        );
        return;
      }
 
      const ackInstruction = skipDuplicateAck
-       ? `You ALREADY said a short acknowledgment for "${confirmedLabel || 'their answer'}" — do NOT repeat "¡Perfecto!" or repeat the user's name twice. Briefly confirm "${confirmedLabel || 'their answer'}" aloud in Voyager's voice and ask ONLY this exact next profile question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".`
-       : `${choiceVoiceConfirm} Do NOT repeat "¡Perfecto!" or the user's name twice, and ask ONLY this exact next profile question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".`;
+       ? `Briefly confirm "${confirmedLabel || 'their answer'}" naturally and ask ONLY this exact next profile question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".`
+       : `${choiceVoiceConfirm} Ask ONLY this exact next profile question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}".`;
 
      deliverVoiceCue(
        `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (${nextState.step}): ${profileOnlyRule} ${nameRule} ${ackInstruction}${optionsHint} ${ageRule}]`
@@ -5698,6 +5826,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      const cleanedFirst = firstName.trim();
      const cleanedLast = lastName.trim();
      if (!cleanedFirst) return;
+     recordGenuineActivity();
      const fullName = [cleanedFirst, cleanedLast].filter(Boolean).join(' ');
      const current = welcomeQuestionnaireRef.current;
      if (!current.isDemoMode) {
@@ -5711,14 +5840,17 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
        lastName: cleanedLast,
      });
      setWelcomeQuestionnaire(nextState);
+     // Enable conversational voice interaction immediately after confirming full name (inside user click gesture)
+     void enableVoiceInput();
      syncQuestionnaireContextToSession(nextState, { verifiedDisplayName: fullName });
      cueVoyagerForQuestionnaireStep(nextState, fullName);
    },
-   [addUserMessage, cueVoyagerForQuestionnaireStep, syncQuestionnaireContextToSession]
+   [addUserMessage, cueVoyagerForQuestionnaireStep, enableVoiceInput, recordGenuineActivity, syncQuestionnaireContextToSession]
  );
 
  const handleQuestionnaireConfirmAge = useCallback(
    (age: number, fromVoiceTool = false) => {
+     recordGenuineActivity();
      const clamped = Math.max(5, Math.min(120, Math.floor(age)));
      const current = welcomeQuestionnaireRef.current;
      if (!current.isDemoMode) {
@@ -5735,11 +5867,58 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      // Always confirm via Voyager voice (if connected, queues/flushes cleanly after policy reconnect; if disconnected, connects voice)
      cueVoyagerForQuestionnaireStep(nextState, ageDisplay, fromVoiceTool);
    },
-   [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
+   [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, recordGenuineActivity, selectedLang, syncQuestionnaireContextToSession]
  );
+
+  const handleQuestionnaireConfirmCountry = useCallback(
+    (country: string, fromVoiceTool = false) => {
+      recordGenuineActivity();
+      const cleaned = country.trim();
+      if (!cleaned) return;
+      if (!fromVoiceTool) {
+        addUserMessage(cleaned);
+      }
+      const nextState = commitApprovedStepAnswer(
+        welcomeQuestionnaireRef.current,
+        'country_of_residence',
+        cleaned
+      );
+      setWelcomeQuestionnaire(nextState);
+      syncQuestionnaireContextToSession(nextState);
+      if (!fromVoiceTool) {
+        cueVoyagerForQuestionnaireStep(nextState, cleaned);
+      }
+    },
+    [addUserMessage, cueVoyagerForQuestionnaireStep, recordGenuineActivity, syncQuestionnaireContextToSession]
+  );
+
+  const handleQuestionnaireConfirmTeacherReferral = useCallback(
+    (referral: TeacherReferralAnswerValue, fromVoiceTool = false) => {
+      recordGenuineActivity();
+      const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
+      const label = referral.referredByTeacher
+        ? referral.referringTeacherName.trim() || (lang === 'ES' ? 'Sí' : 'Yes')
+        : 'No';
+      if (!fromVoiceTool) {
+        addUserMessage(label);
+      }
+      const nextState = commitApprovedStepAnswer(
+        welcomeQuestionnaireRef.current,
+        'teacher_referral',
+        referral
+      );
+      setWelcomeQuestionnaire(nextState);
+      syncQuestionnaireContextToSession(nextState);
+      if (!fromVoiceTool) {
+        cueVoyagerForQuestionnaireStep(nextState, label);
+      }
+    },
+    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, recordGenuineActivity, selectedLang, syncQuestionnaireContextToSession]
+  );
 
   const handleQuestionnaireSelectOption = useCallback(
     (step: WelcomeQuestionnaireStep, optionId: string, fromVoiceTool = false) => {
+      recordGenuineActivity();
       const current = welcomeQuestionnaireRef.current;
       if (step === 'track' && !isTrackAllowedForAge(optionId, current.answers.age)) {
         return;
@@ -5763,11 +5942,12 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
         cueVoyagerForQuestionnaireStep(nextState, label || optionId);
       }
     },
-    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
+    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, recordGenuineActivity, selectedLang, syncQuestionnaireContextToSession]
   );
 
   const handleQuestionnaireConfirmInterests = useCallback(
     (interests: string[], fromVoiceTool = false) => {
+      recordGenuineActivity();
       const cleaned = sanitizePersonalInterests(interests);
       if (cleaned.length === 0) return;
       const label = cleaned.join(', ');
@@ -5785,11 +5965,12 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
         cueVoyagerForQuestionnaireStep(nextState, label);
       }
     },
-    [addUserMessage, cueVoyagerForQuestionnaireStep, syncQuestionnaireContextToSession]
+    [addUserMessage, cueVoyagerForQuestionnaireStep, recordGenuineActivity, syncQuestionnaireContextToSession]
   );
 
   const handleQuestionnaireConfirmWeeklyTime = useCallback(
     (hours: number, fromVoiceTool = false) => {
+      recordGenuineActivity();
       const clamped = Math.max(1, Math.min(40, Math.round(hours)));
       const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
       const label = formatWeeklyHoursLabel(clamped, lang);
@@ -5807,11 +5988,12 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
         cueVoyagerForQuestionnaireStep(nextState, label);
       }
     },
-    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
+    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, recordGenuineActivity, selectedLang, syncQuestionnaireContextToSession]
   );
 
   const handleQuestionnaireConfirmSchedule = useCallback(
     (windows: StudentScheduleWindow[], fromVoiceTool = false) => {
+      recordGenuineActivity();
       const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
       const label = formatStudentScheduleSummary(windows, lang);
       if (!fromVoiceTool && label) {
@@ -5828,8 +6010,68 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
         cueVoyagerForQuestionnaireStep(nextState, label);
       }
     },
-    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, selectedLang, syncQuestionnaireContextToSession]
+    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, recordGenuineActivity, selectedLang, syncQuestionnaireContextToSession]
   );
+
+  const handleContinueConversation = useCallback(() => {
+    if (isResumingFromInactivity) return;
+    setIsResumingFromInactivity(true);
+    hasSpokenPageWelcomeRef.current = true;
+    recordGenuineActivity();
+    if (typeof resumeTimer === 'function') {
+      resumeTimer();
+    }
+
+    const targetLang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
+    const currentQ = welcomeQuestionnaireRef.current;
+
+    if (currentQ.active) {
+      const liveSummary = buildQuestionnaireLiveContextSummary(currentQ, targetLang);
+      const stepPrompt = buildQuestionnaireStepPrompt(currentQ.step, currentQ.answers, targetLang);
+      const firstName = (currentQ.answers.firstName || '').trim();
+      const nameContext = firstName
+        ? `Address the student ONLY as "${firstName}".`
+        : 'Do NOT invent or guess any name.';
+      const resumeCue =
+        currentQ.step === 'name'
+          ? `[RESUMING CONVERSATION AFTER BRIEF PAUSE — DO NOT REPEAT THE INTRODUCTORY GREETING: ${liveSummary} ${nameContext} Briefly welcome the student back in ONE short, warm sentence in ${targetLang === 'ES' ? 'Spanish' : 'English'} (e.g., "${targetLang === 'ES' ? '¡Aquí estoy de vuelta! Cuando estés listo, escribe tu nombre completo en las casillas de abajo y pulsa Confirmar nombre.' : 'I am right back! Whenever you are ready, enter your full name in the boxes below and press Confirm name.'}") without repeating the full initial greeting.]`
+          : `[RESUMING CONVERSATION AFTER BRIEF PAUSE — DO NOT REPEAT THE INTRODUCTORY GREETING OR RE-ASK CONFIRMED ANSWERS: ${liveSummary} ${nameContext} Preserve all previous answers. Briefly say you are back in ONE short, warm sentence in ${targetLang === 'ES' ? 'Spanish' : 'English'} and continue directly right where you left off with this current step: "${stepPrompt}"]`;
+
+      connect(resumeCue, currentQ.step !== 'name', targetLang)?.catch(() => {
+        setIsResumingFromInactivity(false);
+      });
+      return;
+    }
+
+    const activeChatTab = rightPanelTab === 'home' ? 'home' : 'chat';
+    const recentTurns = chatMessages
+      .filter(
+        (m) =>
+          (m.tab || 'chat') === activeChatTab &&
+          !m.isInactivityPause &&
+          !m.isUnexpectedDisconnect &&
+          m.sender !== 'system' &&
+          Boolean(m.text?.trim())
+      )
+      .slice(-4)
+      .map((m) => `${m.sender === 'user' ? 'Student' : 'USA Voyager'}: ${m.text.trim().slice(0, 220)}`)
+      .join('\n');
+
+    const resumeCue = `[RESUMING CONVERSATION AFTER BRIEF PAUSE — DO NOT REPEAT ANY INTRODUCTORY GREETING: You paused briefly for inactivity and the student just clicked "Continuar conversación".${recentTurns ? `\nRecent conversation context right before the pause:\n${recentTurns}` : ''}\nWarmly say you are back in ONE short sentence in ${targetLang === 'ES' ? 'Spanish' : 'English'} and continue naturally right where the conversation stopped.]`;
+
+    connect(resumeCue, true, targetLang)?.catch(() => {
+      setIsResumingFromInactivity(false);
+    });
+  }, [
+    chatMessages,
+    connect,
+    isLoggedIn,
+    isResumingFromInactivity,
+    recordGenuineActivity,
+    resumeTimer,
+    rightPanelTab,
+    selectedLang,
+  ]);
 
   const handleQuestionnaireApproveAndSaveAll = useCallback(async () => {
     const current = welcomeQuestionnaireRef.current;
@@ -5862,6 +6104,34 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
           replaceAllDays: true,
           days: enabledScheduleDays,
         });
+        applyOnboardingPersonalizedCalendar({
+          studentKey: 'demo_temp_profile',
+          studentId: 'DEMO-TEMP',
+          availabilityWindows: enabledScheduleDays,
+          weeklyStudyGoalHours: current.answers.studentWeeklyHours,
+          selectedLang: lang,
+          isDemoMode: true,
+        });
+      }
+      if (current.answers.referredByTeacher === true) {
+        void saveOnboardingTeacherReferral({
+          studentUid: null,
+          studentId: 'DEMO-TEMP',
+          studentFirstName: current.answers.firstName || payload.name || '',
+          studentAge: current.answers.age,
+          referredByTeacher: true,
+          referringTeacherName: current.answers.referringTeacherName || '',
+          lookupResult: {
+            registered: Boolean(current.answers.referringTeacherRegistered),
+            teacherId: current.answers.referringTeacherId,
+            teacherName: current.answers.referringTeacherRegistered
+              ? current.answers.referringTeacherName
+              : null,
+            source: current.answers.referringTeacherRegistered ? 'directory' : 'unregistered',
+          },
+          authorizationGranted: Boolean(current.answers.referralAuthorizationGranted),
+          isDemoMode: true,
+        });
       }
       const tempProfile: Partial<UserProfileData> = {
         ...payload,
@@ -5873,7 +6143,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
         ...current,
         active: true,
         step: 'completed',
-        pendingProposal: null,
+        studentProvidedDraft: null,
         reviewRejected: false,
         demoSavedPreview: tempProfile,
         savedAt: new Date().toISOString(),
@@ -5909,6 +6179,34 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
           replaceAllDays: true,
           days: enabledScheduleDays,
         });
+        applyOnboardingPersonalizedCalendar({
+          studentKey: storageKey,
+          studentId: uid || savedProfile.studentId || storageKey,
+          availabilityWindows: enabledScheduleDays,
+          weeklyStudyGoalHours: current.answers.studentWeeklyHours,
+          selectedLang: lang,
+          isDemoMode: false,
+        });
+      }
+      if (current.answers.referredByTeacher === true) {
+        await saveOnboardingTeacherReferral({
+          studentUid: uid,
+          studentId: uid || savedProfile.studentId || 'student',
+          studentFirstName: current.answers.firstName || savedProfile.name || payload.name || '',
+          studentAge: current.answers.age,
+          referredByTeacher: true,
+          referringTeacherName: current.answers.referringTeacherName || '',
+          lookupResult: {
+            registered: Boolean(current.answers.referringTeacherRegistered),
+            teacherId: current.answers.referringTeacherId,
+            teacherName: current.answers.referringTeacherRegistered
+              ? current.answers.referringTeacherName
+              : null,
+            source: current.answers.referringTeacherRegistered ? 'directory' : 'unregistered',
+          },
+          authorizationGranted: Boolean(current.answers.referralAuthorizationGranted),
+          isDemoMode: false,
+        });
       }
       setVerifiedProfileDoc(savedProfile);
       if (savedProfile.name) setUserName(savedProfile.name);
@@ -5920,7 +6218,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
        ...current,
        active: false,
        step: 'completed',
-       pendingProposal: null,
+       studentProvidedDraft: null,
        reviewRejected: false,
        savedAt: new Date().toISOString(),
      };
@@ -5961,7 +6259,8 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
  ]);
 
  const handleStartOnboardingDemo = useCallback(() => {
-   const demoState = createDemoOnboardingState();
+   const inviteInfo = extractTeacherInviteFromLocation();
+   const demoState = createDemoOnboardingState(inviteInfo);
    const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
    const targetTab = isLoggedIn ? 'chat' : 'home';
 
@@ -5990,10 +6289,11 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
    }
 
    const step1Prompt = buildQuestionnaireStepPrompt('name', demoState.answers, lang);
+   const brandSpeechCue = `[MANDATORY SPEECH-ONLY DELIVERY — APPLY SILENTLY: Speak natural Spanish for "Yo soy", then make a clean phonological switch into pure General American English for the full brand name "USA Voyager" — the American English letters "U-S-A", followed by NASA's "Voyager" articulated cleanly in THREE distinct American English syllables (same 3-syllable rhythm as "passenger"): (1) stressed "VOY" starting with crisp English labiodental V as in "voice", (2) distinct short unstressed middle vowel "uh", (3) crisp English J as in "job" + natural American English R. Write strictly "USA Voyager" with zero phonetic notation.]`;
    const demoOpeningCue =
      lang === 'ES'
-       ? `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA (VOZ DESACTIVADA EN EL PASO DE NOMBRE): Esta es una sesión completamente nueva sin memoria previa. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA en español ("bo-ya-her" ni "vo-ya-her"). En este momento NO estás enseñando inglés ni ofreciendo lecciones, ejercicios ni temas externos; tu ÚNICA tarea es crear el perfil del usuario paso a paso con las preguntas del cuestionario. Sé breve (1–2 frases). Di exactamente esta bienvenida del Paso 1: "Soy Voyager, tu tutor de inglés. Puedes hablarme o escribir. Por favor pon tu nombre completo para que quede correcto en las casillas de abajo y toca \"Confirmar nombre\"." NO digas "La voz se activará automáticamente para las demás preguntas" ni menciones que la voz se activará después, NO agregues "¿Cómo te llamas?" al final, NO digas "¡Perfecto, anotado!" y NO pases a la edad hasta que el usuario escriba su nombre y apellido y toque Confirmar nombre.]`
-       : `[PROFILE-CREATION-ONLY — WELCOME QUESTIONNAIRE DEMO IN CHARLA (VOICE DISABLED ON NAME STEP): This is a completely fresh session with zero prior memory. Always pronounce "Voyager" in crisp American English ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/). Right now you are NOT teaching English or offering lessons, exercises, or unrelated topics; your ONLY job is to build the user's profile step by step through the questionnaire. Keep it concise (1–2 sentences). Deliver Step 1: "${step1Prompt}". Do NOT mention voice activating automatically for remaining questions, do NOT append "What is your name?", do NOT say "Got it!", and do NOT move to Age until the user types both first and last name and taps Confirm name.]`;
+       ? `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA (VOZ DESACTIVADA EN EL PASO DE NOMBRE): Esta es una sesión completamente nueva sin memoria previa. ${brandSpeechCue} En este momento NO estás enseñando inglés ni ofreciendo lecciones, ejercicios ni temas externos; tu ÚNICA tarea es crear el perfil del usuario paso a paso con las preguntas del cuestionario. Di EXACTAMENTE y SOLO esta bienvenida oficial del Paso 1 palabra por palabra una sola vez (NUNCA reemplaces "tu pasaporte al inglés americano" por "tu tutor de inglés", NO agregues texto antes ni después): "${OFFICIAL_WELCOME_MESSAGE_ES}" NO repitas el saludo dos veces, NO agregues "¿Cómo te llamas?" al final, NO digas "¡Perfecto, anotado!" y NO pases a la edad hasta que el usuario escriba su nombre y apellido y toque Confirmar nombre.]`
+       : `[PROFILE-CREATION-ONLY — WELCOME QUESTIONNAIRE DEMO IN CHARLA (VOICE DISABLED ON NAME STEP): This is a completely fresh session with zero prior memory. ${brandSpeechCue} Right now you are NOT teaching English or offering lessons, exercises, or unrelated topics; your ONLY job is to build the user's profile step by step through the questionnaire. Deliver Step 1 verbatim once: "${step1Prompt}". Do NOT repeat the greeting, do NOT append "What is your name?", do NOT say "Got it!", and do NOT move to Age until the user types both first and last name and taps Confirm name.]`;
 
    // 3. Spin up a brand-new Gemini Live session with zero memory of prior answers
    const launchFreshSession = () => {
@@ -6044,32 +6344,6 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
    syncQuestionnaireContextToSession(updated);
  }, [syncQuestionnaireContextToSession]);
 
-  const handleQuestionnaireApprovePending = useCallback(() => {
-    const pending = welcomeQuestionnaireRef.current.pendingProposal;
-    if (!pending) return;
-    if (pending.step === 'age' && typeof pending.value === 'number') {
-      handleQuestionnaireConfirmAge(pending.value);
-    } else if (pending.step === 'personal_interests' && Array.isArray(pending.value)) {
-      handleQuestionnaireConfirmInterests(pending.value as string[]);
-    } else if (pending.step === 'student_weekly_time' && typeof pending.value === 'number') {
-      handleQuestionnaireConfirmWeeklyTime(pending.value);
-    } else if (pending.step === 'student_schedule' && Array.isArray(pending.value)) {
-      handleQuestionnaireConfirmSchedule(pending.value as StudentScheduleWindow[]);
-    } else if (typeof pending.value === 'string') {
-      handleQuestionnaireSelectOption(pending.step, pending.value);
-    }
-  }, [
-    handleQuestionnaireConfirmAge,
-    handleQuestionnaireConfirmInterests,
-    handleQuestionnaireConfirmSchedule,
-    handleQuestionnaireConfirmWeeklyTime,
-    handleQuestionnaireSelectOption,
-  ]);
-
-  const handleQuestionnaireDismissPending = useCallback(() => {
-    setWelcomeQuestionnaire((prev) => ({ ...prev, pendingProposal: null }));
-  }, []);
-
   const handleQuestionnaireEditStep = useCallback((step: WelcomeQuestionnaireStep) => {
     setWelcomeQuestionnaire((prev) => {
       const targetStep: WelcomeQuestionnaireStep =
@@ -6083,7 +6357,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
         ...prev,
         step: targetStep,
         answers: nextAnswers,
-        pendingProposal: null,
+        studentProvidedDraft: null,
         reviewRejected: false,
       };
       syncQuestionnaireContextToSession(updated);
@@ -6091,20 +6365,25 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
     });
   }, [syncQuestionnaireContextToSession]);
 
-  // Listen for Voyager voice/tool proposals inside CHARLA:
+  // Listen for student-provided onboarding answers captured via voice in CHARLA:
+  // - Strict Personal Information Policy: ONLY accepts answers backed by a server-verified student utterance
   // - Never overwrites typed name
-  // - For AGE: ALWAYS requires Voyager to repeat the age aloud and wait for explicit user confirmation (shouldConfirmPending === true)
-  // - For other steps (track, goals, interests, weekly time, schedule, English level): shows green checkmark briefly and advances cleanly
+  // - For AGE & WEEKLY SCHEDULE: populates the existing input field exclusively with what the student stated
+  //   and waits for explicit confirmation (via the existing Confirm button or voice "sí")
+  // - For other steps (track, goals, interests, weekly time, English level): shows green checkmark briefly and advances cleanly
   useEffect(() => {
-    const onProposal = (e: Event) => {
-      const detail = (e as CustomEvent<VoiceWelcomeQuestionnaireProposalPayload>).detail;
+    const onStudentOnboardingAnswer = (e: Event) => {
+      const detail = (e as CustomEvent<VoiceWelcomeQuestionnaireAnswerPayload>).detail;
       const current = welcomeQuestionnaireRef.current;
       if (!detail || !current.active) return;
 
-      const { nextState, shouldConfirmPending, shouldFinalizeAll } = applyVoyagerProposalToState(
-        current,
-        detail
-      );
+      // Defense-in-depth: never populate any onboarding field without a verified student utterance
+      if (!detail.studentVerifiedUtterance || !detail.studentVerifiedUtterance.trim()) {
+        return;
+      }
+
+      const { nextState, shouldConfirmDraft, shouldFinalizeAll } =
+        applyStudentOnboardingAnswerToState(current, detail);
 
       if (shouldFinalizeAll) {
         void handleQuestionnaireApproveAndSaveAll();
@@ -6116,36 +6395,61 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
         return;
       }
 
-      const pending = nextState.pendingProposal || current.pendingProposal;
+      const draft = nextState.studentProvidedDraft || current.studentProvidedDraft;
       // Age and Weekly Schedule MUST NEVER auto-commit on first voice mention:
-      // - Age: Voyager repeats the exact age aloud first and waits for confirmation.
-      // - Weekly Schedule: Voyager shows the schedule + total weekly hours and prompts confirmation against availability before saving.
+      // - Age: populates the input field exclusively with what the student said, Voyager repeats it aloud, and waits for confirmation.
+      // - Weekly Schedule: populates the schedule fields with what the student said + total weekly hours and waits for confirmation.
       const canAutoConfirm =
-        Boolean(pending) &&
-        (pending!.step === 'age' || pending!.step === 'student_schedule'
-          ? shouldConfirmPending
-          : shouldConfirmPending || detail.approvePending !== false);
+        Boolean(draft) &&
+        (draft!.step === 'age' || draft!.step === 'student_schedule'
+          ? shouldConfirmDraft
+          : shouldConfirmDraft || detail.confirmDraft !== false);
 
-      if (pending && canAutoConfirm) {
+      if (draft && canAutoConfirm) {
         if (voyagerSelectTimerRef.current) {
           clearTimeout(voyagerSelectTimerRef.current);
-        }
-        setVoyagerSelectedIndicator({ step: pending.step, value: pending.value });
-        voyagerSelectTimerRef.current = setTimeout(() => {
-          setVoyagerSelectedIndicator(null);
           voyagerSelectTimerRef.current = null;
-          if (pending.step === 'age' && typeof pending.value === 'number') {
-            handleQuestionnaireConfirmAge(pending.value, true);
-          } else if (pending.step === 'personal_interests' && Array.isArray(pending.value)) {
-            handleQuestionnaireConfirmInterests(pending.value as string[], true);
-          } else if (pending.step === 'student_weekly_time' && typeof pending.value === 'number') {
-            handleQuestionnaireConfirmWeeklyTime(pending.value, true);
-          } else if (pending.step === 'student_schedule' && Array.isArray(pending.value)) {
-            handleQuestionnaireConfirmSchedule(pending.value as StudentScheduleWindow[], true);
-          } else if (typeof pending.value === 'string') {
-            handleQuestionnaireSelectOption(pending.step, pending.value, true);
+        }
+        setVoyagerSelectedIndicator(null);
+        // Commit synchronously so UI step & progress fraction stay strictly synchronized with Voyager's voice
+        if (draft.step === 'age' && typeof draft.value === 'number') {
+          handleQuestionnaireConfirmAge(draft.value, true);
+        } else if (draft.step === 'country_of_residence' && typeof draft.value === 'string') {
+          handleQuestionnaireConfirmCountry(draft.value, true);
+        } else if (draft.step === 'personal_interests' && Array.isArray(draft.value)) {
+          handleQuestionnaireConfirmInterests(draft.value as string[], true);
+        } else if (draft.step === 'student_weekly_time' && typeof draft.value === 'number') {
+          handleQuestionnaireConfirmWeeklyTime(draft.value, true);
+        } else if (draft.step === 'student_schedule' && Array.isArray(draft.value)) {
+          handleQuestionnaireConfirmSchedule(draft.value as StudentScheduleWindow[], true);
+        } else if (
+          draft.step === 'teacher_referral' &&
+          draft.value &&
+          typeof draft.value === 'object' &&
+          !Array.isArray(draft.value)
+        ) {
+          const refVal = draft.value as TeacherReferralAnswerValue;
+          if (refVal.referredByTeacher && refVal.referringTeacherName) {
+            void lookupRegisteredTeacher(refVal.referringTeacherName).then((match) => {
+              const isMinor = isMinorAge(welcomeQuestionnaireRef.current.answers.age);
+              handleQuestionnaireConfirmTeacherReferral(
+                {
+                  referredByTeacher: true,
+                  referringTeacherName: match.teacherName || refVal.referringTeacherName,
+                  referringTeacherId: match.teacherId,
+                  referringTeacherRegistered: match.registered,
+                  referralAuthorizationGranted:
+                    !isMinor && match.registered && Boolean(refVal.referralAuthorizationGranted),
+                },
+                true
+              );
+            });
+          } else {
+            handleQuestionnaireConfirmTeacherReferral(refVal, true);
           }
-        }, 800);
+        } else if (typeof draft.value === 'string') {
+          handleQuestionnaireSelectOption(draft.step, draft.value, true);
+        }
         return;
       }
 
@@ -6155,19 +6459,22 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
       }
     };
 
-    window.addEventListener(VOYAGER_QUESTIONNAIRE_PROPOSAL_EVENT, onProposal);
-    return () => window.removeEventListener(VOYAGER_QUESTIONNAIRE_PROPOSAL_EVENT, onProposal);
+    window.addEventListener(VOYAGER_QUESTIONNAIRE_ANSWER_EVENT, onStudentOnboardingAnswer);
+    return () =>
+      window.removeEventListener(VOYAGER_QUESTIONNAIRE_ANSWER_EVENT, onStudentOnboardingAnswer);
   }, [
     handleQuestionnaireApproveAndSaveAll,
     handleQuestionnaireConfirmAge,
+    handleQuestionnaireConfirmCountry,
     handleQuestionnaireConfirmInterests,
     handleQuestionnaireConfirmSchedule,
+    handleQuestionnaireConfirmTeacherReferral,
     handleQuestionnaireConfirmWeeklyTime,
     handleQuestionnaireSelectOption,
     syncQuestionnaireContextToSession,
   ]);
 
- // Scroll smoothly inside CHARLA or Home Demo when Welcome Questionnaire step or proposal updates
+ // Scroll smoothly inside CHARLA or Home Demo when Welcome Questionnaire step or student draft updates
  useEffect(() => {
    if ((rightPanelTab === 'chat' || rightPanelTab === 'home') && welcomeQuestionnaire.active) {
      setTimeout(() => {
@@ -6178,7 +6485,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
        }
      }, 60);
    }
- }, [rightPanelTab, welcomeQuestionnaire.active, welcomeQuestionnaire.step, welcomeQuestionnaire.pendingProposal]);
+ }, [rightPanelTab, welcomeQuestionnaire.active, welcomeQuestionnaire.step, welcomeQuestionnaire.studentProvidedDraft]);
 
  // Allow voice transcripts asking explicitly for the onboarding questionnaire demo to launch it cleanly
  const lastVoiceDemoTriggerIdRef = useRef<string | null>(null);
@@ -6236,11 +6543,11 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      if (current.step === 'age') {
        const lower = trimmed.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
        if (
-         current.pendingProposal?.step === 'age' &&
-         typeof current.pendingProposal.value === 'number' &&
+         current.studentProvidedDraft?.step === 'age' &&
+         typeof current.studentProvidedDraft.value === 'number' &&
          /^(si|yes|correcto|exacto|asi es|afirmativo|ok|dale|claro|confirmar|aprobar)\b/.test(lower)
        ) {
-         handleQuestionnaireConfirmAge(current.pendingProposal.value);
+         handleQuestionnaireConfirmAge(current.studentProvidedDraft.value);
          return true;
        }
        const parsedAge = parseAgeFromText(trimmed);
@@ -6276,11 +6583,47 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      if (current.step === 'student_schedule') {
        const lower = trimmed.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
        if (
-         current.pendingProposal?.step === 'student_schedule' &&
-         Array.isArray(current.pendingProposal.value) &&
+         current.studentProvidedDraft?.step === 'student_schedule' &&
+         Array.isArray(current.studentProvidedDraft.value) &&
          /^(si|yes|correcto|exacto|asi es|afirmativo|ok|dale|claro|confirmar|aprobar|guardar|perfecto)\b/.test(lower)
        ) {
-         handleQuestionnaireConfirmSchedule(current.pendingProposal.value as StudentScheduleWindow[]);
+         handleQuestionnaireConfirmSchedule(current.studentProvidedDraft.value as StudentScheduleWindow[]);
+         return true;
+       }
+       return false;
+     }
+
+     if (current.step === 'country_of_residence') {
+       const matchedCountry = matchCountryOfResidenceFromText(trimmed);
+       if (matchedCountry) {
+         handleQuestionnaireConfirmCountry(matchedCountry);
+         return true;
+       }
+       return false;
+     }
+
+     if (current.step === 'teacher_referral') {
+       const lower = trimmed.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+       if (/^(no|ninguno|nadie|nope|nah)\b/.test(lower)) {
+         handleQuestionnaireConfirmTeacherReferral({
+           referredByTeacher: false,
+           referringTeacherName: '',
+           referringTeacherId: null,
+           referringTeacherRegistered: false,
+           referralAuthorizationGranted: false,
+         });
+         return true;
+       }
+       if (trimmed.length >= 2 && !/^(si|yes)$/.test(lower)) {
+         void lookupRegisteredTeacher(trimmed).then((match) => {
+           handleQuestionnaireConfirmTeacherReferral({
+             referredByTeacher: true,
+             referringTeacherName: match.teacherName || trimmed,
+             referringTeacherId: match.teacherId,
+             referringTeacherRegistered: match.registered,
+             referralAuthorizationGranted: false,
+           });
+         });
          return true;
        }
        return false;
@@ -6313,8 +6656,11 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      addUserMessage,
      handleQuestionnaireApproveAndSaveAll,
      handleQuestionnaireConfirmAge,
+     handleQuestionnaireConfirmCountry,
      handleQuestionnaireConfirmInterests,
      handleQuestionnaireConfirmName,
+     handleQuestionnaireConfirmSchedule,
+     handleQuestionnaireConfirmTeacherReferral,
      handleQuestionnaireConfirmWeeklyTime,
      handleQuestionnaireRejectSaveAll,
      handleQuestionnaireSelectOption,
@@ -6393,9 +6739,10 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
          setWelcomeQuestionnaire(activeDemo);
        }
        const stepPrompt = buildQuestionnaireStepPrompt(activeDemo.step, activeDemo.answers, 'ES');
+       const brandSpeechCue = `[MANDATORY SPEECH-ONLY DELIVERY — APPLY SILENTLY: Speak natural Spanish for "Yo soy", then make a clean phonological switch into pure General American English for the full brand name "USA Voyager" — the American English letters "U-S-A", followed by NASA's "Voyager" articulated cleanly in THREE distinct American English syllables (same 3-syllable rhythm as "passenger"): (1) stressed "VOY" starting with crisp English labiodental V as in "voice", (2) distinct short unstressed middle vowel "uh", (3) crisp English J as in "job" + natural American English R. Write strictly "USA Voyager" with zero phonetic notation.]`;
        const cleanCue = activeDemo.step === 'name'
-         ? `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA (VOZ DESACTIVADA EN EL PASO DE NOMBRE): Habla en español natural y cercano con tu voz de Voyager. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA en español ("bo-ya-her" ni "vo-ya-her"). NO inventes nombres, NO enseñes inglés todavía y NO pidas hacer clic en Google por ahora; estamos practicando el onboarding de un nuevo cliente. Di exactamente esta bienvenida breve: "Soy Voyager, tu tutor de inglés. Puedes hablarme o escribir. Por favor pon tu nombre completo para que quede correcto en las casillas de abajo y toca \"Confirmar nombre\"." NO digas "La voz se activará automáticamente para las demás preguntas" ni menciones que la voz se activará después, NO agregues "¿Cómo te llamas?" al final, NO digas "¡Perfecto, anotado!" y NO pases a la edad todavía.]`
-         : `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA: Habla en español natural y cercano con tu voz de Voyager. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA en español ("bo-ya-her" ni "vo-ya-her"). Pregunta únicamente el paso actual: "${stepPrompt}".]`;
+         ? `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA (VOZ DESACTIVADA EN EL PASO DE NOMBRE): Habla en español natural y cercano con tu voz de USA Voyager. ${brandSpeechCue} NO inventes nombres, NO enseñes inglés todavía y NO pidas hacer clic en Google por ahora; estamos practicando el onboarding de un nuevo cliente. Di EXACTAMENTE y SOLO esta bienvenida oficial palabra por palabra una sola vez (NUNCA reemplaces "tu pasaporte al inglés americano" por "tu tutor de inglés", NO agregues texto antes ni después): "${OFFICIAL_WELCOME_MESSAGE_ES}" NO repitas el saludo dos veces, NO agregues "¿Cómo te llamas?" al final, NO digas "¡Perfecto, anotado!" y NO pases a la edad todavía.]`
+         : `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA: Habla en español natural y cercano con tu voz de USA Voyager. ${brandSpeechCue} Pregunta únicamente el paso actual: "${stepPrompt}".]`;
        connect(cleanCue, true, 'ES')?.catch(() => {});
      } else {
        connect(undefined, true)?.catch(() => {
@@ -9483,23 +9830,45 @@ ${greetingPrompt}`;
                 .replace(/\s+/g, ' ')
                 .trim();
 
+            const isOfficialOnboardingIntro = (norm: string) =>
+              (norm.startsWith('yo soy usa voyager') ||
+                norm.startsWith('soy usa voyager') ||
+                norm.startsWith('soy voyager') ||
+                norm.startsWith('hola soy voyager') ||
+                norm.startsWith('hola yo soy usa voyager')) &&
+              (norm.includes('pasaporte al ingles') ||
+                norm.includes('confirmar nombre') ||
+                norm.includes('casillas de abajo') ||
+                norm.includes('nombre completo'));
+
             const groupedHomeMsgs: Array<ChatMessage & { mergedIds: string[] }> = [];
             for (const msg of rawHomeMsgs) {
               const isUserMsg = msg.sender === 'user';
               const isSystemMsg = msg.sender === 'system';
+              const isPauseCard = Boolean(msg.isInactivityPause || msg.isUnexpectedDisconnect);
+              const normalizedMsgText = !isUserMsg && !isSystemMsg && !isPauseCard
+                ? normalizeGreetingForDedup(msg.text || '')
+                : '';
+              const canonicalizedMsg =
+                normalizedMsgText && isOfficialOnboardingIntro(normalizedMsgText)
+                  ? { ...msg, text: OFFICIAL_WELCOME_MESSAGE_ES }
+                  : msg;
               const prev = groupedHomeMsgs[groupedHomeMsgs.length - 1];
               const canMergeIntoPrev =
                 !isUserMsg &&
                 !isSystemMsg &&
-                !msg.isEvaluation &&
+                !isPauseCard &&
+                !canonicalizedMsg.isEvaluation &&
                 Boolean(prev) &&
                 prev.sender !== 'user' &&
                 prev.sender !== 'system' &&
+                !prev.isInactivityPause &&
+                !prev.isUnexpectedDisconnect &&
                 !prev.isEvaluation;
 
               if (canMergeIntoPrev && prev) {
                 const prevText = (prev.text || '').trim();
-                const nextText = (msg.text || '').trim();
+                const nextText = (canonicalizedMsg.text || '').trim();
                 const normPrev = normalizeGreetingForDedup(prevText);
                 const normNext = normalizeGreetingForDedup(nextText);
                 const sameOpeningGreeting =
@@ -9507,18 +9876,23 @@ ${greetingPrompt}`;
                   normNext.length >= 20 &&
                   (normNext.includes(normPrev) ||
                     normPrev.includes(normNext) ||
+                    (isOfficialOnboardingIntro(normPrev) && isOfficialOnboardingIntro(normNext)) ||
+                    (normPrev.startsWith('yo soy usa voyager') && normNext.startsWith('yo soy usa voyager')) ||
                     (normPrev.startsWith('soy voyager') && normNext.startsWith('soy voyager')) ||
                     (normPrev.startsWith('hola soy voyager') && normNext.startsWith('hola soy voyager')));
 
                 if (sameOpeningGreeting) {
-                  // Keep only the newer/fuller greeting with the yellow Voyager icon — never stack two greetings
-                  prev.text = nextText.length >= prevText.length ? nextText : prevText;
+                  prev.text = isOfficialOnboardingIntro(normPrev) || isOfficialOnboardingIntro(normNext)
+                    ? OFFICIAL_WELCOME_MESSAGE_ES
+                    : nextText.length >= prevText.length
+                      ? nextText
+                      : prevText;
                 } else if (nextText && !prevText.includes(nextText)) {
                   prev.text = prevText ? `${prevText}\n\n${nextText}` : nextText;
                 }
-                prev.mergedIds.push(msg.id);
+                prev.mergedIds.push(canonicalizedMsg.id);
               } else {
-                groupedHomeMsgs.push({ ...msg, mergedIds: [msg.id] });
+                groupedHomeMsgs.push({ ...canonicalizedMsg, mergedIds: [canonicalizedMsg.id] });
               }
             }
 
@@ -9629,15 +10003,35 @@ ${greetingPrompt}`;
                                 <Bot className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-black stroke-[2.2]" />
                               </div>
                             )}
-                            <div
-                              style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '11pt' }}
-                              className={`whitespace-pre-line leading-snug text-[11pt] transition-all ${
-                                isUser
-                                  ? 'rounded-[20px] px-3.5 py-2.5 bg-[#F3F4F6] text-slate-900 text-right border-0 shadow-none'
-                                  : 'bg-transparent border-0 shadow-none py-0.5 text-slate-800 text-left flex-1'
-                              }`}
-                            >
-                              {cleanedText}
+                            <div className="flex-1 flex flex-col items-start">
+                              <div
+                                style={{ fontFamily: '"Raleway", sans-serif', fontWeight: 400, fontSize: '11pt' }}
+                                className={`whitespace-pre-line leading-snug text-[11pt] transition-all ${
+                                  isUser
+                                    ? 'rounded-[20px] px-3.5 py-2.5 bg-[#F3F4F6] text-slate-900 text-right border-0 shadow-none self-end'
+                                    : 'bg-transparent border-0 shadow-none py-0.5 text-slate-800 text-left w-full'
+                                }`}
+                              >
+                                {cleanedText}
+                              </div>
+                              {(msg.isInactivityPause || msg.isUnexpectedDisconnect) &&
+                                (isInactivityPaused || isUnexpectedlyDisconnected) &&
+                                !isConnected &&
+                                index === groupedHomeMsgs.length - 1 && (
+                                  <div className="mt-2.5 flex items-center">
+                                    <button
+                                      type="button"
+                                      data-testid="resume-conversation-btn"
+                                      disabled={isResumingFromInactivity}
+                                      onClick={handleContinueConversation}
+                                      className="inline-flex items-center justify-center px-5 py-2 rounded-full border border-black bg-[#FEF08A] hover:bg-[#FDE047] active:scale-[0.98] disabled:opacity-65 text-black text-sm font-medium transition-colors cursor-pointer shadow-none"
+                                    >
+                                      {isResumingFromInactivity
+                                        ? ((isLoggedIn ? selectedLang : 'ES') === 'EN' ? 'Connecting...' : 'Conectando...')
+                                        : ((isLoggedIn ? selectedLang : 'ES') === 'EN' ? RESUME_CONVERSATION_LABEL_EN : RESUME_CONVERSATION_LABEL_ES)}
+                                    </button>
+                                  </div>
+                                )}
                             </div>
                           </div>
                         </div>
@@ -9652,6 +10046,7 @@ ${greetingPrompt}`;
                         isDarkMode={false}
                         isSaving={isSavingWelcomeQuestionnaire}
                         robotSrc={voyagerRobot || '/voyager_robot.png'}
+                        onUserActivity={recordGenuineActivity}
                         onRobotClick={() => {
                           if (!isConnected) {
                             voyagerVoice.silenceAll();
@@ -9669,12 +10064,12 @@ ${greetingPrompt}`;
                         }}
                         onConfirmName={handleQuestionnaireConfirmName}
                         onConfirmAge={handleQuestionnaireConfirmAge}
+                        onConfirmCountry={handleQuestionnaireConfirmCountry}
                         onConfirmInterests={handleQuestionnaireConfirmInterests}
                         onConfirmWeeklyTime={handleQuestionnaireConfirmWeeklyTime}
                         onConfirmSchedule={handleQuestionnaireConfirmSchedule}
+                        onConfirmTeacherReferral={handleQuestionnaireConfirmTeacherReferral}
                         onSelectOption={handleQuestionnaireSelectOption}
-                        onApprovePending={handleQuestionnaireApprovePending}
-                        onDismissPending={handleQuestionnaireDismissPending}
                         onEditStep={handleQuestionnaireEditStep}
                         onApproveAndSaveAll={handleQuestionnaireApproveAndSaveAll}
                         onRejectSaveAll={handleQuestionnaireRejectSaveAll}
@@ -10292,14 +10687,18 @@ ${greetingPrompt}`;
    for (const msg of visibleMsgs) {
      const isUserMsg = msg.sender === 'user';
      const isSystemMsg = msg.sender === 'system';
+     const isPauseCard = Boolean(msg.isInactivityPause || msg.isUnexpectedDisconnect);
      const prev = groupedMsgs[groupedMsgs.length - 1];
      const canMergeIntoPrev =
        !isUserMsg &&
        !isSystemMsg &&
+       !isPauseCard &&
        !msg.isEvaluation &&
        Boolean(prev) &&
        prev.sender !== 'user' &&
        prev.sender !== 'system' &&
+       !prev.isInactivityPause &&
+       !prev.isUnexpectedDisconnect &&
        !prev.isEvaluation;
 
      if (canMergeIntoPrev && prev) {
@@ -10368,6 +10767,25 @@ ${greetingPrompt}`;
                   );
                 })()}
               </div>
+
+              {(msg.isInactivityPause || msg.isUnexpectedDisconnect) &&
+                (isInactivityPaused || isUnexpectedlyDisconnected) &&
+                !isConnected &&
+                isLatest && (
+                  <div className="mt-2.5 flex items-center">
+                    <button
+                      type="button"
+                      data-testid="resume-conversation-btn"
+                      disabled={isResumingFromInactivity}
+                      onClick={handleContinueConversation}
+                      className="inline-flex items-center justify-center px-5 py-2 rounded-full border border-black bg-[#FEF08A] hover:bg-[#FDE047] active:scale-[0.98] disabled:opacity-65 text-black text-sm font-medium transition-colors cursor-pointer shadow-none"
+                    >
+                      {isResumingFromInactivity
+                        ? (selectedLang === 'EN' ? 'Connecting...' : 'Conectando...')
+                        : (selectedLang === 'EN' ? RESUME_CONVERSATION_LABEL_EN : RESUME_CONVERSATION_LABEL_ES)}
+                    </button>
+                  </div>
+                )}
 
               {msg.isEvaluation && msg.evaluationRecord && (
                 <div className={`mt-3 pt-3 border-t ${isDarkMode ? "border-white/10" : "border-slate-200"} flex flex-col gap-2.5`}>
@@ -10864,14 +11282,15 @@ ${greetingPrompt}`;
                     pause();
                   }
                 }}
+                onUserActivity={recordGenuineActivity}
                 onConfirmName={handleQuestionnaireConfirmName}
                 onConfirmAge={handleQuestionnaireConfirmAge}
+                onConfirmCountry={handleQuestionnaireConfirmCountry}
                 onConfirmInterests={handleQuestionnaireConfirmInterests}
                 onConfirmWeeklyTime={handleQuestionnaireConfirmWeeklyTime}
                 onConfirmSchedule={handleQuestionnaireConfirmSchedule}
+                onConfirmTeacherReferral={handleQuestionnaireConfirmTeacherReferral}
                 onSelectOption={handleQuestionnaireSelectOption}
-                onApprovePending={handleQuestionnaireApprovePending}
-                onDismissPending={handleQuestionnaireDismissPending}
                 onEditStep={handleQuestionnaireEditStep}
                 onApproveAndSaveAll={handleQuestionnaireApproveAndSaveAll}
                 onRejectSaveAll={handleQuestionnaireRejectSaveAll}

@@ -20,7 +20,13 @@ import {
   resolveContextDomainForLocation,
   resolveVoyagerInteractionContext,
 } from '../services/voyagerContextAwareness';
+import {
+  OFFICIAL_WELCOME_MESSAGE_ES,
+  buildFriendlyInactivityPauseMessage,
+} from '../domain/WelcomeQuestionnaire';
 import type { ContextDomain, ConversationMode, FeedbackLevel, UiLanguage, VoiceSpeed } from '../constitution/types';
+
+export type DisconnectReason = 'manual' | 'inactivity_pause' | 'unexpected' | 'quota' | 'goaway';
 
 export interface SessionContextUpdatePayload {
   domain?: ContextDomain;
@@ -63,7 +69,7 @@ interface UseConversationSessionConfig {
   onOpen: () => void;
   onMessageReceived: (msg: any) => void;
   onError: (error: string) => void;
-  onClose: () => void;
+  onClose: (reason?: DisconnectReason) => void;
   onAutoPause?: (reason: 'inactivity') => void;
   memory?: ConversationMemory;
   hasInteracted: boolean;
@@ -81,6 +87,7 @@ interface UseConversationSessionConfig {
   isUserTyping?: boolean;
   isNonBillableSession?: boolean;
   isMicDisabled?: boolean;
+  inactivityUserFirstName?: string;
 }
 
 export function useConversationSession(config: UseConversationSessionConfig) {
@@ -114,6 +121,7 @@ export function useConversationSession(config: UseConversationSessionConfig) {
     isUserTyping,
     isNonBillableSession = false,
     isMicDisabled = false,
+    inactivityUserFirstName,
   } = config;
 
   const [isConnected, setIsConnected] = useState(false);
@@ -137,6 +145,9 @@ export function useConversationSession(config: UseConversationSessionConfig) {
   const isPausedRef = useRef(false);
   const isMicDisabledRef = useRef(Boolean(isMicDisabled));
   const isSessionActiveRef = useRef(false);
+  const isModelTurnActiveRef = useRef(false);
+  const inactivityUserFirstNameRef = useRef<string | undefined>(inactivityUserFirstName || userName);
+  inactivityUserFirstNameRef.current = inactivityUserFirstName || userName;
   const autoPlayAudioRef = useRef<boolean>(loadUserPreferences().autoPlayAudio);
   const isNonBillableSessionRef = useRef(isNonBillableSession);
   const onUserTranscriptionRef = useRef(onUserTranscription);
@@ -145,9 +156,65 @@ export function useConversationSession(config: UseConversationSessionConfig) {
   const onMessageReceivedRef = useRef(onMessageReceived);
   const onErrorRef = useRef(onError);
   const onCloseRef = useRef(onClose);
+  const onAutoPauseRef = useRef(onAutoPause);
 
   const isAnnouncingPauseRef = useRef<boolean>(false);
   const announcementTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isDeliveringInactivityPauseRef = useRef<boolean>(false);
+  const inactivityDisconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inactivityFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearInactivityPauseTimers = useCallback(() => {
+    if (inactivityDisconnectTimerRef.current) {
+      clearTimeout(inactivityDisconnectTimerRef.current);
+      inactivityDisconnectTimerRef.current = null;
+    }
+    if (inactivityFallbackTimerRef.current) {
+      clearTimeout(inactivityFallbackTimerRef.current);
+      inactivityFallbackTimerRef.current = null;
+    }
+    isDeliveringInactivityPauseRef.current = false;
+  }, []);
+
+  const startMicStream = useCallback(async () => {
+    if (!captureRef.current) {
+      captureRef.current = new AudioCapture();
+    }
+    if (captureRef.current.hasActiveStream()) {
+      await captureRef.current.resume(false).catch(() => {});
+      return;
+    }
+    let sentFrames = 0;
+    await captureRef.current.start((base64Data) => {
+      if (
+        wsRef.current &&
+        wsRef.current.readyState === WebSocket.OPEN &&
+        !isPausedRef.current &&
+        !isMicDisabledRef.current &&
+        !isDeliveringInactivityPauseRef.current &&
+        isSessionActiveRef.current
+      ) {
+        sentFrames++;
+        setFramesSent(prev => prev + 1);
+        wsRef.current.send(JSON.stringify({ audio: base64Data }));
+        if (sentFrames === 1 || sentFrames % 50 === 0) {
+          console.log(`[Client Session] Sent audio frame #${sentFrames} to WS server`);
+        }
+      }
+    });
+  }, []);
+
+  const enableVoiceInput = useCallback(async () => {
+    isMicDisabledRef.current = false;
+    if (!isSessionActiveRef.current || isPausedRef.current || isDeliveringInactivityPauseRef.current) {
+      return;
+    }
+    try {
+      await startMicStream();
+    } catch (err) {
+      console.warn('Could not enable microphone capture:', err);
+    }
+  }, [startMicStream]);
 
   // Keep references updated to avoid closure stale-state issues
   useEffect(() => {
@@ -155,8 +222,12 @@ export function useConversationSession(config: UseConversationSessionConfig) {
   }, [isPaused]);
 
   useEffect(() => {
-    isMicDisabledRef.current = Boolean(isMicDisabled);
-  }, [isMicDisabled]);
+    const disabled = Boolean(isMicDisabled);
+    isMicDisabledRef.current = disabled;
+    if (!disabled && isSessionActiveRef.current && !isPausedRef.current && !isDeliveringInactivityPauseRef.current) {
+      startMicStream().catch(() => {});
+    }
+  }, [isMicDisabled, startMicStream]);
 
   // Subscribe live to SettingsPanel preference changes (voiceSpeed, feedbackLevel, autoPlayAudio)
   useEffect(() => {
@@ -198,11 +269,14 @@ export function useConversationSession(config: UseConversationSessionConfig) {
     onMessageReceivedRef.current = onMessageReceived;
     onErrorRef.current = onError;
     onCloseRef.current = onClose;
+    onAutoPauseRef.current = onAutoPause;
   });
 
   const recordInteraction = useCallback(() => {
+    if (isDeliveringInactivityPauseRef.current) return;
+    lastGenuineActivityTimestampRef.current = Date.now();
     vadRef.current.recordActivity();
-    if (isTimerPausedRef.current || !lastActiveStartTimestampRef.current) {
+    if (isTimerPausedRef.current && isSessionActiveRef.current && !isPausedRef.current) {
       lastActiveStartTimestampRef.current = Date.now();
       setIsTimerPaused(false);
       isTimerPausedRef.current = false;
@@ -337,13 +411,14 @@ export function useConversationSession(config: UseConversationSessionConfig) {
   }, [isConnected, isPaused, isTimerPaused, activeGuidedLesson, isNonBillableSession]);
 
   // Clean WebSocket and media resources using domain abstractions
-  const disconnect = useCallback(() => {
+  const disconnect = useCallback((reason: DisconnectReason = 'manual') => {
+    clearInactivityPauseTimers();
     // Flush accumulated dirty state to Firestore upon ending session
     flushAllPendingUserData().catch(() => {});
 
     setIsConnected(false);
     setIsSessionActive(false);
-    setStatusText('Disconnected');
+    setStatusText(reason === 'inactivity_pause' ? 'Paused' : 'Disconnected');
     setVolume(0);
     setIsPaused(false);
     isPausedRef.current = false;
@@ -376,14 +451,18 @@ export function useConversationSession(config: UseConversationSessionConfig) {
       playbackRef.current = null;
     }
 
-    onClose();
-  }, [onClose]);
+    onCloseRef.current(reason);
+  }, [clearInactivityPauseTimers]);
 
   // Connect to the Live API session proxy on server.ts
   const connect = useCallback(async (initialPrompt?: string, isVoiceConnection: boolean = false, langOverride?: 'EN' | 'ES') => {
+    clearInactivityPauseTimers();
     setError(null);
     setIsPaused(false);
     isPausedRef.current = false;
+    setIsTimerPaused(false);
+    isTimerPausedRef.current = false;
+    lastGenuineActivityTimestampRef.current = Date.now();
     setIsSessionActive(false);
     isSessionActiveRef.current = false;
     vadRef.current.reset();
@@ -420,18 +499,7 @@ export function useConversationSession(config: UseConversationSessionConfig) {
 
       if (shouldStartMic) {
         try {
-          let sentFrames = 0;
-          await captureRef.current.start((base64Data) => {
-            if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && !isPausedRef.current && !isMicDisabledRef.current && isSessionActiveRef.current) {
-              sentFrames++;
-              setFramesSent(prev => prev + 1);
-              vadRef.current.recordActivity();
-              wsRef.current.send(JSON.stringify({ audio: base64Data }));
-              if (sentFrames === 1 || sentFrames % 50 === 0) {
-                console.log(`[Client Session] Sent audio frame #${sentFrames} to WS server`);
-              }
-            }
-          });
+          await startMicStream();
         } catch (captureErr: any) {
           console.warn('Audio capture failed to start immediately:', captureErr);
           if (isVoiceConnection) {
@@ -599,6 +667,9 @@ export function useConversationSession(config: UseConversationSessionConfig) {
             console.log('Gemini session active on backend. Mapping mode instructions via ConversationModePolicy.');
             if (msg.reconnected) {
               console.log('Seamless reconnection complete. Session active.');
+              if (captureRef.current?.hasActiveStream() && !isPausedRef.current && !isMicDisabledRef.current) {
+                captureRef.current.resume(false).catch(() => {});
+              }
               return;
             }
 
@@ -769,28 +840,29 @@ export function useConversationSession(config: UseConversationSessionConfig) {
                       ? "Welcome to your Lesson Index! Here you can explore your lessons and learning materials. If you need any help, just ask me."
                       : "¡Te doy la bienvenida a tu Índice de lecciones! Aquí puedes explorar tus clases y materiales de aprendizaje. Si necesitas algo, solo pregúntame.")
                   : isGuestHomepage
-                  ? "¡Hola! Soy Voyager, tu tutor de inglés americano. Vamos a crear tu perfil en un momento. Para las demás preguntas puedes responderme hablando y yo lo escribo y marco por ti; solo te pido escribir aquí tu nombre y apellido para asegurarme de que quede bien escrito."
+                  ? OFFICIAL_WELCOME_MESSAGE_ES
                   : activeLessonData && activeLessonData.title
                   ? (selectedLang === 'EN'
                       ? `Welcome! I am USA Voyager, your American English tutor. We are working on your lesson: "${activeLessonData.title}". Let's begin!`
                       : `¡Bienvenido! Yo soy USA Voyager, tu tutor de Inglés Americano. Estamos trabajando en tu lección: "${activeLessonData.title}". ¡Vamos a comenzar!`)
                   : (selectedLang === 'EN'
                       ? "Hello! I am USA Voyager, your American English tutor."
-                      : "¡Hola! Soy USA Voyager, tu tutor de inglés americano.");
+                      : "Yo soy USA Voyager, tu pasaporte al inglés americano.");
+                const brandSpeechCue = `[MANDATORY SPEECH-ONLY DELIVERY — APPLY SILENTLY: Speak natural Spanish for "Yo soy", then make a clean phonological switch into pure General American English for the full brand name "USA Voyager" — the American English letters "U-S-A", followed by NASA's "Voyager" articulated cleanly in THREE distinct American English syllables (same 3-syllable rhythm as "passenger"): (1) stressed "VOY" starting with crisp English labiodental V as in "voice", (2) distinct short unstressed middle vowel "uh", (3) crisp English J as in "job" + natural American English R. Write strictly "USA Voyager" with zero phonetic notation.]`;
                 const welcomePrompt = isLessonsTab
-                  ? `[INSTRUCCIÓN CRÍTICA DE SISTEMA — ASISTENTE CONTEXTUAL VOYAGER:
+                  ? `[INSTRUCCIÓN CRÍTICA DE SISTEMA — ASISTENTE CONTEXTUAL USA VOYAGER:
 El usuario ha ingresado al ÍNDICE DE LECCIONES (Lesson Index).
 Tu rol es de asistente de ayuda contextual, NO de profesor de inglés. NO enseñes inglés por defecto ni propongas ejercicios.
-Pronuncia siempre el nombre "Voyager" en inglés estadounidense ("VOY-uh-jer"), nunca en español. Usa siempre saludo singular ("Bienvenido"/"Bienvenida"/"Te doy la bienvenida"), nunca plural "Bienvenidos" para una persona.
-Pronuncia en voz alta con tu voz natural de Voyager la siguiente bienvenida: "${welcomeSpeech}". Luego guarda completo silencio hasta que el estudiante te pregunte algo.]`
+${brandSpeechCue} Usa saludo singular ("Bienvenido"/"Bienvenida"/"Te doy la bienvenida").
+Pronuncia en voz alta con tu voz natural de USA Voyager la siguiente bienvenida: "${welcomeSpeech}". Luego guarda completo silencio hasta que el estudiante te pregunte algo.]`
                   : isGuestHomepage
                   ? `[PROFILE-CREATION-ONLY — DEMO DEL CUESTIONARIO DE BIENVENIDA EN CHARLA:
-Habla en español natural y cercano con tu voz de Voyager. PRONUNCIACIÓN OBLIGATORIA: Pronuncia siempre "Voyager" en inglés estadounidense natural ("VOY-uh-jer", /ˈvɔɪ.ə.dʒər/), NUNCA con fonética española ("bo-ya-her" ni "vo-ya-her").
+Habla en español natural y cercano con tu voz de USA Voyager. ${brandSpeechCue}
 En este momento NO estás enseñando inglés y NO pidas que haga clic en el logo de Google; estamos practicando el onboarding de un nuevo cliente.
-Di brevemente esta bienvenida en voz alta sin mencionar que la voz se activará después: "${welcomeSpeech}". Espera a que el usuario escriba su nombre y apellido.]`
+Di EXACTAMENTE y SOLO esta bienvenida oficial palabra por palabra una sola vez (NUNCA reemplaces "tu pasaporte al inglés americano" por "tu tutor de inglés", NO agregues texto antes ni después): "${welcomeSpeech}". Espera a que el usuario escriba su nombre y apellido.]`
                   : activeLessonData && activeLessonData.title
-                  ? `[INSTRUCCIÓN DE SISTEMA MANDATORIA: Saluda al estudiante en voz alta diciendo: "${welcomeSpeech}". Pronuncia siempre el nombre "Voyager" en inglés estadounidense ("VOY-uh-jer"), nunca con fonética española, y usa saludo singular ("Bienvenido"/"Bienvenida"), nunca plural "Bienvenidos". Conduce la lección "${activeLessonData.title}", explica brevemente el objetivo y formula la primera pregunta o ejercicio de práctica. NO preguntes de qué le gustaría hablar.]`
-                  : `[INSTRUCCIÓN DE SISTEMA MANDATORIA: Preséntate y saluda al usuario en voz alta con tu voz natural de Voyager diciendo: "${welcomeSpeech}". Pronuncia siempre el nombre "Voyager" en inglés estadounidense ("VOY-uh-jer"), nunca con fonética española, y usa saludo singular ("Bienvenido"/"Bienvenida"), nunca plural "Bienvenidos". Luego escucha atentamente la respuesta del usuario y conversa naturalmente en voz alta.]`;
+                  ? `[INSTRUCCIÓN DE SISTEMA MANDATORIA: Saluda al estudiante en voz alta diciendo: "${welcomeSpeech}". ${brandSpeechCue} Usa saludo singular ("Bienvenido"/"Bienvenida"). Conduce la lección "${activeLessonData.title}", explica brevemente el objetivo y formula una sola pregunta o ejercicio breve de práctica. NO preguntes de qué le gustaría hablar.]`
+                  : `[INSTRUCCIÓN DE SISTEMA MANDATORIA: Preséntate y saluda al usuario en voz alta con tu voz natural de USA Voyager diciendo: "${welcomeSpeech}". ${brandSpeechCue} Usa saludo singular ("Bienvenido"/"Bienvenida"). Luego escucha atentamente la respuesta del usuario y conversa naturalmente en voz alta con frases cortas y una sola pregunta a la vez.]`;
 
                 if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
                   wsRef.current.send(JSON.stringify({ text: welcomePrompt }));
@@ -802,7 +874,8 @@ Di brevemente esta bienvenida en voz alta sin mencionar que la voz se activará 
           
           if (msg.sessionEnded) {
             console.log('Session ended gracefully by server:', msg.info);
-            if (msg.isQuotaNotice || (msg.info && (msg.info.includes('spending cap') || msg.info.includes('límite de gasto')))) {
+            const isQuota = Boolean(msg.isQuotaNotice || (msg.info && (msg.info.includes('spending cap') || msg.info.includes('límite de gasto'))));
+            if (isQuota) {
               const quotaNotice = msg.info || (selectedLang === 'EN'
                 ? 'Gemini API monthly spending cap reached. Voice session paused.'
                 : 'Se ha alcanzado el límite de gasto mensual de Gemini API. Sesión de voz pausada.');
@@ -810,7 +883,7 @@ Di brevemente esta bienvenida en voz alta sin mencionar que la voz se activará 
               if (onErrorRef.current) onErrorRef.current(quotaNotice);
               setStatusText(selectedLang === 'EN' ? 'Quota Exceeded' : 'Límite de Cuota');
             }
-            disconnect();
+            disconnect(isQuota ? 'quota' : 'goaway');
             return;
           }
 
@@ -823,7 +896,7 @@ Di brevemente esta bienvenida en voz alta sin mencionar que la voz se activará 
              );
              if (isGoAwayOrAborted) {
                console.log('Session ended due to timeout or GoAway signal:', msg.error);
-               disconnect();
+               disconnect('goaway');
                return;
              }
              const isQuotaOrSpendCap = msg.isQuotaError || (typeof msg.error === 'string' && (
@@ -842,37 +915,83 @@ Di brevemente esta bienvenida en voz alta sin mencionar que la voz se activará 
                setError(quotaErrText);
                if (onErrorRef.current) onErrorRef.current(quotaErrText);
                setStatusText(selectedLang === 'EN' ? 'Quota Exceeded' : 'Límite de Cuota');
-               disconnect();
+               disconnect('quota');
                return;
              }
              console.warn('Server session notice:', msg.error);
              const errText = typeof msg.error === 'string' ? msg.error : JSON.stringify(msg.error);
              setError(errText);
              if (onErrorRef.current) onErrorRef.current(errText);
-             disconnect();
+             disconnect('unexpected');
              return;
           }
 
-          // Article 1 §1.9 Immediate Barge-In: cease audio playback the instant user interrupts
+          // Article 1 §1.9 Immediate Barge-In: cease audio playback the instant user interrupts and keep listening
           if (msg.interrupted) {
+            isModelTurnActiveRef.current = false;
+            lastGenuineActivityTimestampRef.current = Date.now();
             if (playbackRef.current) {
               playbackRef.current.stop();
             }
+            if (captureRef.current?.hasActiveStream() && !isPausedRef.current && !isMicDisabledRef.current && !isDeliveringInactivityPauseRef.current) {
+              captureRef.current.resume(false).catch(() => {});
+            }
           }
 
-          if (msg.userTranscription && !isPausedRef.current) {
+          // After Voyager finishes speaking a turn, flush any short buffered tail and start inactivity clock only AFTER playback finishes
+          if (msg.turnComplete) {
+            isModelTurnActiveRef.current = false;
+            if (playbackRef.current) {
+              playbackRef.current.flush();
+            }
+            const remainingPlaybackMs = playbackRef.current ? playbackRef.current.getRemainingPlaybackMs() : 0;
+            if (!isDeliveringInactivityPauseRef.current) {
+              // Exclude Voyager's speaking and buffered audio playback time from student inactivity
+              lastGenuineActivityTimestampRef.current = Math.max(
+                lastGenuineActivityTimestampRef.current || 0,
+                Date.now() + remainingPlaybackMs
+              );
+            }
+            if (isDeliveringInactivityPauseRef.current) {
+              if (inactivityFallbackTimerRef.current) {
+                clearTimeout(inactivityFallbackTimerRef.current);
+                inactivityFallbackTimerRef.current = null;
+              }
+              const closeDelayMs = Math.min(8000, Math.max(250, remainingPlaybackMs + 200));
+              if (inactivityDisconnectTimerRef.current) {
+                clearTimeout(inactivityDisconnectTimerRef.current);
+              }
+              inactivityDisconnectTimerRef.current = setTimeout(() => {
+                if (isDeliveringInactivityPauseRef.current) {
+                  disconnect('inactivity_pause');
+                }
+              }, closeDelayMs);
+            } else if (captureRef.current?.hasActiveStream() && !isPausedRef.current && !isMicDisabledRef.current) {
+              captureRef.current.resume(false).catch(() => {});
+            }
+          }
+
+          if (msg.userTranscription && !isPausedRef.current && !isDeliveringInactivityPauseRef.current) {
             console.log('[Client Session] User transcription received from server:', msg.userTranscription);
+            lastGenuineActivityTimestampRef.current = Date.now();
+            vadRef.current.recordActivity();
             setLastUserTranscriptionState(msg.userTranscription);
             onUserTranscriptionRef.current(msg.userTranscription);
           }
 
-          if (msg.text && !isPausedRef.current) {
+          if (msg.text && !isPausedRef.current && !isDeliveringInactivityPauseRef.current) {
+            isModelTurnActiveRef.current = true;
+            lastGenuineActivityTimestampRef.current = Date.now();
             console.log('[Client Session] Text response received from server:', msg.text);
             setLastModelResponseState(msg.text);
             onTextResponseRef.current(msg.text, !!msg.showForm);
           }
 
           if (msg.audio && autoPlayAudioRef.current && !isPausedRef.current) {
+            isModelTurnActiveRef.current = true;
+            if (!isDeliveringInactivityPauseRef.current) {
+              lastGenuineActivityTimestampRef.current = Date.now();
+            }
             setChunksReceived(prev => prev + 1);
             if (!playbackRef.current) {
               playbackRef.current = new AudioPlayback();
@@ -887,13 +1006,17 @@ Di brevemente esta bienvenida en voz alta sin mencionar que la voz se activará 
       };
 
       ws.onclose = () => {
-         console.log('WebSocket connection closed');
-         disconnect();
+         isModelTurnActiveRef.current = false;
+         if (!isDeliveringInactivityPauseRef.current) {
+           console.log('WebSocket connection closed');
+         }
+         disconnect(isDeliveringInactivityPauseRef.current ? 'inactivity_pause' : 'unexpected');
       };
 
       ws.onerror = (err) => {
+         isModelTurnActiveRef.current = false;
          console.warn('WebSocket notification:', err);
-         disconnect();
+         disconnect(isDeliveringInactivityPauseRef.current ? 'inactivity_pause' : 'unexpected');
       };
 
     } catch (err: any) {
@@ -1000,10 +1123,9 @@ Di brevemente esta bienvenida en voz alta sin mencionar que la voz se activará 
       } else {
         let sentFrames = 0;
         captureRef.current.start((base64Data) => {
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && !isPausedRef.current && isSessionActiveRef.current) {
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && !isPausedRef.current && !isMicDisabledRef.current && isSessionActiveRef.current) {
             sentFrames++;
             setFramesSent(prev => prev + 1);
-            vadRef.current.recordActivity();
             wsRef.current.send(JSON.stringify({ audio: base64Data }));
           }
         }).catch(() => {});
@@ -1012,6 +1134,7 @@ Di brevemente esta bienvenida en voz alta sin mencionar que la voz se activará 
     if (playbackRef.current) {
       playbackRef.current.init();
     }
+    lastGenuineActivityTimestampRef.current = Date.now();
     vadRef.current.recordActivity();
     playStateSwitchBing('resume');
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -1021,41 +1144,74 @@ Di brevemente esta bienvenida en voz alta sin mencionar que la voz se activará 
     }
   }, []);
 
-  // Inactivity auto-pause with 30s threshold and exact idle time exclusion
+  // Inactivity auto-pause with 30s genuine student inactivity threshold (excludes Voyager speaking, student speech, typing & UI interaction)
   useEffect(() => {
     if (!isConnected && !activeGuidedLesson) return;
 
     const interval = setInterval(() => {
       // Safeguards:
-      // 1. Never interrupt if model is currently speaking (TTS or live playback chunks)
-      const isModelSpeaking = (typeof playbackRef.current?.isPlaying === 'function' && playbackRef.current.isPlaying()) || Boolean(isSpeakingOrTtsActive);
-      // 2. Never interrupt if student is actively speaking into microphone
-      const isStudentSpeaking = volume > 0.05 || (typeof captureRef.current?.isActive === 'function' && captureRef.current.isActive() && typeof vadRef.current?.isSpeaking === 'function' && vadRef.current.isSpeaking());
-      // 3. Never interrupt if student is actively typing or writing in chat
+      // 1. Never count Voyager's own speaking or buffered audio playback time as student inactivity
+      const remainingPlaybackMs =
+        typeof playbackRef.current?.getRemainingPlaybackMs === 'function'
+          ? playbackRef.current.getRemainingPlaybackMs()
+          : 0;
+      const isModelSpeaking =
+        isModelTurnActiveRef.current ||
+        remainingPlaybackMs > 150 ||
+        (typeof playbackRef.current?.isPlaying === 'function' && playbackRef.current.isPlaying()) ||
+        Boolean(isSpeakingOrTtsActive);
+      // 2. Never count active student microphone speech as inactivity
+      const isStudentSpeaking = volume > 0.05;
+      // 3. Never count active student typing or writing in chat as inactivity
       const isStudentTyping = Boolean(isUserTyping);
 
       if (isModelSpeaking || isStudentSpeaking || isStudentTyping) {
-        lastGenuineActivityTimestampRef.current = Date.now();
-        vadRef.current.recordActivity();
+        lastGenuineActivityTimestampRef.current = Math.max(
+          lastGenuineActivityTimestampRef.current || 0,
+          Date.now() + (isModelSpeaking ? remainingPlaybackMs : 0)
+        );
         return;
       }
 
-      if (isPausedRef.current || isTimerPausedRef.current) {
+      if (isPausedRef.current || isTimerPausedRef.current || isDeliveringInactivityPauseRef.current) {
         return;
       }
 
       const inactiveMs = Date.now() - (lastGenuineActivityTimestampRef.current || Date.now());
       if (inactiveMs >= 30000) {
-        if (!isTimerPausedRef.current) {
-          // Pause learning timer and exclude the 30-second inactive interval
-          pauseTimer(true);
-          if (onAutoPause) onAutoPause('inactivity');
+        // Pause learning timer and exclude the 30-second inactive interval
+        pauseTimer(true);
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          isDeliveringInactivityPauseRef.current = true;
+          // Immediately pause mic so zero audio frames or tokens are consumed while delivering pause notice
+          if (captureRef.current) {
+            captureRef.current.pause();
+          }
+          if (onAutoPauseRef.current) onAutoPauseRef.current('inactivity');
+          const friendlyPauseLine = buildFriendlyInactivityPauseMessage(
+            inactivityUserFirstNameRef.current,
+            selectedLang
+          );
+          const pauseSpeechCue = `[SYSTEM INSTRUCTION — INTENTIONAL INACTIVITY PAUSE (SPEAK ONCE VERBATIM): Speak ONLY this exact warm message aloud once and nothing else: "${friendlyPauseLine}"]`;
+          try {
+            wsRef.current.send(JSON.stringify({ text: pauseSpeechCue }));
+          } catch {
+            disconnect('inactivity_pause');
+            return;
+          }
+          inactivityFallbackTimerRef.current = setTimeout(() => {
+            if (isDeliveringInactivityPauseRef.current) {
+              disconnect('inactivity_pause');
+            }
+          }, 11000);
+        } else {
+          if (onAutoPauseRef.current) onAutoPauseRef.current('inactivity');
         }
       }
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isConnected, activeGuidedLesson, isSpeakingOrTtsActive, isUserTyping, volume, pauseTimer, onAutoPause]);
+  }, [isConnected, activeGuidedLesson, isSpeakingOrTtsActive, isUserTyping, volume, selectedLang, pauseTimer, disconnect]);
 
   return {
     isConnected,
@@ -1073,6 +1229,7 @@ Di brevemente esta bienvenida en voz alta sin mencionar que la voz se activará 
     lastModelResponse: lastModelResponseState,
     connect,
     disconnect,
+    enableVoiceInput,
     sendText,
     sendContextUpdate,
     stopPlayback,

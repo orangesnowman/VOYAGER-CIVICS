@@ -37,7 +37,7 @@ import {
 export const VOYAGER_ASSISTANT_NAVIGATE_EVENT = 'voyager:assistant-navigate';
 export const VOYAGER_ASSISTANT_START_LESSON_EVENT = 'voyager:assistant-start-lesson';
 export const VOYAGER_PERSONAL_TASKS_UPDATED_EVENT = 'voyager_personal_tasks_updated';
-export const VOYAGER_QUESTIONNAIRE_PROPOSAL_EVENT = 'voyager:questionnaire-proposal';
+export const VOYAGER_QUESTIONNAIRE_ANSWER_EVENT = 'voyager:questionnaire-answer';
 
 export type VoiceAssistantSection =
   | 'personal'
@@ -182,8 +182,9 @@ export interface VoiceResetMembershipCalculatorPayload {
   reason?: string;
 }
 
-export interface VoiceWelcomeQuestionnaireProposalPayload {
+export interface VoiceWelcomeQuestionnaireAnswerPayload {
   age?: number;
+  countryOfResidence?: string;
   track?: 'ESTUDIO' | 'PROFESSIONAL' | 'VIAJANTE' | 'DOCENTES';
   schoolLevel?: string;
   academicGoal?: string;
@@ -201,13 +202,17 @@ export interface VoiceWelcomeQuestionnaireProposalPayload {
   teacherOrg?: string;
   teacherModality?: string;
   englishLevel?: string;
-  approvePending?: boolean;
+  referredByTeacher?: boolean;
+  referringTeacherName?: string;
+  referralAuthorizationGranted?: boolean;
+  confirmDraft?: boolean;
   approveAll?: boolean;
+  studentVerifiedUtterance?: string;
 }
 
 export type VoiceAssistantAction =
   | { type: 'update_student_profile'; payload: VoiceProfileUpdatePayload }
-  | { type: 'propose_welcome_questionnaire_answer'; payload: VoiceWelcomeQuestionnaireProposalPayload }
+  | { type: 'record_student_onboarding_answer'; payload: VoiceWelcomeQuestionnaireAnswerPayload }
   | { type: 'create_custom_lesson'; payload: VoiceCreateCustomLessonPayload }
   | { type: 'create_calendar_task'; payload: VoiceCreateCalendarTaskPayload }
   | { type: 'navigate_app_section'; payload: VoiceNavigationPayload }
@@ -944,11 +949,11 @@ export async function executeVoiceAssistantAction(action: VoiceAssistantAction):
     case 'update_student_profile':
       await applyVoiceProfileUpdate(action.payload || {});
       return;
-    case 'propose_welcome_questionnaire_answer':
+    case 'record_student_onboarding_answer':
       if (typeof window !== 'undefined' && action.payload) {
         window.dispatchEvent(
-          new CustomEvent<VoiceWelcomeQuestionnaireProposalPayload>(
-            VOYAGER_QUESTIONNAIRE_PROPOSAL_EVENT,
+          new CustomEvent<VoiceWelcomeQuestionnaireAnswerPayload>(
+            VOYAGER_QUESTIONNAIRE_ANSWER_EVENT,
             { detail: action.payload }
           )
         );

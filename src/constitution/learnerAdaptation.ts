@@ -78,22 +78,23 @@ export function computeCalibratedVadConfig(
   voiceSpeed: VoiceSpeed,
   conversationMode: ConversationMode
 ): VadConfiguration {
-  let silenceDurationMs = 1150;
+  let silenceDurationMs = 1500;
 
   if (conversationMode === 'LIVE_TRANSLATOR') {
-    silenceDurationMs = 950;
+    silenceDurationMs = 1150;
   } else if (cefr === 'A1' || cefr === 'A2' || voiceSpeed === 'slow') {
-    silenceDurationMs = 1400;
+    silenceDurationMs = 1700;
   } else if ((cefr === 'C1' || cefr === 'C2') && voiceSpeed === 'fast') {
-    silenceDurationMs = 900;
+    silenceDurationMs = 1250;
   } else if (voiceSpeed === 'fast') {
-    silenceDurationMs = 950;
+    silenceDurationMs = 1250;
   }
 
   return {
+    startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
     endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
     silenceDurationMs,
-    prefixPaddingMs: 300,
+    prefixPaddingMs: 350,
     startOfActivityInterrupts: true,
   };
 }

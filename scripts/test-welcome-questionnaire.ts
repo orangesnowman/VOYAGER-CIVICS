@@ -30,13 +30,15 @@ import {
   TEACHER_ORG_OPTIONS,
   TEACHER_MODALITY_OPTIONS,
   ENGLISH_LEVEL_OPTIONS,
-  applyVoyagerProposalToState,
+  applyStudentOnboardingAnswerToState,
   buildQuestionnaireLiveContextSummary,
   buildQuestionnaireProfilePayload,
   buildQuestionnaireStepPrompt,
   commitApprovedStepAnswer,
   createDemoOnboardingState,
   createInitialQuestionnaireState,
+  extractExplicitAgeFromUtterance,
+  extractExplicitWeeklyHoursFromUtterance,
   formatStudentScheduleSummary,
   formatWeeklyMinutesSummary,
   getAgeAdaptiveInterestPlaceholder,
@@ -72,7 +74,7 @@ console.log('Running full Welcome Questionnaire, Minor Protection, Approval/Reje
 
 test('1. Pre-login short Spanish message identifies Voyager, states purpose, invites Google logo tap, and guarantees privacy', () => {
   const es = translations.ES.welcomeMsg;
-  assert.ok(es.includes('Soy Voyager'), 'Must identify Voyager');
+  assert.ok(es.includes('Yo soy USA Voyager'), 'Must identify USA Voyager');
   assert.ok(es.toLowerCase().includes('inglés americano'), 'Must state purpose (American English tutor)');
   assert.ok(es.includes('Google'), 'Must invite tapping the Google logo');
   assert.ok(es.toLowerCase().includes('privada') && es.toLowerCase().includes('nunca se compartirá'), 'Must clarify privacy');
@@ -85,19 +87,19 @@ test('2. Exact opening CHARLA prompt & typed-name enforcement', () => {
   const step1Prompt = buildQuestionnaireStepPrompt('name', initial.answers, 'ES');
   assert.equal(
     step1Prompt,
-    'Soy Voyager, tu tutor de inglés. Puedes hablarme o escribir. Por favor pon tu nombre completo para que quede correcto.'
+    'Yo soy USA Voyager, tu pasaporte al inglés americano. Para comenzar, por favor, introduce tu nombre completo en las casillas de abajo. Luego, pulsa el botón “Confirmar nombre” y podremos continuar nuestra conversación.'
   );
 
-  // Voice proposal cannot bypass typed name
-  const voiceAttempt = applyVoyagerProposalToState(initial, {
+  // Voice tool cannot bypass typed name
+  const voiceAttempt = applyStudentOnboardingAnswerToState(initial, {
     age: 30,
     track: 'PROFESSIONAL',
-    approvePending: true,
+    confirmDraft: true,
     approveAll: true,
   });
   assert.equal(voiceAttempt.nextState.step, 'name');
-  assert.equal(voiceAttempt.nextState.pendingProposal, null);
-  assert.equal(voiceAttempt.shouldConfirmPending, false);
+  assert.equal(voiceAttempt.nextState.studentProvidedDraft, null);
+  assert.equal(voiceAttempt.shouldConfirmDraft, false);
   assert.equal(voiceAttempt.shouldFinalizeAll, false);
 
   const afterName = commitApprovedStepAnswer(initial, 'name', {
@@ -199,10 +201,13 @@ test('4. All 4 age-gated tracks (Student, Professional, Traveler, Teacher) & NO 
   assert.equal(TEACHER_MODALITY_OPTIONS.length, 3);
   assert.equal(ENGLISH_LEVEL_OPTIONS.length, 4);
 
-  // Track 1: Student (ESTUDIO) — includes 4 personal interests + weekly available time + available schedule before english_level
+  // Track 1: Student (ESTUDIO) — includes country_of_residence + 4 personal interests + weekly study goal + availability + english_level + teacher_referral
   let s = createInitialQuestionnaireState(null, true);
   s = commitApprovedStepAnswer(s, 'name', { firstName: 'Mateo', lastName: 'Cruz' });
   s = commitApprovedStepAnswer(s, 'age', 16);
+  assert.equal(s.step, 'country_of_residence');
+  s = commitApprovedStepAnswer(s, 'country_of_residence', 'México');
+  assert.equal(s.step, 'track');
   s = commitApprovedStepAnswer(s, 'track', 'ESTUDIO');
   assert.equal(s.step, 'student_school_level');
   s = commitApprovedStepAnswer(s, 'student_school_level', 'HIGH_SCHOOL');
@@ -225,26 +230,35 @@ test('4. All 4 age-gated tracks (Student, Professional, Traveler, Teacher) & NO 
   assert.equal(parseWeeklyHoursValue('5 horas a la semana'), 5);
   s = commitApprovedStepAnswer(s, 'student_weekly_time', 6);
   assert.equal(s.step, 'student_schedule');
-  const scheduleProposal = applyVoyagerProposalToState(s, {
+  const scheduleDraft = applyStudentOnboardingAnswerToState(s, {
     scheduleDays: [
       { dayOfWeek: 1, enabled: true, startTime: '18:00', endTime: '20:00' },
       { dayOfWeek: 3, enabled: true, startTime: '18:00', endTime: '20:00' },
       { dayOfWeek: 5, enabled: true, startTime: '18:00', endTime: '20:00' },
     ],
   });
-  assert.equal(scheduleProposal.nextState.pendingProposal?.step, 'student_schedule');
-  assert.ok(Array.isArray(scheduleProposal.nextState.pendingProposal?.value));
+  assert.equal(scheduleDraft.nextState.studentProvidedDraft?.step, 'student_schedule');
+  assert.ok(Array.isArray(scheduleDraft.nextState.studentProvidedDraft?.value));
   s = commitApprovedStepAnswer(
     s,
     'student_schedule',
-    scheduleProposal.nextState.pendingProposal!.value
+    scheduleDraft.nextState.studentProvidedDraft!.value
   );
   assert.equal(s.step, 'english_level');
   s = commitApprovedStepAnswer(s, 'english_level', 'EVERYDAY_CONVERSATIONS');
+  assert.equal(s.step, 'teacher_referral');
+  s = commitApprovedStepAnswer(s, 'teacher_referral', {
+    referredByTeacher: false,
+    referringTeacherName: '',
+    referringTeacherId: null,
+    referringTeacherRegistered: false,
+    referralAuthorizationGranted: false,
+  });
   assert.equal(s.step, 'review_approval');
   const sPayload = buildQuestionnaireProfilePayload(s.answers, null, 'ES');
   assert.equal(sPayload.name, 'Mateo Cruz');
   assert.equal(sPayload.age, 16);
+  assert.equal(sPayload.country, 'México');
   assert.equal(sPayload.category, 'Estudiante');
   assert.equal(sPayload.education, 'Secundaria');
   assert.equal(sPayload.goal, 'Estudiar en el Extranjero');
@@ -266,10 +280,11 @@ test('4. All 4 age-gated tracks (Student, Professional, Traveler, Teacher) & NO 
   );
   assert.equal('role' in sPayload, false);
 
-  // Track 2: Teacher (DOCENTES) — includes path-related personal interests + availability, skips english_level AND MUST NOT alter server role or admin permissions
+  // Track 2: Teacher (DOCENTES) — includes country_of_residence + path-related personal interests + availability, skips english_level AND MUST NOT alter server role or admin permissions
   let t = createInitialQuestionnaireState(null, true);
   t = commitApprovedStepAnswer(t, 'name', { firstName: 'Elena', lastName: 'Ríos' });
   t = commitApprovedStepAnswer(t, 'age', 38);
+  t = commitApprovedStepAnswer(t, 'country_of_residence', 'Colombia');
   t = commitApprovedStepAnswer(t, 'track', 'DOCENTES');
   assert.equal(t.step, 'teacher_org');
   t = commitApprovedStepAnswer(t, 'teacher_org', 'ACADEMIA');
@@ -289,7 +304,7 @@ test('4. All 4 age-gated tracks (Student, Professional, Traveler, Teacher) & NO 
     { dayOfWeek: 2, enabled: true, startTime: '09:00', endTime: '11:00', repeats: true },
     { dayOfWeek: 4, enabled: true, startTime: '09:00', endTime: '11:00', repeats: true },
   ]);
-  assert.equal(t.step, 'review_approval', 'Teacher track must skip english_level and go directly to review_approval after schedule');
+  assert.equal(t.step, 'review_approval', 'Teacher track must skip english_level and teacher_referral and go directly to review_approval after schedule');
   const tPayload = buildQuestionnaireProfilePayload(t.answers, { role: 'STUDENT' }, 'ES');
   assert.equal(tPayload.category, 'Docente');
   assert.equal(tPayload.education, 'Academia de Idiomas');
@@ -300,10 +315,11 @@ test('4. All 4 age-gated tracks (Student, Professional, Traveler, Teacher) & NO 
   assert.equal('role' in tPayload, false, 'Selecting Teacher track must NEVER write role');
   assert.equal('isAdmin' in tPayload, false, 'Selecting Teacher track must NEVER write isAdmin');
 
-  // Track 3: Professional (PROFESSIONAL) — includes path-related personal interests + availability + english_level
+  // Track 3: Professional (PROFESSIONAL) — includes country_of_residence + path-related personal interests + availability + english_level + teacher_referral
   let p = createInitialQuestionnaireState(null, true);
   p = commitApprovedStepAnswer(p, 'name', { firstName: 'Andrés', lastName: 'López' });
   p = commitApprovedStepAnswer(p, 'age', 31);
+  p = commitApprovedStepAnswer(p, 'country_of_residence', 'Chile');
   p = commitApprovedStepAnswer(p, 'track', 'PROFESSIONAL');
   assert.equal(p.step, 'prof_goal');
   p = commitApprovedStepAnswer(p, 'prof_goal', 'CONSEGUIR_EMPLEO');
@@ -325,6 +341,14 @@ test('4. All 4 age-gated tracks (Student, Professional, Traveler, Teacher) & NO 
   ]);
   assert.equal(p.step, 'english_level');
   p = commitApprovedStepAnswer(p, 'english_level', 'STARTING_OUT');
+  assert.equal(p.step, 'teacher_referral');
+  p = commitApprovedStepAnswer(p, 'teacher_referral', {
+    referredByTeacher: false,
+    referringTeacherName: '',
+    referringTeacherId: null,
+    referringTeacherRegistered: false,
+    referralAuthorizationGranted: false,
+  });
   assert.equal(p.step, 'review_approval');
   const pPayload = buildQuestionnaireProfilePayload(p.answers, null, 'ES');
   assert.equal(pPayload.category, 'Profesional');
@@ -360,28 +384,29 @@ test('6. Explicit approval AND explicit rejection (proposal-level & final review
   let state = createInitialQuestionnaireState(null, true);
   state = commitApprovedStepAnswer(state, 'name', { firstName: 'Diego', lastName: 'Paz' });
 
-  // Proposal-level: Voyager proposes age 29 (even if approvePending is passed on first mention) -> MUST repeat & wait, NOT confirm yet
-  const proposed = applyVoyagerProposalToState(state, { age: 29, approvePending: true });
-  assert.equal(proposed.nextState.pendingProposal?.value, 29);
-  assert.equal(proposed.shouldConfirmPending, false, 'First age mention must NOT auto-confirm before Voyager repeats it aloud');
-  assert.equal(proposed.nextState.answers.ageApproved, false);
+  // Student-stated age: first mention populates the field draft and waits for explicit confirmation (never auto-commits)
+  const stated = applyStudentOnboardingAnswerToState(state, { age: 29, confirmDraft: true });
+  assert.equal(stated.nextState.studentProvidedDraft?.value, 29);
+  assert.equal(stated.shouldConfirmDraft, false, 'First age mention must NOT auto-confirm before Voyager repeats it aloud');
+  assert.equal(stated.nextState.answers.ageApproved, false);
 
-  // Replacing with a corrected age (e.g. user says "no, 30") must propose 30 and repeat again without auto-confirming
-  const replaced = applyVoyagerProposalToState(proposed.nextState, { age: 30, approvePending: true });
-  assert.equal(replaced.nextState.pendingProposal?.value, 30);
-  assert.equal(replaced.shouldConfirmPending, false, 'Corrected age must also be repeated and verified before confirming');
+  // Replacing with a corrected age (e.g. user says "no, 30") updates the student-stated draft and repeats again without auto-confirming
+  const replaced = applyStudentOnboardingAnswerToState(stated.nextState, { age: 30, confirmDraft: true });
+  assert.equal(replaced.nextState.studentProvidedDraft?.value, 30);
+  assert.equal(replaced.shouldConfirmDraft, false, 'Corrected age must also be repeated and verified before confirming');
 
-  // Explicit user confirmation ("sí, correcto") sends approvePending: true -> confirms pending age
-  const confirmedAge = applyVoyagerProposalToState(replaced.nextState, { approvePending: true });
-  assert.equal(confirmedAge.shouldConfirmPending, true, 'Explicit confirmation after repeat must confirm pending age');
+  // Explicit user confirmation ("sí, correcto") sends confirmDraft: true -> confirms student-stated age
+  const confirmedAge = applyStudentOnboardingAnswerToState(replaced.nextState, { confirmDraft: true });
+  assert.equal(confirmedAge.shouldConfirmDraft, true, 'Explicit confirmation after repeat must confirm student-stated age');
 
-  // Reject/dismiss proposal -> stays on age step, age still unapproved
-  const dismissed = { ...proposed.nextState, pendingProposal: null };
-  assert.equal(dismissed.step, 'age');
-  assert.equal(dismissed.answers.ageApproved, false);
+  // Clearing draft -> stays on age step, age still unapproved
+  const cleared = { ...stated.nextState, studentProvidedDraft: null };
+  assert.equal(cleared.step, 'age');
+  assert.equal(cleared.answers.ageApproved, false);
 
   // Now complete flow to review_approval
-  state = commitApprovedStepAnswer(dismissed, 'age', 25);
+  state = commitApprovedStepAnswer(cleared, 'age', 25);
+  state = commitApprovedStepAnswer(state, 'country_of_residence', 'Argentina');
   state = commitApprovedStepAnswer(state, 'track', 'PROFESSIONAL');
   state = commitApprovedStepAnswer(state, 'prof_goal', 'COMUNICARME_TRABAJO');
   state = commitApprovedStepAnswer(state, 'prof_interest', 'VENTAS');
@@ -391,6 +416,13 @@ test('6. Explicit approval AND explicit rejection (proposal-level & final review
     { dayOfWeek: 2, enabled: true, startTime: '18:00', endTime: '20:00', repeats: true },
   ]);
   state = commitApprovedStepAnswer(state, 'english_level', 'PHRASES_AND_WORDS');
+  state = commitApprovedStepAnswer(state, 'teacher_referral', {
+    referredByTeacher: false,
+    referringTeacherName: '',
+    referringTeacherId: null,
+    referringTeacherRegistered: false,
+    referralAuthorizationGranted: false,
+  });
   assert.equal(state.step, 'review_approval');
 
   // Final review-level REJECTION: keeps questionnaire open, marks reviewRejected, NOTHING saved yet
@@ -401,10 +433,13 @@ test('6. Explicit approval AND explicit rejection (proposal-level & final review
   assert.equal(rejected.savedAt, undefined);
 
   // Live context reflects review state cleanly
-  assert.ok(buildQuestionnaireLiveContextSummary(rejected, 'ES').includes('REVIEW & APPROVAL'));
+  const reviewLiveSummary = buildQuestionnaireLiveContextSummary(rejected, 'ES');
+  assert.ok(
+    reviewLiveSummary.includes('Final Stage (Review)') && reviewLiveSummary.includes('Guardar mis datos')
+  );
 
   // User edits age and then explicitly approves via tool/button -> produces persisted payload
-  const approvedTrigger = applyVoyagerProposalToState(rejected, { approveAll: true });
+  const approvedTrigger = applyStudentOnboardingAnswerToState(rejected, { approveAll: true });
   assert.equal(approvedTrigger.shouldFinalizeAll, true);
   const finalPayload = buildQuestionnaireProfilePayload(rejected.answers, null, 'ES');
   assert.equal(finalPayload.onboardingCompleted, true);
@@ -470,8 +505,8 @@ test('7. Profile persistence, returning users, and session refresh (before vs af
   assert.equal(shouldStartWelcomeQuestionnaire(returningUser), false);
 
   // Tool allowlist check
-  assert.ok(resolveAllowedToolNames('EDUCATION_CHAT', false).includes('propose_welcome_questionnaire_answer'));
-  assert.equal(resolveAllowedToolNames('CRM_SALES', true).includes('propose_welcome_questionnaire_answer'), false);
+  assert.ok(resolveAllowedToolNames('EDUCATION_CHAT', false).includes('record_student_onboarding_answer'));
+  assert.equal(resolveAllowedToolNames('CRM_SALES', true).includes('record_student_onboarding_answer'), false);
 });
 
 test('8. Demo Onboarding mode & intent-aware unauthenticated homepage policy', () => {
@@ -492,6 +527,7 @@ test('8. Demo Onboarding mode & intent-aware unauthenticated homepage policy', (
     'Active questionnaire context must carry confirmed answers forward so Voyager never restarts'
   );
   d = commitApprovedStepAnswer(d, 'age', 15);
+  d = commitApprovedStepAnswer(d, 'country_of_residence', 'México');
   d = commitApprovedStepAnswer(d, 'track', 'ESTUDIO');
   const branchCtx = buildQuestionnaireLiveContextSummary(d, 'ES');
   assert.ok(
@@ -511,6 +547,13 @@ test('8. Demo Onboarding mode & intent-aware unauthenticated homepage policy', (
     { dayOfWeek: 3, enabled: true, startTime: '18:00', endTime: '19:00', repeats: true },
   ]);
   d = commitApprovedStepAnswer(d, 'english_level', 'STARTING_OUT');
+  d = commitApprovedStepAnswer(d, 'teacher_referral', {
+    referredByTeacher: false,
+    referringTeacherName: '',
+    referringTeacherId: null,
+    referringTeacherRegistered: false,
+    referralAuthorizationGranted: false,
+  });
   assert.equal(d.step, 'review_approval');
   assert.equal(d.isDemoMode, true);
 
@@ -560,19 +603,21 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     s = commitApprovedStepAnswer(s, 'name', { firstName: 'Mateo', lastName: 'Pérez' });
     assert.equal(s.step, 'age');
 
-    // Voice proposes age -> must repeat & wait before committing
-    const proposed = applyVoyagerProposalToState(s, { age: childAge, approvePending: true });
-    assert.equal(proposed.shouldConfirmPending, false);
-    assert.equal(proposed.nextState.pendingProposal?.value, childAge);
+    // Student-stated age -> must repeat & wait before committing
+    const stated = applyStudentOnboardingAnswerToState(s, { age: childAge, confirmDraft: true });
+    assert.equal(stated.shouldConfirmDraft, false);
+    assert.equal(stated.nextState.studentProvidedDraft?.value, childAge);
 
-    // User confirms age -> automatically assigns ESTUDIO and skips directly to student_school_level
-    s = commitApprovedStepAnswer(proposed.nextState, 'age', childAge);
+    // User confirms age -> automatically assigns ESTUDIO, advances to Stage 3 country_of_residence, then skips track directly to student_school_level
+    s = commitApprovedStepAnswer(stated.nextState, 'age', childAge);
     assert.equal(s.answers.age, childAge);
     assert.equal(s.answers.track, 'ESTUDIO', `Age ${childAge} must auto-assign ESTUDIO`);
+    assert.equal(s.step, 'country_of_residence', `Age ${childAge} must ask country_of_residence immediately after age`);
+    s = commitApprovedStepAnswer(s, 'country_of_residence', 'México');
     assert.equal(
       s.step,
       'student_school_level',
-      `Age ${childAge} must skip track and land directly on student_school_level`
+      `Age ${childAge} must skip track and land directly on student_school_level after country`
     );
 
     // Exact conversational question check
@@ -585,17 +630,17 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.ok(!liveCtx.includes('COLLEGE_UNIVERSITY'), `Age ${childAge} live context must omit COLLEGE_UNIVERSITY`);
     assert.ok(!liveCtx.includes('CURRENT ACTIVE STEP = track'));
 
-    // Synchronized step counter (no 'track' in step order -> 9 steps, currently 3/9)
+    // Synchronized step counter (no 'track' in step order -> 11 steps, currently 4/11)
     const stepOrder = getQuestionnaireStepOrder(s.answers.track, s.answers.age);
     assert.equal(stepOrder.includes('track'), false, `Age ${childAge} stepOrder must omit track`);
-    assert.equal(stepOrder.length, 9);
-    assert.equal(stepOrder.indexOf(s.step) + 1, 3, `Age ${childAge} student_school_level must be step 3/9`);
+    assert.equal(stepOrder.length, 11);
+    assert.equal(stepOrder.indexOf(s.step) + 1, 4, `Age ${childAge} student_school_level must be step 4/11`);
 
     // Application logic must block voice, text, and direct commit attempts to switch track to Teacher/Professional/Traveler
     for (const forbidden of ['DOCENTES', 'PROFESSIONAL', 'VIAJANTE'] as const) {
-      const voiceBlocked = applyVoyagerProposalToState(s, { track: forbidden, approvePending: true });
+      const voiceBlocked = applyStudentOnboardingAnswerToState(s, { track: forbidden, confirmDraft: true });
       assert.equal(voiceBlocked.nextState.answers.track, 'ESTUDIO');
-      assert.equal(voiceBlocked.nextState.pendingProposal, null);
+      assert.equal(voiceBlocked.nextState.studentProvidedDraft, null);
       const commitBlocked = commitApprovedStepAnswer(s, 'track', forbidden);
       assert.equal(commitBlocked.answers.track, 'ESTUDIO');
       assert.equal(commitBlocked.step, 'student_school_level');
@@ -618,8 +663,16 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     ]);
     assert.equal(s.step, 'english_level');
     s = commitApprovedStepAnswer(s, 'english_level', 'STARTING_OUT');
+    assert.equal(s.step, 'teacher_referral');
+    s = commitApprovedStepAnswer(s, 'teacher_referral', {
+      referredByTeacher: false,
+      referringTeacherName: '',
+      referringTeacherId: null,
+      referringTeacherRegistered: false,
+      referralAuthorizationGranted: false,
+    });
     assert.equal(s.step, 'review_approval');
-    assert.equal(stepOrder.indexOf(s.step) + 1, 9);
+    assert.equal(stepOrder.indexOf(s.step) + 1, 11);
 
     const payload = buildQuestionnaireProfilePayload(s.answers, null, 'ES');
     assert.equal(payload.age, childAge);
@@ -660,7 +713,9 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     let s = createInitialQuestionnaireState(null, true);
     s = commitApprovedStepAnswer(s, 'name', { firstName: 'Sofía', lastName: 'Luna' });
     s = commitApprovedStepAnswer(s, 'age', teenAge);
-    assert.equal(s.step, 'track', `Age ${teenAge} must show track step`);
+    assert.equal(s.step, 'country_of_residence');
+    s = commitApprovedStepAnswer(s, 'country_of_residence', 'Colombia');
+    assert.equal(s.step, 'track', `Age ${teenAge} must show track step after country`);
     assert.equal(s.answers.track, null);
 
     // Track prompt must mention ONLY Estudiante & Viajero, NEVER Docente or Profesional
@@ -672,16 +727,16 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.ok(trackPromptEN.includes('Student') && trackPromptEN.includes('Traveler'));
     assert.ok(!trackPromptEN.includes('Teacher') && !trackPromptEN.includes('Professional'));
 
-    // Synchronized step counter before choosing track: includes 'track' at position 3
+    // Synchronized step counter before choosing track: includes 'track' at position 4
     const preTrackOrder = getQuestionnaireStepOrder(s.answers.track, s.answers.age);
     assert.equal(preTrackOrder.includes('track'), true);
-    assert.equal(preTrackOrder.indexOf('track') + 1, 3);
+    assert.equal(preTrackOrder.indexOf('track') + 1, 4);
 
-    // Reject DOCENTES & PROFESSIONAL across voice proposals, text matching, and direct commits
+    // Reject DOCENTES & PROFESSIONAL across voice answers, text matching, and direct commits
     for (const forbidden of ['DOCENTES', 'PROFESSIONAL'] as const) {
       assert.equal(isTrackAllowedForAge(forbidden, teenAge), false);
-      const voiceAttempt = applyVoyagerProposalToState(s, { track: forbidden, approvePending: true });
-      assert.equal(voiceAttempt.nextState.pendingProposal, null);
+      const voiceAttempt = applyStudentOnboardingAnswerToState(s, { track: forbidden, confirmDraft: true });
+      assert.equal(voiceAttempt.nextState.studentProvidedDraft, null);
       assert.equal(voiceAttempt.nextState.answers.track, null);
       const commitAttempt = commitApprovedStepAnswer(s, 'track', forbidden);
       assert.equal(commitAttempt.answers.track, null);
@@ -692,12 +747,12 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.equal(matchOptionFromText('track', 'Soy estudiante', teenAge)?.id, 'ESTUDIO');
     assert.equal(matchOptionFromText('track', 'Viajero', teenAge)?.id, 'VIAJANTE');
 
-    // Path A: Traveler (VIAJANTE) completes cleanly with synchronized 9-step order
+    // Path A: Traveler (VIAJANTE) completes cleanly with synchronized 11-step order
     let tFlow = commitApprovedStepAnswer(s, 'track', 'VIAJANTE');
     assert.equal(tFlow.step, 'traveler_goal');
     const travelerOrder = getQuestionnaireStepOrder('VIAJANTE', teenAge);
-    assert.equal(travelerOrder.length, 9);
-    assert.equal(travelerOrder.indexOf('traveler_goal') + 1, 4);
+    assert.equal(travelerOrder.length, 11);
+    assert.equal(travelerOrder.indexOf('traveler_goal') + 1, 5);
     tFlow = commitApprovedStepAnswer(tFlow, 'traveler_goal', 'CULTURA');
     assert.equal(tFlow.step, 'personal_interests');
     assert.ok(getPersonalInterestPresetsForTrack('VIAJANTE').length >= 4);
@@ -715,8 +770,16 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     ]);
     assert.equal(tFlow.step, 'english_level');
     tFlow = commitApprovedStepAnswer(tFlow, 'english_level', 'EVERYDAY_CONVERSATIONS');
+    assert.equal(tFlow.step, 'teacher_referral');
+    tFlow = commitApprovedStepAnswer(tFlow, 'teacher_referral', {
+      referredByTeacher: false,
+      referringTeacherName: '',
+      referringTeacherId: null,
+      referringTeacherRegistered: false,
+      referralAuthorizationGranted: false,
+    });
     assert.equal(tFlow.step, 'review_approval');
-    assert.equal(travelerOrder.indexOf(tFlow.step) + 1, 9);
+    assert.equal(travelerOrder.indexOf(tFlow.step) + 1, 11);
 
     const tPayload = buildQuestionnaireProfilePayload(tFlow.answers, null, 'ES');
     assert.equal(tPayload.age, teenAge);
@@ -725,13 +788,13 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.equal((tPayload.onboardingResponses as any)?.minorProtectionActive, true);
     assert.equal((tPayload.onboardingResponses as any)?.parentalConsentRequired, true);
 
-    // Path B: Student (ESTUDIO) lands on exact «¿En qué nivel estás?» with 10-step order
+    // Path B: Student (ESTUDIO) lands on exact «¿En qué nivel estás?» with 12-step order
     const sFlow = commitApprovedStepAnswer(s, 'track', 'ESTUDIO');
     assert.equal(sFlow.step, 'student_school_level');
     assert.ok(buildQuestionnaireStepPrompt(sFlow.step, sFlow.answers, 'ES').startsWith('¿En qué nivel estás?'));
     const studentTeenOrder = getQuestionnaireStepOrder('ESTUDIO', teenAge);
-    assert.equal(studentTeenOrder.length, 10);
-    assert.equal(studentTeenOrder.indexOf('student_school_level') + 1, 4);
+    assert.equal(studentTeenOrder.length, 12);
+    assert.equal(studentTeenOrder.indexOf('student_school_level') + 1, 5);
 
     // Parental consent & TEEN policy safeguards remain active
     const policy = compileSystemPrompt({
@@ -765,14 +828,14 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
   let adult = createInitialQuestionnaireState(null, true);
   adult = commitApprovedStepAnswer(adult, 'name', { firstName: 'Carlos', lastName: 'Mora' });
   adult = commitApprovedStepAnswer(adult, 'age', 18);
+  assert.equal(adult.step, 'country_of_residence');
+  adult = commitApprovedStepAnswer(adult, 'country_of_residence', 'Perú');
   assert.equal(adult.step, 'track');
   assert.equal(adult.answers.track, null);
   const adultTrackPromptES = buildQuestionnaireStepPrompt('track', adult.answers, 'ES');
   assert.ok(
-    adultTrackPromptES.includes('Estudiante') &&
-      adultTrackPromptES.includes('Profesional') &&
-      adultTrackPromptES.includes('Viajero') &&
-      adultTrackPromptES.includes('Docente')
+    adultTrackPromptES.includes('¿Con cuál de estos perfiles te identificas mejor?') &&
+      adultTrackPromptES.includes('pantalla')
   );
 
   // All 4 tracks selectable and synchronized at age 18
@@ -782,7 +845,7 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.equal(chosen.answers.track, trackId);
     const order = getQuestionnaireStepOrder(trackId, 18);
     assert.equal(order.includes('track'), true);
-    assert.equal(order.indexOf(chosen.step) + 1, 4);
+    assert.equal(order.indexOf(chosen.step) + 1, 5);
   }
 
   const adultTeacher = commitApprovedStepAnswer(adult, 'track', 'DOCENTES');
@@ -793,7 +856,7 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
   assert.equal(isMinorAge(18), false);
 
   // === Editing age downward dynamically enforces rules and clears disallowed tracks ===
-  // 18 (DOCENTES) -> edited to 12: auto-assigns ESTUDIO, skips track to student_school_level
+  // 18 (DOCENTES) -> edited to 12: auto-assigns ESTUDIO, country already confirmed -> skips track directly to student_school_level
   const downgradedTo12 = commitApprovedStepAnswer(adultTeacher, 'age', 12);
   assert.equal(downgradedTo12.answers.age, 12);
   assert.equal(downgradedTo12.answers.track, 'ESTUDIO');
@@ -820,26 +883,27 @@ test('10. Rendered WelcomeQuestionnaireCard UI matches mandatory rules for ages 
         isDarkMode: false,
         onConfirmName: noop,
         onConfirmAge: noop,
+        onConfirmCountry: noop,
         onConfirmInterests: noop,
         onConfirmWeeklyTime: noop,
         onConfirmSchedule: noop,
+        onConfirmTeacherReferral: noop,
         onSelectOption: noop,
-        onApprovePending: noop,
-        onDismissPending: noop,
         onEditStep: noop,
         onApproveAndSaveAll: noop,
       })
     );
 
-  // Ages 10 & 12: Card renders Grado Escolar (3/9) directly with ONLY Primaria & Secundaria (NO Universidad), NEVER Perfil/Docente/Profesional/Viajero
+  // Ages 10 & 12: Card renders Nivel Escolar (4/11) after Country with ONLY Primaria & Secundaria (NO Universidad), NEVER Perfil/Docente/Profesional/Viajero
   for (const age of [10, 12]) {
     let st = createInitialQuestionnaireState(null, true);
     st = commitApprovedStepAnswer(st, 'name', { firstName: 'Leo', lastName: 'Ruiz' });
     st = commitApprovedStepAnswer(st, 'age', age);
+    st = commitApprovedStepAnswer(st, 'country_of_residence', 'México');
     const html = renderCard(st);
     assert.ok(html.includes('onboarding-folder-tab-student_school_level'), `Age ${age} UI tab must be student_school_level`);
-    assert.ok(html.includes('Grado Escolar'), `Age ${age} UI tab title must be Grado Escolar`);
-    assert.ok(html.includes('>3/9<'), `Age ${age} UI step counter must be 3/9`);
+    assert.ok(html.includes('Nivel Escolar'), `Age ${age} UI tab title must be Nivel Escolar`);
+    assert.ok(html.includes('>4/11<'), `Age ${age} UI step counter must be 4/11`);
     assert.ok(html.includes('Primaria') && html.includes('Secundaria'));
     assert.ok(!html.includes('Universidad'), `Age ${age} UI must NOT show Universidad`);
     assert.ok(!html.includes('Escuela Primaria') && !html.includes('Escuela Secundaria'));
@@ -848,11 +912,12 @@ test('10. Rendered WelcomeQuestionnaireCard UI matches mandatory rules for ages 
     assert.ok(!html.includes('Viajero'), `Age ${age} UI must NEVER show Viajero`);
   }
 
-  // Ages 13 & 17: Card renders Perfil (3/10) with ONLY Estudiante & Viajero
+  // Ages 13 & 17: Card renders Perfil after Country with ONLY Estudiante & Viajero
   for (const age of [13, 17]) {
     let st = createInitialQuestionnaireState(null, true);
     st = commitApprovedStepAnswer(st, 'name', { firstName: 'Valeria', lastName: 'Díaz' });
     st = commitApprovedStepAnswer(st, 'age', age);
+    st = commitApprovedStepAnswer(st, 'country_of_residence', 'Colombia');
     const html = renderCard(st);
     assert.ok(html.includes('onboarding-folder-tab-track'), `Age ${age} UI tab must be track`);
     assert.ok(html.includes('Perfil'), `Age ${age} UI tab title must be Perfil`);
@@ -862,10 +927,11 @@ test('10. Rendered WelcomeQuestionnaireCard UI matches mandatory rules for ages 
     assert.ok(!html.includes('Profesional'), `Age ${age} UI must NEVER show Profesional`);
   }
 
-  // Age 18: Card renders Perfil with Student, Professional, Traveler, and Teacher in exact order
+  // Age 18: Card renders Perfil after Country with Student, Professional, Traveler, and Teacher in exact order
   let st18 = createInitialQuestionnaireState(null, true);
   st18 = commitApprovedStepAnswer(st18, 'name', { firstName: 'Daniel', lastName: 'Soto' });
   st18 = commitApprovedStepAnswer(st18, 'age', 18);
+  st18 = commitApprovedStepAnswer(st18, 'country_of_residence', 'Perú');
   const html18 = renderCard(st18);
   assert.ok(html18.includes('onboarding-folder-tab-track'), 'Age 18 UI tab must be track');
   const idxStudent = html18.indexOf('Estudiante');
@@ -886,12 +952,12 @@ test('11. Mejores calificaciones label, all 7 age-adaptive interest ranges (exac
         isDarkMode: false,
         onConfirmName: noop,
         onConfirmAge: noop,
+        onConfirmCountry: noop,
         onConfirmInterests: noop,
         onConfirmWeeklyTime: noop,
         onConfirmSchedule: noop,
+        onConfirmTeacherReferral: noop,
         onSelectOption: noop,
-        onApprovePending: noop,
-        onDismissPending: noop,
         onEditStep: noop,
         onApproveAndSaveAll: noop,
       })
@@ -902,10 +968,11 @@ test('11. Mejores calificaciones label, all 7 age-adaptive interest ranges (exac
   let goalState = createInitialQuestionnaireState(null, true);
   goalState = commitApprovedStepAnswer(goalState, 'name', { firstName: 'Ana', lastName: 'Sol' });
   goalState = commitApprovedStepAnswer(goalState, 'age', 15);
+  goalState = commitApprovedStepAnswer(goalState, 'country_of_residence', 'México');
   goalState = commitApprovedStepAnswer(goalState, 'track', 'ESTUDIO');
   goalState = commitApprovedStepAnswer(goalState, 'student_school_level', 'HIGH_SCHOOL');
   assert.equal(goalState.step, 'student_goal');
-  assert.ok(buildQuestionnaireStepPrompt('student_goal', goalState.answers, 'ES').includes('Mejores calificaciones'));
+  assert.ok(buildQuestionnaireStepPrompt('student_goal', goalState.answers, 'ES').includes('¿Por qué quieres estudiar inglés?'));
   assert.ok(!buildQuestionnaireStepPrompt('student_goal', goalState.answers, 'ES').includes('Éxito Académico'));
   const goalHtml = renderCard(goalState);
   assert.ok(goalHtml.includes('Mejores calificaciones'));
@@ -1041,6 +1108,7 @@ test('11. Mejores calificaciones label, all 7 age-adaptive interest ranges (exac
       let st = createInitialQuestionnaireState(null, true);
       st = commitApprovedStepAnswer(st, 'name', { firstName: 'Test', lastName: 'User' });
       st = commitApprovedStepAnswer(st, 'age', age);
+      st = commitApprovedStepAnswer(st, 'country_of_residence', 'México');
       if (age >= 13) {
         st = commitApprovedStepAnswer(st, 'track', tc.defaultTrack);
       }
@@ -1058,8 +1126,8 @@ test('11. Mejores calificaciones label, all 7 age-adaptive interest ranges (exac
       // Conversational prompt & live context synchronized with all 6 on-screen options
       const promptES = buildQuestionnaireStepPrompt('personal_interests', st.answers, 'ES');
       const liveCtx = buildQuestionnaireLiveContextSummary(st, 'ES');
+      assert.ok(promptES.includes('¿Qué cosas te gustan?'), `Age ${age} prompt must use natural interests question`);
       for (const label of tc.expected6) {
-        assert.ok(promptES.includes(label), `Age ${age} prompt must include "${label}"`);
         assert.ok(liveCtx.includes(label), `Age ${age} live context must include "${label}"`);
       }
 
@@ -1116,12 +1184,12 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
         isDarkMode: false,
         onConfirmName: noop,
         onConfirmAge: noop,
+        onConfirmCountry: noop,
         onConfirmInterests: noop,
         onConfirmWeeklyTime: noop,
         onConfirmSchedule: noop,
+        onConfirmTeacherReferral: noop,
         onSelectOption: noop,
-        onApprovePending: noop,
-        onDismissPending: noop,
         onEditStep: noop,
         onApproveAndSaveAll: noop,
         onRejectSaveAll: noop,
@@ -1147,7 +1215,7 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
   // Item 3: Opening Voyager text exact wording
   assert.equal(
     buildQuestionnaireStepPrompt('name', nameState.answers, 'ES'),
-    'Soy Voyager, tu tutor de inglés. Puedes hablarme o escribir. Por favor pon tu nombre completo para que quede correcto.'
+    'Yo soy USA Voyager, tu pasaporte al inglés americano. Para comenzar, por favor, introduce tu nombre completo en las casillas de abajo. Luego, pulsa el botón “Confirmar nombre” y podremos continuar nuestra conversación.'
   );
 
   // Item 4: Age step moves EDAD inside box without "(ej. 28)" & removes helper paragraph
@@ -1167,8 +1235,9 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
     ['Primaria', 'Secundaria', 'Universidad']
   );
 
-  // Item 7: Step 7 Availability exact question & range support (no days/times asked)
+  // Item 7: Step 7 Study goal exact question & range support (no days/times asked)
   let s = commitApprovedStepAnswer(ageState, 'age', 11);
+  s = commitApprovedStepAnswer(s, 'country_of_residence', 'México');
   s = commitApprovedStepAnswer(s, 'student_school_level', 'ELEMENTARY_SCHOOL');
   s = commitApprovedStepAnswer(s, 'student_goal', 'ACADEMIC_SUCCESS');
   s = commitApprovedStepAnswer(s, 'personal_interests', [
@@ -1180,11 +1249,11 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
   assert.equal(s.step, 'student_weekly_time');
   assert.equal(
     buildQuestionnaireStepPrompt('student_weekly_time', s.answers, 'ES'),
-    '¿Cuántas horas a la semana tienes disponibles para estudiar inglés?'
+    '¿Cuántas horas a la semana quieres estudiar inglés?'
   );
   assert.equal(
     buildQuestionnaireStepPrompt('student_weekly_time', s.answers, 'EN'),
-    'How many hours per week do you have available to study English?'
+    'How many hours per week would you like to study English?'
   );
   assert.equal(parseWeeklyHoursValue('3'), 3);
   assert.equal(parseWeeklyHoursValue('3-5'), 4);
@@ -1197,11 +1266,11 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
   assert.equal(s.step, 'student_schedule');
   assert.equal(
     buildQuestionnaireStepPrompt('student_schedule', s.answers, 'ES'),
-    '¿Qué días y en qué horarios podrías estudiar?'
+    '¿Qué días y en qué horarios tienes disponibilidad para estudiar?'
   );
   assert.equal(
     buildQuestionnaireStepPrompt('student_schedule', s.answers, 'EN'),
-    'Which days and at what times could you study?'
+    'Which days and times are you available to study?'
   );
 
   const multiBlockInput = [
@@ -1219,28 +1288,28 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
     'Lun (08:00–09:00, 18:00–19:30) · Mié (17:00–18:30)'
   );
 
-  // Voice schedule proposal must NOT auto-confirm on first mention; shows schedule + weekly total for confirmation
-  const schedProposed = applyVoyagerProposalToState(s, {
+  // Student-stated schedule draft must NOT auto-confirm on first mention; populates schedule + weekly total for confirmation
+  const schedDraft = applyStudentOnboardingAnswerToState(s, {
     scheduleDays: multiBlockInput,
-    approvePending: true,
+    confirmDraft: true,
   });
-  assert.equal(schedProposed.shouldConfirmPending, false, 'Schedule must wait for student confirmation before saving');
-  assert.equal(schedProposed.nextState.pendingProposal?.step, 'student_schedule');
-  assert.ok(schedProposed.nextState.pendingProposal?.labelES.includes('Total: 4 horas/sem'));
-  const schedConfirmed = applyVoyagerProposalToState(schedProposed.nextState, { approvePending: true });
-  assert.equal(schedConfirmed.shouldConfirmPending, true, 'Explicit yes after showing weekly total must confirm schedule');
+  assert.equal(schedDraft.shouldConfirmDraft, false, 'Schedule must wait for student confirmation before saving');
+  assert.equal(schedDraft.nextState.studentProvidedDraft?.step, 'student_schedule');
+  const schedConfirmed = applyStudentOnboardingAnswerToState(schedDraft.nextState, { confirmDraft: true });
+  assert.equal(schedConfirmed.shouldConfirmDraft, true, 'Explicit yes after showing weekly total must confirm schedule');
 
-  const schedHtml = renderCard(schedProposed.nextState);
+  const schedHtml = renderCard(schedDraft.nextState);
   assert.ok(schedHtml.includes('data-testid="add-schedule-block-btn"'), 'Schedule UI must allow adding multiple blocks');
-  assert.ok(schedHtml.includes('Total semanal: 4 horas'), 'Schedule UI must display total weekly hours');
-  assert.ok(schedHtml.includes('Puedes cambiarlo después.'), 'Schedule UI must remind student they can change it later');
+  assert.ok(schedHtml.includes('Disponibilidad semanal: 4 horas'), 'Schedule UI must display weekly availability hours');
+  assert.ok(!schedHtml.includes('Puedes cambiarlo después.'), 'Unnecessary schedule reminder must be removed');
+  assert.ok(!schedHtml.includes('Voyager propone registrar'), 'Schedule UI must NEVER render Voyager proposal banner');
 
   // Item 9: Simplified English Level step (exact question, exact 4 options in order, NO A1–C2, NO "No estoy seguro", NO descriptions)
   s = commitApprovedStepAnswer(s, 'student_schedule', builtBlocks);
   assert.equal(s.step, 'english_level');
   assert.equal(
     buildQuestionnaireStepPrompt('english_level', s.answers, 'ES'),
-    '¿Cómo dominas el inglés?'
+    '¿Cómo dominas el inglés? Puedes elegir una opción de la pantalla o decírmelo directamente.'
   );
   assert.deepEqual(
     ENGLISH_LEVEL_OPTIONS.map((o) => o.labelES),
@@ -1248,7 +1317,7 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
       'Estoy comenzando',
       'Frases y palabras',
       'Conversaciones cotidianas',
-      'Puedo tener conversaciones',
+      'Converso con facilidad',
     ]
   );
   for (const opt of ENGLISH_LEVEL_OPTIONS) {
@@ -1260,7 +1329,7 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
   assert.equal(matchOptionFromText('english_level', 'Estoy comenzando')?.id, 'STARTING_OUT');
   assert.equal(matchOptionFromText('english_level', 'Solo frases y palabras')?.id, 'PHRASES_AND_WORDS');
   assert.equal(matchOptionFromText('english_level', 'Conversaciones cotidianas')?.id, 'EVERYDAY_CONVERSATIONS');
-  assert.equal(matchOptionFromText('english_level', 'Puedo tener conversaciones')?.id, 'CAN_HOLD_CONVERSATIONS');
+  assert.equal(matchOptionFromText('english_level', 'Converso con facilidad')?.id, 'CAN_HOLD_CONVERSATIONS');
 
   const levelHtml = renderCard(s);
   const levelVisibleText = levelHtml.replace(/<[^>]+>/g, ' ');
@@ -1269,21 +1338,30 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
   assert.ok(
     levelHtml.indexOf('Estoy comenzando') < levelHtml.indexOf('Frases y palabras') &&
       levelHtml.indexOf('Frases y palabras') < levelHtml.indexOf('Conversaciones cotidianas') &&
-      levelHtml.indexOf('Conversaciones cotidianas') < levelHtml.indexOf('Puedo tener conversaciones'),
+      levelHtml.indexOf('Conversaciones cotidianas') < levelHtml.indexOf('Converso con facilidad'),
     'English Level card must display the 4 options in exact order'
   );
 
-  // Item 10: Review step CTA "Ok, guarda mis datos" & "No guardar todavía" removed
+  // Item 10: Stage 10 Teacher Referral -> Stage 11 Review step CTA "Guardar mis datos"
   s = commitApprovedStepAnswer(s, 'english_level', 'CAN_HOLD_CONVERSATIONS');
+  assert.equal(s.step, 'teacher_referral');
+  s = commitApprovedStepAnswer(s, 'teacher_referral', {
+    referredByTeacher: false,
+    referringTeacherName: '',
+    referringTeacherId: null,
+    referringTeacherRegistered: false,
+    referralAuthorizationGranted: false,
+  });
   assert.equal(s.step, 'review_approval');
   const reviewHtml = renderCard(s);
-  assert.ok(reviewHtml.includes('Ok, guarda mis datos'), 'Review CTA must say "Ok, guarda mis datos"');
+  assert.ok(reviewHtml.includes('Guardar mis datos'), 'Review CTA must say "Guardar mis datos"');
   assert.ok(!reviewHtml.includes('Aprobar y guardar en Mis Datos'), 'Old review CTA text must be replaced');
   assert.ok(!reviewHtml.includes('No guardar todavía'), '"No guardar todavía" button must be removed');
   assert.ok(!reviewHtml.includes('questionnaire-reject-save-btn'), 'Reject button element must be removed');
 
   // Verify Viajero description, "marco" instead of "escojo", and no duplicate "Perfecto" prefix on track prompts
-  const teenTrackState = commitApprovedStepAnswer(ageState, 'age', 13);
+  let teenTrackState = commitApprovedStepAnswer(ageState, 'age', 13);
+  teenTrackState = commitApprovedStepAnswer(teenTrackState, 'country_of_residence', 'México');
   assert.equal(teenTrackState.step, 'track');
   const teenTrackHtml = renderCard(teenTrackState);
   assert.ok(
@@ -1296,17 +1374,18 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
   );
   const teenTrackPrompt = buildQuestionnaireStepPrompt('track', teenTrackState.answers, 'ES');
   assert.ok(!teenTrackPrompt.startsWith('Perfecto'), 'Track prompt must not prepend duplicate Perfecto');
-  assert.ok(teenTrackPrompt.includes('marco por ti'), 'Teen track prompt must use "marco por ti"');
+  assert.ok(teenTrackPrompt.includes('pantalla'), 'Teen track prompt must guide student naturally');
   assert.ok(!teenTrackPrompt.includes('escojo'), 'Teen track prompt must not use "escojo"');
 
-  const adultTrackState = commitApprovedStepAnswer(ageState, 'age', 25);
+  let adultTrackState = commitApprovedStepAnswer(ageState, 'age', 25);
+  adultTrackState = commitApprovedStepAnswer(adultTrackState, 'country_of_residence', 'México');
   const adultTrackPrompt = buildQuestionnaireStepPrompt('track', adultTrackState.answers, 'ES');
   assert.ok(!adultTrackPrompt.startsWith('Perfecto'), 'Adult track prompt must not prepend duplicate Perfecto');
-  assert.ok(adultTrackPrompt.includes('marco por ti'), 'Adult track prompt must use "marco por ti"');
+  assert.ok(adultTrackPrompt.includes('pantalla'), 'Adult track prompt must guide student naturally');
   assert.ok(!adultTrackPrompt.includes('escojo'), 'Adult track prompt must not use "escojo"');
 
   const profGoalPrompt = buildQuestionnaireStepPrompt('prof_goal', adultTrackState.answers, 'ES');
-  assert.ok(profGoalPrompt.includes('marco por ti'), 'Prof goal prompt must use "marco por ti"');
+  assert.ok(profGoalPrompt.includes('pantalla'), 'Prof goal prompt must guide student naturally');
   assert.ok(!profGoalPrompt.includes('escojo'), 'Prof goal prompt must not use "escojo"');
 
   // Verify NO black classes exist on ANY <button> across all rendered steps
@@ -1330,12 +1409,12 @@ test('14. Latest 11 edits: nivel/no-Universidad for young ages, 2-col interests,
         isDarkMode: false,
         onConfirmName: () => {},
         onConfirmAge: () => {},
+        onConfirmCountry: () => {},
         onSelectOption: () => {},
         onConfirmInterests: () => {},
         onConfirmWeeklyTime: () => {},
         onConfirmSchedule: () => {},
-        onApprovePending: () => {},
-        onDismissPending: () => {},
+        onConfirmTeacherReferral: () => {},
         onEditStep: () => {},
         onApproveAndSaveAll: () => {},
         onRejectSaveAll: () => {},
@@ -1346,6 +1425,7 @@ test('14. Latest 11 edits: nivel/no-Universidad for young ages, 2-col interests,
   let young = createInitialQuestionnaireState(null, true);
   young = commitApprovedStepAnswer(young, 'name', { firstName: 'Mateo', lastName: 'Solís' });
   young = commitApprovedStepAnswer(young, 'age', 11);
+  young = commitApprovedStepAnswer(young, 'country_of_residence', 'México');
   assert.equal(young.step, 'student_school_level');
   assert.deepEqual(
     getOptionsForStep('student_school_level', 11).map((o) => o.id),
@@ -1393,6 +1473,118 @@ test('14. Latest 11 edits: nivel/no-Universidad for young ages, 2-col interests,
   const calendarSrc = fs.readFileSync('src/components/ActivityCalendar.tsx', 'utf8');
   assert.ok(calendarSrc.includes('Integrar con Google Calendar (opcional)'), 'Google Calendar ES label must be marked optional');
   assert.ok(calendarSrc.includes('Integrate with Google Calendar (optional)'), 'Google Calendar EN label must be marked optional');
+});
+
+test('15. Strict Personal Information Policy: zero proposals, empty unanswered fields, student-utterance grounding, and no extra approval panels', () => {
+  const renderCard = (st: ReturnType<typeof createInitialQuestionnaireState>) =>
+    renderToStaticMarkup(
+      React.createElement(WelcomeQuestionnaireCard, {
+        state: st,
+        selectedLang: 'ES',
+        isDarkMode: false,
+        onConfirmName: () => {},
+        onConfirmAge: () => {},
+        onConfirmCountry: () => {},
+        onSelectOption: () => {},
+        onConfirmInterests: () => {},
+        onConfirmWeeklyTime: () => {},
+        onConfirmSchedule: () => {},
+        onConfirmTeacherReferral: () => {},
+        onEditStep: () => {},
+        onApproveAndSaveAll: () => {},
+        onRejectSaveAll: () => {},
+      })
+    );
+
+  // 1. After confirming "Juan Valdeaano", Step 2 Age starts strictly EMPTY with zero proposal banners
+  let st = createInitialQuestionnaireState(null, true);
+  st = commitApprovedStepAnswer(st, 'name', { firstName: 'Juan', lastName: 'Valdeaano' });
+  assert.equal(st.step, 'age');
+  assert.equal(st.answers.age, null);
+  assert.equal(st.studentProvidedDraft, null);
+
+  const emptyAgeHtml = renderCard(st);
+  assert.ok(emptyAgeHtml.includes('data-testid="onboarding-age-input"'), 'Age input must be rendered');
+  assert.ok(emptyAgeHtml.includes('value=""'), 'Unanswered age input MUST be completely empty');
+  assert.ok(!emptyAgeHtml.includes('value="25"'), 'Age input must NEVER default to 25');
+  assert.ok(!emptyAgeHtml.includes('Voyager propone registrar'), 'Proposal banner must be completely removed');
+  assert.ok(!emptyAgeHtml.includes('Voyager proposes'), 'EN proposal banner must be completely removed');
+  assert.ok(!emptyAgeHtml.includes('>Aprobar<'), 'Extra Aprobar button must not exist');
+  assert.ok(!emptyAgeHtml.includes('>Cambiar<'), 'Extra Cambiar button must not exist');
+  assert.ok(emptyAgeHtml.includes('Sí, esa es mi edad.'), 'Updated "Sí, esa es mi edad." button must be rendered');
+
+  // 2. When student actually provides an age (e.g. 14), ONLY the existing age input populates — still zero extra approval panel
+  const withStudentAge = applyStudentOnboardingAnswerToState(st, { age: 14 });
+  assert.equal(withStudentAge.nextState.studentProvidedDraft?.step, 'age');
+  assert.equal(withStudentAge.nextState.studentProvidedDraft?.value, 14);
+  const populatedAgeHtml = renderCard(withStudentAge.nextState);
+  assert.ok(!populatedAgeHtml.includes('Voyager propone registrar'), 'Even with student-stated draft, NEVER show Voyager propone registrar banner');
+  assert.ok(!populatedAgeHtml.includes('>Aprobar<'), 'Even with student-stated draft, NEVER show extra Aprobar panel');
+  assert.ok(populatedAgeHtml.includes('¿Es esta tu edad?'), 'Age validation prompt must appear');
+  assert.ok(populatedAgeHtml.includes('Sí, esa es mi edad.'), 'Updated "Sí, esa es mi edad." button must be used');
+
+  // 3. Cross-step isolation: while on Step 2 (age), unrelated personal fields (track, weeklyHours) are strictly ignored
+  const crossStepAttempt = applyStudentOnboardingAnswerToState(st, {
+    track: 'PROFESSIONAL',
+    weeklyHours: 5,
+    confirmDraft: true,
+  });
+  assert.equal(crossStepAttempt.nextState, st, 'Answers for unrelated steps must be ignored completely');
+
+  // 4. Utterance grounding parsers strictly distinguish genuine student statements from unclear/silent utterances
+  assert.equal(extractExplicitAgeFromUtterance(''), null);
+  assert.equal(extractExplicitAgeFromUtterance('Hola Voyager'), null);
+  assert.equal(extractExplicitAgeFromUtterance('Juan Valdeaano'), null);
+  assert.equal(extractExplicitAgeFromUtterance('Mmm no sé, déjame pensar'), null);
+  assert.equal(extractExplicitAgeFromUtterance('Tengo 14 años'), 14);
+  assert.equal(extractExplicitAgeFromUtterance('25'), 25);
+  assert.equal(extractExplicitAgeFromUtterance('Tengo quince años'), 15);
+  assert.equal(extractExplicitAgeFromUtterance('Tengo veinticinco años'), 25);
+  assert.equal(extractExplicitAgeFromUtterance('I am thirty two years old'), 32);
+  assert.equal(extractExplicitAgeFromUtterance('Tengo cuarenta y dos'), 42);
+
+  assert.equal(extractExplicitWeeklyHoursFromUtterance(''), null);
+  assert.equal(extractExplicitWeeklyHoursFromUtterance('Hola, no estoy seguro'), null);
+  assert.equal(extractExplicitWeeklyHoursFromUtterance('5 horas a la semana'), 5);
+  assert.equal(extractExplicitWeeklyHoursFromUtterance('cuatro horas'), 4);
+  assert.equal(extractExplicitWeeklyHoursFromUtterance('between 3 and 5 hours'), 4);
+  assert.equal(extractExplicitWeeklyHoursFromUtterance('ten hours per week'), 10);
+
+  // 5. System prompt, live context summary, server.ts, and LiveAgent.tsx enforce the Strict Personal Information Policy
+  const compiled = compileSystemPrompt({
+    caller: {
+      uid: 'strict_policy_student',
+      email: 'student@example.com',
+      role: 'STUDENT',
+      isAdmin: false,
+      verifiedAge: null,
+      commercialEligible: false,
+    },
+    requestedDomain: 'EDUCATION_CHAT',
+    conversationMode: 'ADAPTIVE',
+    selectedLang: 'ES',
+  });
+  assert.ok(
+    compiled.systemInstruction.includes('STRICT PERSONAL INFORMATION POLICY'),
+    'Compiled system prompt must include STRICT PERSONAL INFORMATION POLICY'
+  );
+  assert.ok(
+    compiled.systemInstruction.includes('NEVER propose, assume, estimate, infer, or invent personal information'),
+    'Compiled system prompt must forbid proposing or inventing personal info'
+  );
+  const ageCtx = buildQuestionnaireLiveContextSummary(st, 'ES');
+  assert.ok(ageCtx.includes('STRICT PERSONAL INFORMATION POLICY'));
+  assert.ok(ageCtx.includes('record_student_onboarding_answer'));
+  assert.ok(!ageCtx.includes('propose_welcome_questionnaire_answer'));
+
+  const serverSrc = fs.readFileSync('server.ts', 'utf8');
+  assert.ok(serverSrc.includes('NO_STUDENT_RESPONSE_YET'), 'server.ts must block onboarding tool calls before the student responds');
+  assert.ok(serverSrc.includes('UNGROUNDED_PERSONAL_INFO'), 'server.ts must verify student-stated age against student utterance');
+  assert.ok(!serverSrc.includes('propose_welcome_questionnaire_answer'), 'server.ts must have zero propose_welcome_questionnaire_answer references');
+
+  const cardSrc = fs.readFileSync('src/components/WelcomeQuestionnaireCard.tsx', 'utf8');
+  assert.ok(!cardSrc.includes('Voyager propone registrar'), 'WelcomeQuestionnaireCard must have zero proposal banners');
+  assert.ok(!cardSrc.includes('pendingProposal'), 'WelcomeQuestionnaireCard must have zero pendingProposal references');
 });
 
 console.log(`\nALL ${passed} WELCOME QUESTIONNAIRE, MINOR SAFEGUARD, AGE-BASED ONBOARDING & REFRESH TESTS PASSED.`);

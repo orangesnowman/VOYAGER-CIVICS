@@ -8,6 +8,11 @@ import { emitVoyagerEcosystemEvent, VOYAGER_ECOSYSTEM_EVENT } from '../services/
 import { getMasterLessons } from '../data/masterLessonsData';
 import { WarningExclamationIcon } from './WarningExclamationIcon';
 import { VOYAGER_PERSONAL_TASKS_UPDATED_EVENT } from '../domain/VoyagerVoiceAssistant';
+import {
+  CALENDAR_CATEGORY_LABELS,
+  loadPersonalizedCalendarPlan,
+  type PersonalizedCalendarPlan,
+} from '../domain/PersonalizedCalendarPlanner';
 import { initAuth, auth } from '../services/firebaseAuth';
 import {
   GoogleCalendarEventItem,
@@ -424,8 +429,18 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     }
   }, [isBrandNewOrGuest, user?.id, user?.studentId, user?.email]);
 
+  const activeCalendarPlanKey = user?.email || user?.name || (isBrandNewOrGuest ? 'demo_temp_profile' : 'student');
+  const [personalizedPlan, setPersonalizedPlan] = useState<PersonalizedCalendarPlan | null>(() =>
+    loadPersonalizedCalendarPlan(activeCalendarPlanKey)
+  );
+  const suppressMockups = Boolean(isBrandNewOrGuest || personalizedPlan);
+
   useEffect(() => {
     loadCalendarAssignments();
+
+    const reloadPersonalizedPlan = () => {
+      setPersonalizedPlan(loadPersonalizedCalendarPlan(activeCalendarPlanKey));
+    };
 
     const reloadPersonalTasks = () => {
       try {
@@ -439,6 +454,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
       } catch {
         // ignore
       }
+      reloadPersonalizedPlan();
     };
 
     const handleUpdate = () => {
@@ -446,6 +462,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
       reloadPersonalTasks();
     };
 
+    reloadPersonalizedPlan();
     window.addEventListener('voyager_assignments_updated', handleUpdate);
     window.addEventListener(VOYAGER_ECOSYSTEM_EVENT, handleUpdate);
     window.addEventListener('voyager_profile_updated', handleUpdate);
@@ -462,7 +479,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
       window.removeEventListener(VOYAGER_PERSONAL_TASKS_UPDATED_EVENT, reloadPersonalTasks);
       window.removeEventListener('voyager:personal-tasks-updated', reloadPersonalTasks);
     };
-  }, [loadCalendarAssignments]);
+  }, [activeCalendarPlanKey, loadCalendarAssignments]);
 
   const doesPersonalTaskOccurOnDate = (task: StudentPersonalTask, targetDateKey: string): boolean => {
     return checkPersonalTaskOccursOnDate(task, targetDateKey);
@@ -957,7 +974,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     const liveTodayKey = formatLocalDateKey(new Date());
     const todayLiveAssignments = assignmentsByDate[liveTodayKey] || [];
     const hasPendingMockupToday = Boolean(
-      !isBrandNewOrGuest &&
+      !suppressMockups &&
         todayLiveAssignments.length === 0 &&
         (mockupDayTasks[liveTodayKey]?.assigned?.length || 0) > 0
     );
@@ -971,7 +988,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
     if (nextDefault === 'day') {
       setSelectedDay(liveTodayKey);
     }
-  }, [isBrandNewOrGuest, assignmentsByDate, mockupDayTasks, personalTasks]);
+  }, [suppressMockups, assignmentsByDate, mockupDayTasks, personalTasks]);
 
   useEffect(() => {
     if (!hasLoadedInitialAssignments) return;
@@ -2679,7 +2696,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                   const liveInProgress = liveAssignments.filter(a => a.status === 'IN_PROGRESS').length;
                   const liveAssigned = liveAssignments.filter(a => a.status === 'PENDING' || (!a.status && a.status !== 'IN_PROGRESS' && a.status !== 'COMPLETED')).length + personalPending;
 
-                  const mockupInfo = !isBrandNewOrGuest && year === 2026 && month === 10 ? mockupNovemberIndicators[dayNum] : null;
+                  const mockupInfo = !suppressMockups && year === 2026 && month === 10 ? mockupNovemberIndicators[dayNum] : null;
 
                   const completedCount = (mockupInfo?.completed ?? 0) + liveCompleted;
                   const inProgressCount = (mockupInfo?.inProgress ?? 0) + liveInProgress;
@@ -2949,7 +2966,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                 const liveInProgress = liveAssignments.filter(a => a.status === 'IN_PROGRESS').length;
                 const liveAssigned = liveAssignments.filter(a => a.status === 'PENDING' || (!a.status && a.status !== 'IN_PROGRESS' && a.status !== 'COMPLETED')).length + personalPending;
 
-                const mockupInfo = !isBrandNewOrGuest && yr === 2026 && d.getMonth() === 10 ? mockupNovemberIndicators[dayNum] : null;
+                const mockupInfo = !suppressMockups && yr === 2026 && d.getMonth() === 10 ? mockupNovemberIndicators[dayNum] : null;
 
                 const completedCount = (mockupInfo?.completed ?? 0) + liveCompleted;
                 const inProgressCount = (mockupInfo?.inProgress ?? 0) + liveInProgress;
@@ -3148,9 +3165,17 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
 
               const dayAssignments = assignmentsByDate[activeDayKey] || [];
               const dayData = dailyDataMap[activeDayKey];
-              const mockupTasks = isBrandNewOrGuest ? undefined : mockupDayTasks[activeDayKey];
+              const mockupTasks = suppressMockups ? undefined : mockupDayTasks[activeDayKey];
               const dayPersonalTasks = personalTasks.filter(t => doesPersonalTaskOccurOnDate(t, activeDayKey));
               const dayGoogleEvents = googleEventsByDate[activeDayKey] || [];
+              const activeDayOfWeek = (() => {
+                const [yS, mS, dS] = activeDayKey.split('-');
+                const parsed = new Date(Number(yS), Number(mS) - 1, Number(dS));
+                return isNaN(parsed.getTime()) ? -1 : parsed.getDay();
+              })();
+              const dayAvailabilitySlots = (personalizedPlan?.availabilityBlocks || []).filter(
+                (slot) => slot.dayOfWeek === activeDayOfWeek
+              );
 
               return (
                 <div className="space-y-4">
@@ -3377,6 +3402,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                       : (mockupTasks?.completed?.length || 0);
                     const completedStartIdx = assignedStartIdx + assignedSectionCount;
                     const hasNoDayEvents =
+                      dayAvailabilitySlots.length === 0 &&
                       dayPersonalTasks.length === 0 &&
                       dayGoogleEvents.length === 0 &&
                       assignedSectionCount === 0 &&
@@ -3396,7 +3422,77 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
 
                     return (
                   <div className="rounded-none overflow-hidden">
-                    {/* Student-owned Personal Tasks */}
+                    {/* Personalized Calendar 4-Category Distinction Bar (only when student calendar plan exists; zero fictional classes) */}
+                    {personalizedPlan && (
+                      <div
+                        data-testid="calendar-four-category-legend"
+                        className="bg-[#F8FAFC] px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-start gap-x-4 gap-y-1.5 text-[11.5px] text-[#162946] border-b border-[#E2E8F0]"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-slate-500" aria-hidden="true" />
+                          <span>
+                            {selectedLang === 'EN'
+                              ? `${CALENDAR_CATEGORY_LABELS.availability.EN}: ${personalizedPlan.availabilityBlocks.length}`
+                              : `${CALENDAR_CATEGORY_LABELS.availability.ES}: ${personalizedPlan.availabilityBlocks.length}`}
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-[#2563EB]" aria-hidden="true" />
+                          <span>
+                            {selectedLang === 'EN'
+                              ? `${CALENDAR_CATEGORY_LABELS.individual_study.EN}: ${personalizedPlan.individualStudySessions.length}`
+                              : `${CALENDAR_CATEGORY_LABELS.individual_study.ES}: ${personalizedPlan.individualStudySessions.length}`}
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
+                          <span>
+                            {selectedLang === 'EN'
+                              ? `${CALENDAR_CATEGORY_LABELS.pending_teacher_class.EN}: ${personalizedPlan.pendingTeacherClasses.length}`
+                              : `${CALENDAR_CATEGORY_LABELS.pending_teacher_class.ES}: ${personalizedPlan.pendingTeacherClasses.length}`}
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full bg-[#059669]" aria-hidden="true" />
+                          <span>
+                            {selectedLang === 'EN'
+                              ? `${CALENDAR_CATEGORY_LABELS.confirmed_teacher_class.EN}: ${personalizedPlan.confirmedTeacherClasses.length}`
+                              : `${CALENDAR_CATEGORY_LABELS.confirmed_teacher_class.ES}: ${personalizedPlan.confirmedTeacherClasses.length}`}
+                          </span>
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Student Weekly Availability Windows for this Day */}
+                    {dayAvailabilitySlots.length > 0 && (
+                      <div data-testid="calendar-day-availability-section">
+                        <div className="bg-white px-3.5 sm:px-4 pt-3 pb-1">
+                          <span className="text-[11pt] font-semibold text-[#1A1816] block uppercase tracking-wide">
+                            {selectedLang === 'EN' ? 'Availability:' : 'Disponibilidad:'}
+                          </span>
+                        </div>
+                        {dayAvailabilitySlots.map((slot, idx) => (
+                          <div
+                            key={slot.id}
+                            className={`px-3.5 sm:px-4 py-2.5 flex items-center justify-start gap-2.5 text-[13px] text-[#1A1816] ${
+                              idx % 2 === 0 ? 'bg-white' : 'bg-neutral-100'
+                            }`}
+                          >
+                            <span className="w-2 h-2 rounded-full bg-slate-500 shrink-0" aria-hidden="true" />
+                            <span className="font-semibold [font-variant-numeric:lining-nums_tabular-nums]">
+                              {slot.startTime}–{slot.endTime}
+                            </span>
+                            <span className="text-[#5C554E]">
+                              {selectedLang === 'EN'
+                                ? 'Available study window'
+                                : 'Horario disponible'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Student-owned Personal Tasks & Scheduled Individual Study Sessions */}
                     {dayPersonalTasks.length > 0 && (
                       <div>
                         <div className="bg-white px-3.5 sm:px-4 pt-3 pb-1">

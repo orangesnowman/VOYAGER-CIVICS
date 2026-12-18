@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ChatMessage, Lead, TravelDestination, PronunciationFeedbackEvent, ConversationEvent } from './LiveAgentTypes';
-import { useConversationSession } from './useConversationSession';
+import { useConversationSession, DisconnectReason } from './useConversationSession';
 import { useConversationTranscript } from './useConversationTranscript';
 import { useConversationLearning } from './useConversationLearning';
 import { useConversationModes } from './useConversationModes';
@@ -33,9 +33,12 @@ export function useConversationEngine(
     isSpeakingOrTtsActive?: boolean;
     isUserTyping?: boolean;
     onAutoPause?: (reason: 'inactivity') => void;
+    onConnected?: () => void;
+    onDisconnect?: (reason: DisconnectReason) => void;
     isNonBillableSession?: boolean;
     isMicDisabled?: boolean;
     userAge?: string;
+    inactivityUserFirstName?: string;
   }
 ) {
   const [selectedLang, setSelectedLang] = useState<'EN' | 'ES'>('ES');
@@ -123,6 +126,7 @@ export function useConversationEngine(
     isUserTyping: sessionExtras?.isUserTyping,
     isNonBillableSession: sessionExtras?.isNonBillableSession,
     isMicDisabled: sessionExtras?.isMicDisabled,
+    inactivityUserFirstName: sessionExtras?.inactivityUserFirstName || resolvedVerifiedName,
     onUserTranscription: (text) => {
       updateUserVoiceTranscription(text);
       if (onUserVoiceTranscription) {
@@ -136,12 +140,9 @@ export function useConversationEngine(
       });
     },
     onOpen: () => {
-      addSystemMessage(
-        selectedLang === 'EN'
-          ? '🟢 Connected! Speaking is active with VOYAGER.'
-          : '🟢 ¡Conectado! La voz está activa con VOYAGER.',
-        `msg_sys_open_${Date.now()}`
-      );
+      if (sessionExtras?.onConnected) {
+        sessionExtras.onConnected();
+      }
     },
     onMessageReceived: (msg) => {
       if (msg.meetingBooked) {
@@ -281,29 +282,16 @@ export function useConversationEngine(
     },
     onError: (errMsg) => {
       setError(errMsg);
-      addSystemMessage(
-        `⚠️ ${errMsg}`,
-        `msg_sys_err_${Date.now()}`
-      );
     },
-    onClose: () => {
-      addSystemMessage(
-        selectedLang === 'EN'
-          ? '🔴 Disconnected from VOYAGER Voice Agent.'
-          : '🔴 Desconectado del agente de voz VOYAGER.',
-        `msg_sys_close_${Date.now()}`
-      );
+    onClose: (reason: DisconnectReason = 'manual') => {
+      if (sessionExtras?.onDisconnect) {
+        sessionExtras.onDisconnect(reason);
+      }
     },
     onAutoPause: () => {
       if (sessionExtras?.onAutoPause) {
         sessionExtras.onAutoPause('inactivity');
       }
-      addSystemMessage(
-        selectedLang === 'EN'
-          ? 'ℹ️ Session paused. Type a message below to resume.'
-          : 'ℹ️ Sesión en pausa. Escribe un mensaje en el campo de texto de abajo para reanudar la sesión.',
-        `msg_sys_pause_${Date.now()}`
-      );
     }
   });
 
@@ -415,8 +403,8 @@ export function useConversationEngine(
     return session.connect(initialPrompt, isVoiceConnection, langOverride);
   }, [session]);
 
-  const disconnectSession = useCallback(() => {
-    session.disconnect();
+  const disconnectSession = useCallback((reason: DisconnectReason = 'manual') => {
+    session.disconnect(reason);
   }, [session]);
 
   return {
@@ -483,6 +471,7 @@ export function useConversationEngine(
     // Proxy actions
     connect: connectToGemini,
     disconnect: disconnectSession,
+    enableVoiceInput: session.enableVoiceInput,
     sendText: session.sendText,
     sendContextUpdate: session.sendContextUpdate,
     stopPlayback: session.stopPlayback,

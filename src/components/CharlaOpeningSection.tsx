@@ -26,7 +26,7 @@ export const getExplanationText = (mode: ConversationMode): string => {
 
     case 'SPANISH':
     default:
-      return "¡Hola! Soy USA Voyager, tu compañero y tutor de inglés americano. En el modo Español conversamos en español para resolver dudas, orientarte y practicar vocabulario puntual en inglés cuando lo necesites.";
+      return "¡Hola! Yo soy USA Voyager, tu compañero y tutor de inglés americano. En el modo Español conversamos en español para resolver dudas, orientarte y practicar vocabulario puntual en inglés cuando lo necesites.";
   }
 };
 
