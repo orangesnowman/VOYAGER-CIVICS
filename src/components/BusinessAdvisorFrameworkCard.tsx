@@ -176,7 +176,7 @@ export const BusinessAdvisorFrameworkCard: React.FC<BusinessAdvisorFrameworkCard
           onClick={() => setActiveTab('all')}
           className={`px-3 py-1.5 rounded-full font-bold transition-all cursor-pointer whitespace-nowrap ${
             activeTab === 'all' 
-              ? 'bg-amber-400 text-slate-950 font-black shadow-2xs' 
+              ? 'bg-[#00FFFF] text-[#0D1E4A] font-black shadow-2xs' 
               : 'text-blue-200/80 hover:text-white hover:bg-blue-900/40'
           }`}
         >
@@ -216,7 +216,7 @@ export const BusinessAdvisorFrameworkCard: React.FC<BusinessAdvisorFrameworkCard
           onClick={() => setActiveTab('recommendations')}
           className={`px-3 py-1.5 rounded-full font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
             activeTab === 'recommendations' 
-              ? 'bg-amber-400 text-slate-950 font-black shadow-2xs' 
+              ? 'bg-[#00FFFF] text-[#0D1E4A] font-black shadow-2xs' 
               : 'text-amber-300/80 hover:text-amber-200 hover:bg-amber-950/40'
           }`}
         >

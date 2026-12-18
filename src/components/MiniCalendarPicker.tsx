@@ -226,7 +226,7 @@ export const MiniCalendarPicker: React.FC<MiniCalendarPickerProps> = ({
                   onClick={() => handleSelectDay(day)}
                   className={`w-8 h-7 rounded-md text-xs font-semibold flex items-center justify-center transition-all cursor-pointer ${
                     isSelected
-                      ? 'bg-amber-400 text-black font-bold shadow-xs'
+                      ? 'bg-[#00FFFF] text-[#0D1E4A] font-bold shadow-xs'
                       : 'hover:bg-neutral-100 text-neutral-800'
                   }`}
                 >

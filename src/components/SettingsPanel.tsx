@@ -212,7 +212,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       <div style={{ fontFamily: "'Lato', sans-serif" }} className="text-[14px] font-black uppercase text-[#231d17] tracking-wide flex items-center gap-1.5">
                         <span>{userAccount.name}</span>
                         {isVerifiedAdmin && (
-                          <span className="px-2 py-0.5 text-[9px] font-black bg-amber-500 text-slate-950 rounded-md border border-amber-300 uppercase tracking-wider">
+                          <span className="px-2 py-0.5 text-[9px] font-black bg-[#FFFF00] text-slate-950 rounded-md border border-[#E6E600] uppercase tracking-wider">
                             ADMIN
                           </span>
                         )}

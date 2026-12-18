@@ -688,7 +688,7 @@ export const MyLessonsWorkspace: React.FC<MyLessonsWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={handleConfirmStartExplored}
-                    className="h-9 px-5 rounded-full bg-yellow-400 hover:bg-amber-400 text-black font-bold text-xs uppercase tracking-wide transition-all active:scale-95 cursor-pointer"
+                    className="h-9 px-5 rounded-full bg-[#FFFF00] hover:bg-[#E6E600] text-black font-bold text-xs uppercase tracking-wide transition-all active:scale-95 cursor-pointer"
                   >
                     {selectedLang === 'EN' ? 'Start Lesson' : 'Iniciar Lección'}
                   </button>
@@ -768,7 +768,7 @@ export const MyLessonsWorkspace: React.FC<MyLessonsWorkspaceProps> = ({
                           isDone
                             ? 'bg-emerald-400'
                             : isInProgress
-                            ? 'bg-amber-400'
+                            ? 'bg-[#FFFF00]'
                             : 'bg-zinc-400'
                         }`}
                       />
@@ -846,7 +846,7 @@ export const MyLessonsWorkspace: React.FC<MyLessonsWorkspaceProps> = ({
                     <span
                       className={`w-2 h-2 rounded-full shrink-0 ${
                         isActive
-                          ? 'bg-amber-400 ring-2 ring-amber-400/20'
+                          ? 'bg-[#00FFFF] ring-2 ring-[#00FFFF]/30'
                           : isCompleted
                           ? 'bg-emerald-400'
                           : 'bg-zinc-500'
@@ -989,7 +989,7 @@ export const MyLessonsWorkspace: React.FC<MyLessonsWorkspaceProps> = ({
                   <button
                     type="submit"
                     disabled={!newFolderName.trim()}
-                    className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-black text-xs font-bold rounded-md transition-colors cursor-pointer"
+                    className="px-2.5 py-1 bg-[#FFFF00] hover:bg-[#E6E600] disabled:opacity-40 text-black text-xs font-bold rounded-md transition-colors cursor-pointer"
                   >
                     {selectedLang === 'EN' ? 'Create' : 'Crear'}
                   </button>

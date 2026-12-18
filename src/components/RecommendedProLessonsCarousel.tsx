@@ -1124,7 +1124,7 @@ ${lesson.objective}
       id: 'to_complete' as const,
       labelEN: 'In Progress',
       labelES: 'En proceso',
-      color: 'bg-[#FBBF24]',
+      color: 'bg-[#FFFF00]',
       count: toCompleteItems.length,
     },
     {
@@ -1469,7 +1469,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                   <Check className="w-3.5 h-3.5 text-white stroke-[3]" />
                 </span>
               ) : pctDetail > 0 ? (
-                <span className="w-6 h-6 rounded-full bg-[#FBBF24] text-[#1F1A14] flex items-center justify-center text-[9px] font-bold font-sans shadow-2xs">
+                <span className="w-6 h-6 rounded-full bg-[#FFFF00] text-[#1F1A14] flex items-center justify-center text-[9px] font-bold font-sans shadow-2xs">
                   {pctDetail}%
                 </span>
               ) : (
@@ -1813,7 +1813,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
                             isCompleted || pctVal >= 100
                               ? 'bg-[#059669]'
                               : pctVal > 0
-                              ? 'bg-[#F59E0B]'
+                              ? 'bg-[#FFFF00]'
                               : 'bg-[#EF4444]'
                           }`}
                           style={{ width: `${pctVal}%` }}

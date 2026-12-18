@@ -6,6 +6,8 @@
 /* Master panel gutter derived from the blue passport panel's existing bottom padding */
 :root {
   --voyager-panel-gutter: 18px;
+  --voyager-yellow: #FFFF00;
+  --voyager-cyan: #00FFFF;
 }
 
 @media (min-width: 640px) {
@@ -128,7 +130,7 @@
   position: relative;
   padding: 4px;
   border-radius: 26px;
-  background: linear-gradient(135deg, #FFD700, #FF3D00, #EF4444, #F59E0B, #FFD700);
+  background: linear-gradient(135deg, #FFFF00, #FF3D00, #EF4444, #FFFF00, #FFD700);
   background-size: 300% 300%;
   box-shadow: none;
 }
@@ -153,7 +155,7 @@
   position: relative;
   padding: 4px;
   border-radius: 26px;
-  background: linear-gradient(135deg, #FFD700, #FF3D00, #EF4444, #F59E0B, #FFD700);
+  background: linear-gradient(135deg, #FFFF00, #FF3D00, #EF4444, #FFFF00, #FFD700);
   background-size: 300% 300%;
   animation: auraGradientShift 4s linear infinite;
   box-shadow: none;

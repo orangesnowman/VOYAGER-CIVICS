@@ -1690,36 +1690,45 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
         (a) => a.status !== 'COMPLETED' && a.status !== 'GRADED' && (a.progressPercentage || 0) < 100
       );
 
-      const curatedFallbacks = [
-        {
-          id: 'task-civics-128',
-          title: selectedLang === 'EN' ? 'Civics 128: Branches of Government & Constitution' : 'Cívica 128: Ramas del Gobierno y Constitución',
-          teacher: 'Alejandra François',
-          due: '13/11/2026',
-          objective: selectedLang === 'EN' ? 'Master the 3 branches of government and constitutional checks & balances.' : 'Entender las tres ramas del gobierno y el sistema de Pesos y Contrapesos.',
-        },
-        {
-          id: 'task-medical-vocab',
-          title: selectedLang === 'EN' ? 'Medical Vocabulary: Symptoms & Pharmacy Visit' : 'Vocabulario Médico: Síntomas y Farmacia',
-          teacher: 'Alejandra François',
-          due: '13/11/2026',
-          objective: selectedLang === 'EN' ? 'Practice symptoms description, pharmacy conversations, and prescription comprehension.' : 'Vocabulario esencial para describir síntomas, consultas médicas y farmacia.',
-        },
-        {
-          id: 'task-supermarket',
-          title: selectedLang === 'EN' ? 'Supermarket Dialogues & Customer Service' : 'Simulación de Compra en Supermercado y Atención al Cliente',
-          teacher: 'Alejandra François',
-          due: '14/11/2026',
-          objective: selectedLang === 'EN' ? 'Ask for item locations, check prices, and resolve billing questions with Voyager.' : 'Preguntar por productos, precios y resolver consultas en caja con Voyager.',
-        },
-        {
-          id: 'task-n400',
-          title: selectedLang === 'EN' ? 'Citizenship Interview Simulation: Form N-400' : 'Simulación de Entrevista de Ciudadanía: Formulario N-400',
-          teacher: 'Alejandra François',
-          due: '25/11/2026',
-          objective: selectedLang === 'EN' ? 'Respond naturally and confidently to personal background, residence, and moral character questions.' : 'Responder con naturalidad y seguridad preguntas sobre antecedentes, residencia y carácter moral.',
-        },
-      ];
+      const hasAssignedTeacherForExport = Boolean(
+        user?.bookedLesson?.teacherName ||
+          user?.assignedTeacherId ||
+          (Array.isArray(user?.assignedTeacherIds) && user.assignedTeacherIds.length > 0) ||
+          assignments.some((a) => a.origin === 'teacher')
+      );
+
+      const curatedFallbacks = hasAssignedTeacherForExport
+        ? [
+            {
+              id: 'task-civics-128',
+              title: selectedLang === 'EN' ? 'Civics 128: Branches of Government & Constitution' : 'Cívica 128: Ramas del Gobierno y Constitución',
+              teacher: user?.bookedLesson?.teacherName || 'Alejandra François',
+              due: '13/11/2026',
+              objective: selectedLang === 'EN' ? 'Master the 3 branches of government and constitutional checks & balances.' : 'Entender las tres ramas del gobierno y el sistema de Pesos y Contrapesos.',
+            },
+            {
+              id: 'task-medical-vocab',
+              title: selectedLang === 'EN' ? 'Medical Vocabulary: Symptoms & Pharmacy Visit' : 'Vocabulario Médico: Síntomas y Farmacia',
+              teacher: user?.bookedLesson?.teacherName || 'Alejandra François',
+              due: '13/11/2026',
+              objective: selectedLang === 'EN' ? 'Practice symptoms description, pharmacy conversations, and prescription comprehension.' : 'Vocabulario esencial para describir síntomas, consultas médicas y farmacia.',
+            },
+            {
+              id: 'task-supermarket',
+              title: selectedLang === 'EN' ? 'Supermarket Dialogues & Customer Service' : 'Simulación de Compra en Supermercado y Atención al Cliente',
+              teacher: user?.bookedLesson?.teacherName || 'Alejandra François',
+              due: '14/11/2026',
+              objective: selectedLang === 'EN' ? 'Ask for item locations, check prices, and resolve billing questions with Voyager.' : 'Preguntar por productos, precios y resolver consultas en caja con Voyager.',
+            },
+            {
+              id: 'task-n400',
+              title: selectedLang === 'EN' ? 'Citizenship Interview Simulation: Form N-400' : 'Simulación de Entrevista de Ciudadanía: Formulario N-400',
+              teacher: user?.bookedLesson?.teacherName || 'Alejandra François',
+              due: '25/11/2026',
+              objective: selectedLang === 'EN' ? 'Respond naturally and confidently to personal background, residence, and moral character questions.' : 'Responder con naturalidad y seguridad preguntas sobre antecedentes, residencia y carácter moral.',
+            },
+          ]
+        : [];
 
       const seenTitles = new Set<string>(
         activeAssignments.map((a) => a.title.trim().toLowerCase())
@@ -2811,7 +2820,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                             viewBox="0 0 20 20"
                             aria-label={`${inProgressCount} ${selectedLang === 'EN' ? 'in progress' : 'en proceso'}`}
                           >
-                            <circle cx="10" cy="10" r="10" fill="#FBBF24" />
+                            <circle cx="10" cy="10" r="10" fill="#FFFF00" />
                             <text
                               x="10"
                               y="10"
@@ -3082,7 +3091,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                           viewBox="0 0 20 20"
                           aria-label={`${inProgressCount} ${selectedLang === 'EN' ? 'in progress' : 'en proceso'}`}
                         >
-                          <circle cx="10" cy="10" r="10" fill="#FBBF24" />
+                          <circle cx="10" cy="10" r="10" fill="#FFFF00" />
                           <text
                             x="10"
                             y="10"
@@ -3445,7 +3454,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                           </span>
                         </span>
                         <span className="inline-flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
+                          <span className="w-2 h-2 rounded-full bg-[#FFFF00] border border-neutral-400" aria-hidden="true" />
                           <span>
                             {selectedLang === 'EN'
                               ? `${CALENDAR_CATEGORY_LABELS.pending_teacher_class.EN}: ${personalizedPlan.pendingTeacherClasses.length}`
@@ -4294,36 +4303,44 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
                 const activeAssignments = assignments.filter(
                   a => a.status !== 'COMPLETED' && a.status !== 'GRADED' && (a.progressPercentage || 0) < 100
                 );
-                const curatedBaselineTasks = [
-                  {
-                    id: 'task-civics-128',
-                    title: selectedLang === 'EN' ? 'Civics 128: Branches of Government & Constitution' : 'Cívica 128: Ramas del Gobierno y Constitución',
-                    teacher: 'Alejandra François',
-                    due: '13/11/2026',
-                    objective: selectedLang === 'EN' ? 'Master the 3 branches of government and constitutional checks & balances.' : 'Entender las tres ramas del gobierno y el sistema de Pesos y Contrapesos.',
-                  },
-                  {
-                    id: 'task-medical-vocab',
-                    title: selectedLang === 'EN' ? 'Medical Vocabulary: Symptoms & Pharmacy Visit' : 'Vocabulario Médico: Síntomas y Farmacia',
-                    teacher: 'Alejandra François',
-                    due: '13/11/2026',
-                    objective: selectedLang === 'EN' ? 'Practice symptoms description, pharmacy conversations, and prescription comprehension.' : 'Vocabulario esencial para describir síntomas, consultas médicas y farmacia.',
-                  },
-                  {
-                    id: 'task-supermarket',
-                    title: selectedLang === 'EN' ? 'Supermarket Dialogues & Customer Service' : 'Simulación de Compra en Supermercado y Atención al Cliente',
-                    teacher: 'Alejandra François',
-                    due: '14/11/2026',
-                    objective: selectedLang === 'EN' ? 'Ask for item locations, check prices, and resolve billing questions with Voyager.' : 'Preguntar por productos, precios y resolver consultas en caja con Voyager.',
-                  },
-                  {
-                    id: 'task-n400',
-                    title: selectedLang === 'EN' ? 'Citizenship Interview Simulation: Form N-400' : 'Simulación de Entrevista de Ciudadanía: Formulario N-400',
-                    teacher: 'Alejandra François',
-                    due: '25/11/2026',
-                    objective: selectedLang === 'EN' ? 'Respond naturally and confidently to personal background, residence, and moral character questions.' : 'Responder con naturalidad y seguridad preguntas sobre antecedentes, residencia y carácter moral.',
-                  },
-                ];
+                const hasAssignedTeacherForTasks = Boolean(
+                  user?.bookedLesson?.teacherName ||
+                    user?.assignedTeacherId ||
+                    (Array.isArray(user?.assignedTeacherIds) && user.assignedTeacherIds.length > 0) ||
+                    assignments.some((a) => a.origin === 'teacher')
+                );
+                const curatedBaselineTasks = hasAssignedTeacherForTasks
+                  ? [
+                      {
+                        id: 'task-civics-128',
+                        title: selectedLang === 'EN' ? 'Civics 128: Branches of Government & Constitution' : 'Cívica 128: Ramas del Gobierno y Constitución',
+                        teacher: user?.bookedLesson?.teacherName || 'Alejandra François',
+                        due: '13/11/2026',
+                        objective: selectedLang === 'EN' ? 'Master the 3 branches of government and constitutional checks & balances.' : 'Entender las tres ramas del gobierno y el sistema de Pesos y Contrapesos.',
+                      },
+                      {
+                        id: 'task-medical-vocab',
+                        title: selectedLang === 'EN' ? 'Medical Vocabulary: Symptoms & Pharmacy Visit' : 'Vocabulario Médico: Síntomas y Farmacia',
+                        teacher: user?.bookedLesson?.teacherName || 'Alejandra François',
+                        due: '13/11/2026',
+                        objective: selectedLang === 'EN' ? 'Practice symptoms description, pharmacy conversations, and prescription comprehension.' : 'Vocabulario esencial para describir síntomas, consultas médicas y farmacia.',
+                      },
+                      {
+                        id: 'task-supermarket',
+                        title: selectedLang === 'EN' ? 'Supermarket Dialogues & Customer Service' : 'Simulación de Compra en Supermercado y Atención al Cliente',
+                        teacher: user?.bookedLesson?.teacherName || 'Alejandra François',
+                        due: '14/11/2026',
+                        objective: selectedLang === 'EN' ? 'Ask for item locations, check prices, and resolve billing questions with Voyager.' : 'Preguntar por productos, precios y resolver consultas en caja con Voyager.',
+                      },
+                      {
+                        id: 'task-n400',
+                        title: selectedLang === 'EN' ? 'Citizenship Interview Simulation: Form N-400' : 'Simulación de Entrevista de Ciudadanía: Formulario N-400',
+                        teacher: user?.bookedLesson?.teacherName || 'Alejandra François',
+                        due: '25/11/2026',
+                        objective: selectedLang === 'EN' ? 'Respond naturally and confidently to personal background, residence, and moral character questions.' : 'Responder con naturalidad y seguridad preguntas sobre antecedentes, residencia y carácter moral.',
+                      },
+                    ]
+                  : [];
                 const allPlanTasks = [
                   ...activeAssignments.map((assign) => ({
                     id: assign.id,

@@ -42,24 +42,36 @@ import {
   commitApprovedStepAnswer,
   createDemoOnboardingState,
   createInitialQuestionnaireState,
+  buildPausedMinorProfilePayload,
   formatStudentScheduleSummary,
   formatWeeklyHoursLabel,
   getOptionLabel,
   OFFICIAL_WELCOME_MESSAGE_ES,
+  PARENTAL_ADULT_GREETING_EN,
+  PARENTAL_ADULT_GREETING_ES,
+  PARENTAL_ADULT_SPOKEN_EXPLANATION_EN,
+  PARENTAL_ADULT_SPOKEN_EXPLANATION_ES,
+  PARENTAL_PRESENCE_REQUEST_EN,
+  PARENTAL_PRESENCE_REQUEST_ES,
+  type ParentalAuthorizationSubmissionInput,
   RESUME_CONVERSATION_LABEL_EN,
   RESUME_CONVERSATION_LABEL_ES,
   getOptionsForStep,
+  isMinorAccountPendingParentalVerification,
   isMinorAge,
   isTrackAllowedForAge,
   isUniversityAllowedForAge,
+  markParentalAdultPresent,
   matchCountryOfResidenceFromText,
   matchOptionFromText,
   parseAgeFromText,
   parseWeeklyHoursValue,
+  pauseOnboardingAwaitingParent,
   rejectQuestionnaireReview,
   sanitizePersonalInterests,
   shouldAutoAssignStudentForAge,
   shouldStartWelcomeQuestionnaire,
+  submitParentalAuthorizationForm,
 } from '../domain/WelcomeQuestionnaire';
 import type { DisconnectReason } from './useConversationSession';
 import {
@@ -137,7 +149,7 @@ import {
 } from '../domain/LessonGradingSystem';
 import voyagerRobot from '../assets/images/voyager_robot_1783082204380.png';
 import { PointingHandIcon } from './PointingHandIcon';
-import { Mic, MicOff, Plus, Compass, MapPin, Languages, Sparkles, Star, ArrowLeft, ArrowRight, Headphones, AudioLines, MessageSquare, User, Settings, Sliders, ShoppingBag, Globe, Apple, Home, Pause, Play, Square, Info, Shield, ShieldCheck, FileText, Copyright, Bot, Eye, EyeOff, ShoppingCart, Briefcase, BookOpen, Luggage, Rocket, Check, UserCheck, Presentation, MessageSquareText, Plane, Sprout, Flower, TreeDeciduous, GraduationCap, Award, Mail, Menu, X, Power, Clock, Timer, AlarmClock, Trophy, PartyPopper, Target, Volume2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, CheckCircle2, HelpCircle, Send, RotateCw, RotateCcw, ThumbsUp, ThumbsDown, Moon, Sun, Copy, VolumeX, MessageSquarePlus, SendHorizontal, Bookmark, BookmarkCheck, Trash2, Maximize, Minimize, Zap, Activity, Keyboard, LogOut, LogIn, TrendingUp, UserPlus, Folder, FolderOpen, Pencil, CircleDollarSign, FileBadge, PieChart, Calendar } from 'lucide-react';
+import { AlertTriangle, Mic, MicOff, Plus, Compass, MapPin, Languages, Sparkles, Star, ArrowLeft, ArrowRight, Headphones, AudioLines, MessageSquare, User, Settings, Sliders, ShoppingBag, Globe, Apple, Home, Pause, Play, Square, Info, Shield, ShieldCheck, FileText, Copyright, Bot, Eye, EyeOff, ShoppingCart, Briefcase, BookOpen, Luggage, Rocket, Check, UserCheck, Presentation, MessageSquareText, Plane, Sprout, Flower, TreeDeciduous, GraduationCap, Award, Mail, Menu, X, Power, Clock, Timer, AlarmClock, Trophy, PartyPopper, Target, Volume2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, CheckCircle2, HelpCircle, Send, RotateCw, RotateCcw, ThumbsUp, ThumbsDown, Moon, Sun, Copy, VolumeX, MessageSquarePlus, SendHorizontal, Bookmark, BookmarkCheck, Trash2, Maximize, Minimize, Zap, Activity, Keyboard, LogOut, LogIn, TrendingUp, UserPlus, Folder, FolderOpen, Pencil, CircleDollarSign, FileBadge, PieChart, Calendar } from 'lucide-react';
 import { WarningExclamationIcon } from './WarningExclamationIcon';
 
 import { ChatMessage, Lead, TravelDestination, PronunciationFeedbackEvent, ConversationEvent } from './LiveAgentTypes';
@@ -1871,8 +1883,8 @@ const LiveAgent: React.FC<LiveAgentProps> = ({ isWidgetMode = false, onClose }) 
     instructions: 'Practica respondiendo a 3 preguntas situacionales de entrevista usando el marco STAR. Cuantifica tus acciones y mantén una pronunciación clara.',
     whatItIs: 'Simulación Profesional de Entrevista de Trabajo (Método STAR)',
     imageUrl: getLessonIllustrationUrl('cat-job-interview', 'STAR Method', 'Career & Business'),
-    assignedBy: 'Profesor García',
-    origin: 'teacher',
+    assignedBy: 'USA Voyager',
+    origin: 'voyager',
     progressPercentage: 45,
     startedAt: new Date().toISOString()
   };
@@ -5418,7 +5430,7 @@ Tu rol es exclusivamente el de ASISTENTE DE AYUDA CONTEXTUAL de la plataforma, N
 CONOCIMIENTO EXACTO DE ESTA PÁGINA:
 1. BARRA DE BÚSQUEDA: En la parte superior para buscar y filtrar cualquier lección, tema u objetivo en tiempo real.
 2. ASIGNADOS (ASSIGNED): Muestra las tareas y actividades asignadas por los docentes con tres estados: Pendiente (Pending), En curso (In Progress) y Completada (Completed). Al hacer clic en una actividad asignada, se inicia la práctica.
-3. MIS LECCIONES (MY LESSONS): Cursos organizados automáticamente por Voyager en categorías académicas: Inglés Profesional, Preparación para Ciudadanía, Inglés Cotidiano y Lecciones de mi Profesora.
+3. MIS LECCIONES (MY LESSONS): Cursos organizados automáticamente por Voyager en categorías académicas: Inglés Profesional, Preparación para Ciudadanía, Inglés Cotidiano y lecciones asignadas (solo si el estudiante tiene un profesor asignado).
 4. BIBLIOTECA (LIBRARY): Contiene materiales de estudio oficiales (guías PDF, infografías, rúbricas de evaluación) y las CARPETAS PERSONALES del estudiante.
 5. CÓMO CREAR UNA CARPETA PERSONAL: Si el estudiante pregunta cómo crear una nueva carpeta, explica los pasos exactos: "Para crear una carpeta personal, abre la sección 'Biblioteca', haz clic en el botón '+ Nueva carpeta', escribe el nombre que desees y presiona 'Crear'."
 6. FUNCIONES NO DISPONIBLES: No es posible subir archivos desde el disco local ni eliminar tareas asignadas por docentes. Si te lo preguntan, explícalo con honestidad sin inventar pasos inexistentes.
@@ -5700,7 +5712,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
            ? `Approved age is ${approvedAge}: adapt your tone naturally to this age.`
            : '';
      const profileOnlyRule =
-       'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): Use friendly, natural, concise, age-appropriate language — NO exaggerated compliments, NO unnecessary explanations, NO corporate language. NEVER suggest options that are not displayed on screen. STRICT STAGE SYNCHRONIZATION: ONLY talk about the current visible step; NEVER ask the student to press a button that is not yet on screen; NEVER ask for final review or mention "Guardar mis datos" before review_approval. STRICT PERSONAL INFORMATION POLICY: NEVER propose, assume, estimate, infer, or invent personal information (age, country, timezone, occupation, schedule). Ask each question ONCE and wait patiently. Pronounce "USA Voyager" in crisp American English ("yoo-ess-AY VOY-uh-jer"). Max 1–2 short sentences.';
+       'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): Use friendly, natural, concise, age-appropriate language — NO exaggerated compliments, NO unnecessary explanations, NO corporate language. NEVER suggest options that are not displayed on screen. STRICT STAGE SYNCHRONIZATION: ONLY talk about the current visible step; NEVER ask the student to press a button that is not yet on screen; NEVER ask for final review or mention "Guarda mis datos" before review_approval. STRICT PERSONAL INFORMATION POLICY: NEVER propose, assume, estimate, infer, or invent personal information (age, country, timezone, occupation, schedule). NEVER assume the student has a teacher if none has been assigned. Ask each question ONCE and wait patiently. Pronounce "USA Voyager" in crisp American English ("yoo-ess-AY VOY-uh-jer"). Max 1–2 short sentences.';
      const choiceVoiceConfirm = confirmedLabel
        ? `Briefly and naturally confirm "${confirmedLabel}" aloud without exaggerated praise.`
        : 'Briefly confirm their answer aloud naturally.';
@@ -5715,14 +5727,17 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
 
      if (nextState.step === 'review_approval') {
        deliverVoiceCue(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STAGE 11 FINAL REVIEW: ${profileOnlyRule} ${nameRule} Say naturally in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" ${ageRule}]`
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE FINAL REVIEW: ${profileOnlyRule} ${nameRule} Say naturally in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" ${ageRule}]`
        );
        return;
      }
 
      if (nextState.step === 'completed') {
+       const minorPending = isMinorAge(nextState.answers.age);
        deliverVoiceCue(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE COMPLETED: ${profileOnlyRule} ${nameRule} ${nextState.isDemoMode ? 'The Demo Onboarding profile summary was saved (no real account modified).' : 'The student saved their profile and personalized calendar.'} Warmly confirm aloud in ${lang === 'ES' ? 'Spanish' : 'English'} that their profile and calendar are ready using their name (${typedFirst}). ${ageRule}]`
+         minorPending
+           ? `[SYSTEM CUE — WELCOME QUESTIONNAIRE MINOR PENDING VERIFICATION: ${profileOnlyRule} ${nameRule} Say clearly and calmly in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" ${ageRule}]`
+           : `[SYSTEM CUE — WELCOME QUESTIONNAIRE COMPLETED: ${profileOnlyRule} ${nameRule} ${nextState.isDemoMode ? 'The Demo Onboarding profile summary was saved (no real account modified).' : 'The student saved their profile and personalized calendar.'} Warmly confirm aloud in ${lang === 'ES' ? 'Spanish' : 'English'} that their profile and calendar are ready using their name (${typedFirst}). ${ageRule}]`
        );
        return;
      }
@@ -5731,6 +5746,24 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
        deliverVoiceCue(
          `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (age): ${profileOnlyRule} ${nameRule} Ask ONLY this exact natural question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" Wait silently for the student's actual age. ${ageRule}]`
        );
+       return;
+     }
+
+     if (nextState.step === 'parental_authorization') {
+       const phase = nextState.answers.parentalAuthorization?.phase || 'AWAITING_ADULT_PRESENCE';
+       if (phase === 'ADULT_FORM') {
+         deliverVoiceCue(
+           `[SYSTEM CUE — MANDATORY PARENTAL AUTHORIZATION (ADULT PRESENT): Address the parent or legal guardian directly and respectfully using "usted". Speak this greeting and concise explanation aloud clearly in ${lang === 'ES' ? 'Spanish' : 'English'} (the terms and notice are NOT written as a block inside the card—YOU explain them verbally): "${lang === 'ES' ? PARENTAL_ADULT_SPOKEN_EXPLANATION_ES : PARENTAL_ADULT_SPOKEN_EXPLANATION_EN}". NEVER ask the minor to provide this information on behalf of the adult and NEVER call record_student_onboarding_answer.]`
+         );
+       } else if (phase === 'PAUSED_AWAITING_ADULT') {
+         deliverVoiceCue(
+           `[SYSTEM CUE — MANDATORY PARENTAL AUTHORIZATION (PAUSED): ${nameRule} Reassure the student warmly in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" Do NOT proceed with onboarding or offer lessons.]`
+         );
+       } else {
+         deliverVoiceCue(
+           `[SYSTEM CUE — MANDATORY PARENTAL AUTHORIZATION (MINOR < 18): ${nameRule} Speak ONLY this exact message verbatim in ${lang === 'ES' ? 'Spanish' : 'English'}: "${lang === 'ES' ? PARENTAL_PRESENCE_REQUEST_ES : PARENTAL_PRESENCE_REQUEST_EN}". NEVER ask the minor to enter or dictate parent details. Wait until the parent or legal guardian is present.]`
+         );
+       }
        return;
      }
 
@@ -5780,7 +5813,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
 
      if (nextState.step === 'teacher_referral') {
        deliverVoiceCue(
-         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (teacher_referral): ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} Ask ONLY this exact question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" Do NOT mention final review or "Guardar mis datos" yet. ${ageRule}]`
+         `[SYSTEM CUE — WELCOME QUESTIONNAIRE STEP (teacher_referral): ${profileOnlyRule} ${nameRule} ${choiceVoiceConfirm} Ask ONLY this exact question in ${lang === 'ES' ? 'Spanish' : 'English'}: "${nextPrompt}" Do NOT mention final review or "Guarda mis datos" yet. ${ageRule}]`
        );
        return;
      }
@@ -5866,6 +5899,67 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
      syncQuestionnaireContextToSession(nextState);
      // Always confirm via Voyager voice (if connected, queues/flushes cleanly after policy reconnect; if disconnected, connects voice)
      cueVoyagerForQuestionnaireStep(nextState, ageDisplay, fromVoiceTool);
+   },
+   [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, recordGenuineActivity, selectedLang, syncQuestionnaireContextToSession]
+ );
+
+ const handleQuestionnaireParentalAdultPresent = useCallback(() => {
+   recordGenuineActivity();
+   const current = welcomeQuestionnaireRef.current;
+   const nextState = markParentalAdultPresent(current);
+   setWelcomeQuestionnaire(nextState);
+   syncQuestionnaireContextToSession(nextState);
+   cueVoyagerForQuestionnaireStep(nextState);
+ }, [cueVoyagerForQuestionnaireStep, recordGenuineActivity, syncQuestionnaireContextToSession]);
+
+ const handleQuestionnairePauseParentalAuth = useCallback(async () => {
+   recordGenuineActivity();
+   const current = welcomeQuestionnaireRef.current;
+   const nextState = pauseOnboardingAwaitingParent(current);
+   setWelcomeQuestionnaire(nextState);
+   syncQuestionnaireContextToSession(nextState);
+   cueVoyagerForQuestionnaireStep(nextState);
+
+   if (!current.isDemoMode) {
+     const uid = auth.currentUser?.uid || authUser?.uid || verifiedProfileDoc?.uid || null;
+     const pausedPayload = buildPausedMinorProfilePayload(nextState.answers, verifiedProfileDoc);
+     if (uid) {
+       try {
+         const saved = await saveUserProfile(uid, pausedPayload);
+         setVerifiedProfileDoc(saved);
+       } catch (err) {
+         console.warn('Could not persist paused minor onboarding state:', err);
+       }
+     } else {
+       setVerifiedProfileDoc((prev) => ({ ...(prev || {}), ...pausedPayload }));
+     }
+   }
+ }, [
+   authUser?.uid,
+   cueVoyagerForQuestionnaireStep,
+   recordGenuineActivity,
+   syncQuestionnaireContextToSession,
+   verifiedProfileDoc,
+ ]);
+
+ const handleQuestionnaireSubmitParentalAuth = useCallback(
+   (input: ParentalAuthorizationSubmissionInput) => {
+     recordGenuineActivity();
+     const lang: 'EN' | 'ES' = isLoggedIn ? selectedLang : 'ES';
+     const current = welcomeQuestionnaireRef.current;
+     const result = submitParentalAuthorizationForm(current, input, lang);
+     if (!result.valid) return;
+     addUserMessage(
+       lang === 'ES'
+         ? `Autorización parental iniciada por ${result.nextState.answers.parentalAuthorization.guardianFullName}`
+         : `Parental authorization initiated by ${result.nextState.answers.parentalAuthorization.guardianFullName}`
+     );
+     setWelcomeQuestionnaire(result.nextState);
+     syncQuestionnaireContextToSession(result.nextState);
+     cueVoyagerForQuestionnaireStep(
+       result.nextState,
+       lang === 'ES' ? 'Autorización parental registrada (pendiente de verificación)' : 'Parental authorization recorded (pending verification)'
+     );
    },
    [addUserMessage, cueVoyagerForQuestionnaireStep, isLoggedIn, recordGenuineActivity, selectedLang, syncQuestionnaireContextToSession]
  );
@@ -6034,7 +6128,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
         : 'Do NOT invent or guess any name.';
       const resumeCue =
         currentQ.step === 'name'
-          ? `[RESUMING CONVERSATION AFTER BRIEF PAUSE — DO NOT REPEAT THE INTRODUCTORY GREETING: ${liveSummary} ${nameContext} Briefly welcome the student back in ONE short, warm sentence in ${targetLang === 'ES' ? 'Spanish' : 'English'} (e.g., "${targetLang === 'ES' ? '¡Aquí estoy de vuelta! Cuando estés listo, escribe tu nombre completo en las casillas de abajo y pulsa Confirmar nombre.' : 'I am right back! Whenever you are ready, enter your full name in the boxes below and press Confirm name.'}") without repeating the full initial greeting.]`
+          ? `[RESUMING CONVERSATION AFTER BRIEF PAUSE — DO NOT REPEAT THE INTRODUCTORY GREETING: ${liveSummary} ${nameContext} Briefly welcome the student back in ONE short, warm sentence in ${targetLang === 'ES' ? 'Spanish' : 'English'} (e.g., "${targetLang === 'ES' ? '¡Aquí estoy de vuelta! Cuando estés listo, escribe tu nombre completo en las casillas de abajo y pulsa Confirma nombre.' : 'I am right back! Whenever you are ready, write your full name in the boxes below and press Confirm name.'}") without repeating the full initial greeting.]`
           : `[RESUMING CONVERSATION AFTER BRIEF PAUSE — DO NOT REPEAT THE INTRODUCTORY GREETING OR RE-ASK CONFIRMED ANSWERS: ${liveSummary} ${nameContext} Preserve all previous answers. Briefly say you are back in ONE short, warm sentence in ${targetLang === 'ES' ? 'Spanish' : 'English'} and continue directly right where you left off with this current step: "${stepPrompt}"]`;
 
       connect(resumeCue, currentQ.step !== 'name', targetLang)?.catch(() => {
@@ -6057,7 +6151,7 @@ Escucha activamente la voz del administrador y responde con datos y análisis cl
       .map((m) => `${m.sender === 'user' ? 'Student' : 'USA Voyager'}: ${m.text.trim().slice(0, 220)}`)
       .join('\n');
 
-    const resumeCue = `[RESUMING CONVERSATION AFTER BRIEF PAUSE — DO NOT REPEAT ANY INTRODUCTORY GREETING: You paused briefly for inactivity and the student just clicked "Continuar conversación".${recentTurns ? `\nRecent conversation context right before the pause:\n${recentTurns}` : ''}\nWarmly say you are back in ONE short sentence in ${targetLang === 'ES' ? 'Spanish' : 'English'} and continue naturally right where the conversation stopped.]`;
+    const resumeCue = `[RESUMING CONVERSATION AFTER BRIEF PAUSE — DO NOT REPEAT ANY INTRODUCTORY GREETING: You paused briefly for inactivity and the student just clicked "Continúa conversación".${recentTurns ? `\nRecent conversation context right before the pause:\n${recentTurns}` : ''}\nWarmly say you are back in ONE short sentence in ${targetLang === 'ES' ? 'Spanish' : 'English'} and continue naturally right where the conversation stopped.]`;
 
     connect(resumeCue, true, targetLang)?.catch(() => {
       setIsResumingFromInactivity(false);
@@ -8302,7 +8396,7 @@ ${greetingPrompt}`;
           {!isLoggedIn ? (
             <div
               data-testid="passport-home-google-icon"
-              className="w-[77px] h-[77px] sm:w-[84px] sm:h-[84px] rounded-full bg-black/45 hover:bg-black/55 border-0 shadow-none flex items-center justify-center transition-all duration-300 group-hover:scale-105 active:scale-95"
+              className="w-[77px] h-[77px] sm:w-[84px] sm:h-[84px] rounded-full bg-[#D9A830] hover:bg-[#C69727] border-0 shadow-none flex items-center justify-center transition-all duration-300 group-hover:scale-105 active:scale-95"
             >
               <svg
                 viewBox="0 0 48 48"
@@ -8641,7 +8735,7 @@ ${greetingPrompt}`;
                       className={`h-full transition-all duration-500 rounded-full ${
                         displayProgressPct >= 100
                           ? (isDarkMode ? 'bg-emerald-400' : 'bg-emerald-500')
-                          : (isDarkMode ? 'bg-[#F59E0B]' : 'bg-[#D97706]')
+                          : 'bg-[#FFFF00]'
                       }`}
                       style={{ width: `${displayProgressPct}%` }}
                     />
@@ -9838,10 +9932,13 @@ ${greetingPrompt}`;
                 norm.startsWith('hola yo soy usa voyager')) &&
               (norm.includes('pasaporte al ingles') ||
                 norm.includes('confirmar nombre') ||
+                norm.includes('confirma tu nombre') ||
+                norm.includes('confirma nombre') ||
                 norm.includes('casillas de abajo') ||
                 norm.includes('nombre completo'));
 
             const groupedHomeMsgs: Array<ChatMessage & { mergedIds: string[] }> = [];
+            let seenOfficialIntro = false;
             for (const msg of rawHomeMsgs) {
               const isUserMsg = msg.sender === 'user';
               const isSystemMsg = msg.sender === 'system';
@@ -9849,10 +9946,16 @@ ${greetingPrompt}`;
               const normalizedMsgText = !isUserMsg && !isSystemMsg && !isPauseCard
                 ? normalizeGreetingForDedup(msg.text || '')
                 : '';
-              const canonicalizedMsg =
-                normalizedMsgText && isOfficialOnboardingIntro(normalizedMsgText)
-                  ? { ...msg, text: OFFICIAL_WELCOME_MESSAGE_ES }
-                  : msg;
+              const isIntroMsg = Boolean(normalizedMsgText && isOfficialOnboardingIntro(normalizedMsgText));
+              if (isIntroMsg && seenOfficialIntro) {
+                continue;
+              }
+              if (isIntroMsg) {
+                seenOfficialIntro = true;
+              }
+              const canonicalizedMsg = isIntroMsg
+                ? { ...msg, text: OFFICIAL_WELCOME_MESSAGE_ES }
+                : msg;
               const prev = groupedHomeMsgs[groupedHomeMsgs.length - 1];
               const canMergeIntoPrev =
                 !isUserMsg &&
@@ -9997,7 +10100,7 @@ ${greetingPrompt}`;
                           <div className={`flex ${isUser ? 'items-start justify-end' : 'items-start justify-start'} gap-2.5 w-full`}>
                             {!isUser && (
                               <div
-                                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#F59E0B] flex items-center justify-center shrink-0 shadow-none mt-0.5"
+                                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#D9A830] flex items-center justify-center shrink-0 shadow-none mt-0.5"
                                 title="USA Voyager"
                               >
                                 <Bot className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-black stroke-[2.2]" />
@@ -10024,11 +10127,14 @@ ${greetingPrompt}`;
                                       data-testid="resume-conversation-btn"
                                       disabled={isResumingFromInactivity}
                                       onClick={handleContinueConversation}
-                                      className="inline-flex items-center justify-center px-5 py-2 rounded-full border border-black bg-[#FEF08A] hover:bg-[#FDE047] active:scale-[0.98] disabled:opacity-65 text-black text-sm font-medium transition-colors cursor-pointer shadow-none"
+                                      className="inline-flex items-center gap-2 bg-transparent border-0 p-0 hover:opacity-80 active:scale-[0.98] disabled:opacity-65 text-slate-900 text-sm font-semibold transition-opacity cursor-pointer shadow-none"
                                     >
-                                      {isResumingFromInactivity
-                                        ? ((isLoggedIn ? selectedLang : 'ES') === 'EN' ? 'Connecting...' : 'Conectando...')
-                                        : ((isLoggedIn ? selectedLang : 'ES') === 'EN' ? RESUME_CONVERSATION_LABEL_EN : RESUME_CONVERSATION_LABEL_ES)}
+                                      <AlertTriangle className="w-[18px] h-[18px] text-[#D9A830] shrink-0" strokeWidth={2.3} aria-hidden="true" />
+                                      <span>
+                                        {isResumingFromInactivity
+                                          ? ((isLoggedIn ? selectedLang : 'ES') === 'EN' ? 'Connecting...' : 'Conectando...')
+                                          : ((isLoggedIn ? selectedLang : 'ES') === 'EN' ? RESUME_CONVERSATION_LABEL_EN : RESUME_CONVERSATION_LABEL_ES)}
+                                      </span>
                                     </button>
                                   </div>
                                 )}
@@ -10064,6 +10170,11 @@ ${greetingPrompt}`;
                         }}
                         onConfirmName={handleQuestionnaireConfirmName}
                         onConfirmAge={handleQuestionnaireConfirmAge}
+                        onParentalAdultPresent={handleQuestionnaireParentalAdultPresent}
+                        onPauseParentalAuthorization={handleQuestionnairePauseParentalAuth}
+                        onSubmitParentalAuthorization={handleQuestionnaireSubmitParentalAuth}
+                        onOpenPrivacyPolicy={() => setActivePolicyModal('privacy')}
+                        onOpenTermsOfService={() => setActivePolicyModal('terms')}
                         onConfirmCountry={handleQuestionnaireConfirmCountry}
                         onConfirmInterests={handleQuestionnaireConfirmInterests}
                         onConfirmWeeklyTime={handleQuestionnaireConfirmWeeklyTime}
@@ -10520,7 +10631,7 @@ ${greetingPrompt}`;
               <button
                 type="button"
                 onClick={() => setIsViewingClassDescription(false)}
-                className="h-9 px-5 rounded-full bg-yellow-400 hover:bg-amber-400 text-black font-bold text-xs uppercase tracking-wide transition-all active:scale-95 cursor-pointer"
+                className="h-9 px-5 rounded-full bg-[#FFFF00] hover:bg-[#E6E600] text-black font-bold text-xs uppercase tracking-wide transition-all active:scale-95 cursor-pointer"
               >
                 {selectedLang === 'EN' ? 'Return to Class' : 'Volver a la Clase'}
               </button>
@@ -10723,7 +10834,7 @@ ${greetingPrompt}`;
             <div className={`flex ${isUser ? "items-start justify-end" : "items-start justify-start"} gap-2.5 w-full`}>
               {!isUser && (
                 <div 
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#F59E0B] flex items-center justify-center shrink-0 shadow-none mt-0.5"
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#D9A830] flex items-center justify-center shrink-0 shadow-none mt-0.5"
                   title="USA Voyager"
                 >
                   <Bot className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-black stroke-[2.2]" />
@@ -10778,11 +10889,16 @@ ${greetingPrompt}`;
                       data-testid="resume-conversation-btn"
                       disabled={isResumingFromInactivity}
                       onClick={handleContinueConversation}
-                      className="inline-flex items-center justify-center px-5 py-2 rounded-full border border-black bg-[#FEF08A] hover:bg-[#FDE047] active:scale-[0.98] disabled:opacity-65 text-black text-sm font-medium transition-colors cursor-pointer shadow-none"
+                      className={`inline-flex items-center gap-2 bg-transparent border-0 p-0 hover:opacity-80 active:scale-[0.98] disabled:opacity-65 text-sm font-semibold transition-opacity cursor-pointer shadow-none ${
+                        isDarkMode ? 'text-slate-100' : 'text-slate-900'
+                      }`}
                     >
-                      {isResumingFromInactivity
-                        ? (selectedLang === 'EN' ? 'Connecting...' : 'Conectando...')
-                        : (selectedLang === 'EN' ? RESUME_CONVERSATION_LABEL_EN : RESUME_CONVERSATION_LABEL_ES)}
+                      <AlertTriangle className="w-[18px] h-[18px] text-[#D9A830] shrink-0" strokeWidth={2.3} aria-hidden="true" />
+                      <span>
+                        {isResumingFromInactivity
+                          ? (selectedLang === 'EN' ? 'Connecting...' : 'Conectando...')
+                          : (selectedLang === 'EN' ? RESUME_CONVERSATION_LABEL_EN : RESUME_CONVERSATION_LABEL_ES)}
+                      </span>
                     </button>
                   </div>
                 )}
@@ -11285,6 +11401,11 @@ ${greetingPrompt}`;
                 onUserActivity={recordGenuineActivity}
                 onConfirmName={handleQuestionnaireConfirmName}
                 onConfirmAge={handleQuestionnaireConfirmAge}
+                onParentalAdultPresent={handleQuestionnaireParentalAdultPresent}
+                onPauseParentalAuthorization={handleQuestionnairePauseParentalAuth}
+                onSubmitParentalAuthorization={handleQuestionnaireSubmitParentalAuth}
+                onOpenPrivacyPolicy={() => setActivePolicyModal('privacy')}
+                onOpenTermsOfService={() => setActivePolicyModal('terms')}
                 onConfirmCountry={handleQuestionnaireConfirmCountry}
                 onConfirmInterests={handleQuestionnaireConfirmInterests}
                 onConfirmWeeklyTime={handleQuestionnaireConfirmWeeklyTime}
@@ -11311,6 +11432,43 @@ ${greetingPrompt}`;
 
 
   </div>
+  ) : !welcomeQuestionnaire.isDemoMode &&
+    activePassportRole !== 'admin' &&
+    isMinorAccountPendingParentalVerification(verifiedProfileDoc) &&
+    (rightPanelTab === 'lessons' ||
+      rightPanelTab === 'membership' ||
+      rightPanelTab === 'simulations' ||
+      rightPanelTab === 'citizenship' ||
+      rightPanelTab === 'civics') ? (
+    <div
+      data-testid="minor-parental-verification-gate"
+      className="flex-1 h-full flex items-center justify-center p-6 bg-white text-[#162946]"
+      style={{ fontFamily: "'Raleway', sans-serif" }}
+    >
+      <div className="max-w-md w-full rounded-[16px] border border-[#CBD5E1] bg-[#F8FAFC] p-6 space-y-3 text-left">
+        <h3 className="text-[16px] font-semibold text-[#0D224A]">
+          {selectedLang === 'EN'
+            ? 'Parental authorization verification pending'
+            : 'Autorización parental pendiente de verificación'}
+        </h3>
+        <p className="text-[13.5px] leading-relaxed text-[#334155]">
+          {selectedLang === 'EN'
+            ? 'Because this account belongs to a student under 18, access to the Discover Voyager free plan and educational features remains locked until parental consent is verified. No credit card is required for the free plan.'
+            : 'Como esta cuenta pertenece a un estudiante menor de 18 años, el acceso al plan gratuito Discover Voyager y a las funciones educativas permanece pausado hasta verificar el consentimiento parental. No se requiere tarjeta de crédito para el plan gratuito.'}
+        </p>
+        {verifiedProfileDoc?.parentalAuthorizationStatus === 'PAUSED_AWAITING_ADULT' && (
+          <button
+            type="button"
+            onClick={() => setRightPanelTab('chat')}
+            className="px-4 py-2 rounded-full border border-[#0D1E4A] bg-[#00FFFF] hover:bg-[#00E5E5] text-[#0D1E4A] text-[13px] font-semibold cursor-pointer transition-colors"
+          >
+            {selectedLang === 'EN'
+              ? 'Resume parental authorization'
+              : 'Continuar autorización parental'}
+          </button>
+        )}
+      </div>
+    </div>
   ) : rightPanelTab === 'lessons' ? (
     <MyLessonsWorkspace
       selectedLang={selectedLang}
@@ -11693,7 +11851,7 @@ Pregunta del usuario: "${text}"]`;
                 onClick={() => setStudentSubTab('ruta')}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   studentSubTab === 'ruta'
-                    ? 'bg-amber-400 text-slate-950 font-black shadow-md scale-105 border border-amber-300'
+                    ? 'bg-[#00FFFF] text-[#0D1E4A] font-black shadow-md scale-105 border border-[#0D1E4A]'
                     : 'bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
@@ -11706,7 +11864,7 @@ Pregunta del usuario: "${text}"]`;
                 onClick={() => setStudentSubTab('civica')}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   studentSubTab === 'civica'
-                    ? 'bg-amber-400 text-slate-950 font-black shadow-md scale-105 border border-amber-300'
+                    ? 'bg-[#00FFFF] text-[#0D1E4A] font-black shadow-md scale-105 border border-[#0D1E4A]'
                     : 'bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
@@ -11719,7 +11877,7 @@ Pregunta del usuario: "${text}"]`;
                 onClick={() => setStudentSubTab('evaluacion')}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   studentSubTab === 'evaluacion'
-                    ? 'bg-amber-400 text-slate-950 font-black shadow-md scale-105 border border-amber-300'
+                    ? 'bg-[#00FFFF] text-[#0D1E4A] font-black shadow-md scale-105 border border-[#0D1E4A]'
                     : 'bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
@@ -12148,7 +12306,7 @@ Pregunta del usuario: "${text}"]`;
               setShowRequireProfileModal(false);
               setRightPanelTab('settings');
             }}
-            className="flex-1 py-2.5 px-3 rounded-xl bg-amber-400 text-slate-950 font-bold text-xs hover:bg-amber-300 transition-colors shadow-lg cursor-pointer flex items-center justify-center gap-1.5"
+            className="flex-1 py-2.5 px-3 rounded-xl bg-[#FFFF00] text-black font-bold text-xs hover:bg-[#E6E600] transition-colors shadow-lg cursor-pointer flex items-center justify-center gap-1.5"
           >
             <UserCheck className="w-4 h-4" />
             <span>{selectedLang === 'EN' ? 'Complete Profile' : 'Completar Perfil'}</span>
@@ -12430,7 +12588,7 @@ Pregunta del usuario: "${text}"]`;
               type="button"
               onClick={() => handleSystemReset('progress')}
               disabled={isResettingSystem}
-              className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs py-2 px-3 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50"
+              className="w-full bg-[#FFFF00] hover:bg-[#E6E600] text-black font-bold text-xs py-2 px-3 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50"
             >
               <RotateCw className="w-3.5 h-3.5" />
               <span>{selectedLang === 'EN' ? 'Reset Progress & Streaks' : 'Reiniciar Progreso y Rachas'}</span>

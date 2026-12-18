@@ -23,6 +23,7 @@ export type WelcomeTrackId = 'ESTUDIO' | 'PROFESSIONAL' | 'VIAJANTE' | 'DOCENTES
 export type WelcomeQuestionnaireStep =
   | 'name'
   | 'age'
+  | 'parental_authorization'
   | 'country_of_residence'
   | 'track'
   | 'student_school_level'
@@ -39,6 +40,194 @@ export type WelcomeQuestionnaireStep =
   | 'teacher_referral'
   | 'review_approval'
   | 'completed';
+
+export type ParentalAuthorizationPhase =
+  | 'NOT_REQUIRED'
+  | 'AWAITING_ADULT_PRESENCE'
+  | 'PAUSED_AWAITING_ADULT'
+  | 'ADULT_FORM'
+  | 'PENDING_VERIFICATION'
+  | 'VERIFIED';
+
+export interface ParentalAuthorizationData {
+  phase: ParentalAuthorizationPhase;
+  guardianFullName: string;
+  guardianFirstName?: string;
+  guardianLastName?: string;
+  guardianRelationship: string;
+  guardianPhone: string;
+  guardianEmail: string;
+  completedPersonallyByAdult: boolean;
+  reviewedPrivacyPolicy: boolean;
+  reviewedTermsOfService: boolean;
+  reviewedFreePlanBenefits: boolean;
+  explicitConsentGiven: boolean;
+  creditCardRequired: false;
+  physicalPresenceAloneInsufficient: true;
+  /** Physical presence & contact details alone NEVER constitute verified parental consent. */
+  consentVerified: false;
+  verificationMechanismStatus: 'PENDING_LEGAL_REVIEW';
+  pausedAt?: string | null;
+  submittedAt?: string | null;
+}
+
+export interface ParentalAuthorizationSubmissionInput {
+  guardianFullName?: string;
+  guardianFirstName?: string;
+  guardianLastName?: string;
+  guardianRelationship: string;
+  guardianPhone: string;
+  guardianEmail: string;
+  completedPersonallyByAdult: boolean;
+  reviewedPrivacyPolicy: boolean;
+  reviewedTermsOfService: boolean;
+  reviewedFreePlanBenefits: boolean;
+  explicitConsentGiven: boolean;
+}
+
+export type ParentalMissingFieldKey =
+  | 'guardianFirstName'
+  | 'guardianLastName'
+  | 'guardianRelationship'
+  | 'guardianPhone'
+  | 'guardianEmail'
+  | 'acceptance';
+
+export const GUARDIAN_RELATIONSHIP_OPTIONS: readonly QuestionnaireOption[] = [
+  { id: 'Madre', labelES: 'Madre', labelEN: 'Mother' },
+  { id: 'Padre', labelES: 'Padre', labelEN: 'Father' },
+  { id: 'Tutor legal', labelES: 'Tutor legal', labelEN: 'Legal Guardian' },
+];
+
+export function createEmptyParentalAuthorization(
+  phase: ParentalAuthorizationPhase = 'NOT_REQUIRED'
+): ParentalAuthorizationData {
+  return {
+    phase,
+    guardianFullName: '',
+    guardianFirstName: '',
+    guardianLastName: '',
+    guardianRelationship: '',
+    guardianPhone: '',
+    guardianEmail: '',
+    completedPersonallyByAdult: false,
+    reviewedPrivacyPolicy: false,
+    reviewedTermsOfService: false,
+    reviewedFreePlanBenefits: false,
+    explicitConsentGiven: false,
+    creditCardRequired: false,
+    physicalPresenceAloneInsufficient: true,
+    consentVerified: false,
+    verificationMechanismStatus: 'PENDING_LEGAL_REVIEW',
+    pausedAt: null,
+    submittedAt: null,
+  };
+}
+
+export function validateParentalAuthorizationSubmission(
+  input: ParentalAuthorizationSubmissionInput,
+  lang: 'ES' | 'EN' = 'ES'
+): {
+  valid: boolean;
+  error?: string;
+  missingRequirements?: string[];
+  missingFields?: ParentalMissingFieldKey[];
+  normalized?: {
+    guardianFirstName: string;
+    guardianLastName: string;
+    guardianFullName: string;
+    guardianRelationship: string;
+    guardianPhone: string;
+    guardianEmail: string;
+  };
+} {
+  const hasExplicitParts =
+    input.guardianFirstName !== undefined || input.guardianLastName !== undefined;
+  let firstName = String(input.guardianFirstName || '').trim().replace(/\s+/g, ' ');
+  let lastName = String(input.guardianLastName || '').trim().replace(/\s+/g, ' ');
+
+  if (!hasExplicitParts) {
+    const rawFull = String(input.guardianFullName || '').trim().replace(/\s+/g, ' ');
+    const parts = rawFull ? rawFull.split(' ') : [];
+    firstName = parts[0] || '';
+    lastName = parts.slice(1).join(' ').trim();
+  }
+
+  const fullName = [firstName, lastName].filter(Boolean).join(' ').trim();
+  const relationship = String(input.guardianRelationship || '').trim();
+  const phone = String(input.guardianPhone || '').trim();
+  const email = String(input.guardianEmail || '').trim().toLowerCase();
+
+  const missingRequirements: string[] = [];
+  const missingFields: ParentalMissingFieldKey[] = [];
+
+  if (firstName.length < 2) {
+    missingFields.push('guardianFirstName');
+    missingRequirements.push(lang === 'ES' ? 'Nombre' : 'First name');
+  }
+  if (lastName.length < 2) {
+    missingFields.push('guardianLastName');
+    missingRequirements.push(lang === 'ES' ? 'Apellido' : 'Last name');
+  }
+  if (!relationship) {
+    missingFields.push('guardianRelationship');
+    missingRequirements.push(
+      lang === 'ES' ? 'Relación con el estudiante' : 'Relationship to student'
+    );
+  }
+  const phoneDigits = phone.replace(/\D/g, '');
+  if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+    missingFields.push('guardianPhone');
+    missingRequirements.push(
+      lang === 'ES' ? 'Número de teléfono válido' : 'Valid phone number'
+    );
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    missingFields.push('guardianEmail');
+    missingRequirements.push(
+      lang === 'ES' ? 'Correo electrónico válido' : 'Valid email address'
+    );
+  }
+  const allAccepted = Boolean(
+    input.completedPersonallyByAdult &&
+      input.reviewedPrivacyPolicy &&
+      input.reviewedTermsOfService &&
+      input.reviewedFreePlanBenefits &&
+      input.explicitConsentGiven
+  );
+  if (!allAccepted) {
+    missingFields.push('acceptance');
+    missingRequirements.push(
+      lang === 'ES'
+        ? 'Confirmación y aceptación de términos y consentimiento parental'
+        : 'Parental terms acceptance and explicit consent checkbox'
+    );
+  }
+
+  if (missingRequirements.length > 0) {
+    return {
+      valid: false,
+      missingRequirements,
+      missingFields,
+      error:
+        lang === 'ES'
+          ? `Faltan los siguientes requisitos: ${missingRequirements.join(', ')}.`
+          : `Missing required information: ${missingRequirements.join(', ')}.`,
+    };
+  }
+
+  return {
+    valid: true,
+    normalized: {
+      guardianFirstName: firstName,
+      guardianLastName: lastName,
+      guardianFullName: fullName,
+      guardianRelationship: relationship,
+      guardianPhone: phone,
+      guardianEmail: email,
+    },
+  };
+}
 
 export type TeacherReferralStatus =
   | 'NONE'
@@ -70,6 +259,7 @@ export interface WelcomeQuestionnaireAnswers {
   nameConfirmedByTyping: boolean;
   age: number | null;
   ageApproved: boolean;
+  parentalAuthorization: ParentalAuthorizationData;
   countryOfResidence: string | null;
   countryApproved: boolean;
   track: WelcomeTrackId | null;
@@ -406,12 +596,12 @@ export const AGE_BASELINE_INTEREST_PRESETS: Record<
     { id: 'AVENTURAS_EXPLORACION', labelES: 'Aventuras y exploración', labelEN: 'Adventures & Exploration' },
   ],
   AGE_11_13: [
-    { id: 'DEPORTES_COMPETENCIAS', labelES: 'Deportes y competencias', labelEN: 'Sports & Competitions' },
-    { id: 'VIDEOJUEGOS_TECNOLOGIA', labelES: 'Videojuegos y tecnología', labelEN: 'Gaming & Technology' },
-    { id: 'MUSICA_ENTRETENIMIENTO', labelES: 'Música y entretenimiento', labelEN: 'Music & Entertainment' },
-    { id: 'CIENCIA_DESCUBRIMIENTOS', labelES: 'Ciencia y descubrimientos', labelEN: 'Science & Discoveries' },
-    { id: 'ARTE_CREATIVIDAD', labelES: 'Arte y creatividad', labelEN: 'Art & Creativity' },
-    { id: 'AMIGOS_AVENTURAS', labelES: 'Amigos y aventuras', labelEN: 'Friends & Adventures' },
+    { id: 'DEPORTES_COMPETENCIAS', labelES: 'Deportes', labelEN: 'Sports' },
+    { id: 'VIDEOJUEGOS_TECNOLOGIA', labelES: 'Videojuegos', labelEN: 'Video Games' },
+    { id: 'MUSICA_ENTRETENIMIENTO', labelES: 'Música', labelEN: 'Music' },
+    { id: 'CIENCIA_DESCUBRIMIENTOS', labelES: 'Ciencia', labelEN: 'Science' },
+    { id: 'ARTE_CREATIVIDAD', labelES: 'Arte', labelEN: 'Art' },
+    { id: 'AMIGOS_AVENTURAS', labelES: 'Mundo de Aventuras', labelEN: 'World of Adventures' },
   ],
   AGE_14_17: [
     { id: 'DEPORTES_ACTIVIDAD_FISICA', labelES: 'Deportes y actividad física', labelEN: 'Sports & Fitness' },
@@ -877,6 +1067,7 @@ export function shouldStartWelcomeQuestionnaire(
   profile: Partial<UserProfileData> | null | undefined
 ): boolean {
   if (!profile) return false;
+  if (profile.parentalAuthorizationStatus === 'PAUSED_AWAITING_ADULT') return true;
   if (profile.welcomeQuestionnaireCompleted === true) return false;
   if (profile.onboardingCompleted === false) return true;
 
@@ -930,12 +1121,47 @@ export function createInitialQuestionnaireState(
       ? existingResponses.teacherReferral
       : null;
 
+  const existingParental =
+    existingResponses.parentalAuthorization && typeof existingResponses.parentalAuthorization === 'object'
+      ? existingResponses.parentalAuthorization
+      : null;
+  const isPausedPendingParent =
+    profile?.parentalAuthorizationStatus === 'PAUSED_AWAITING_ADULT' ||
+    existingResponses.parentalAuthorizationPaused === true;
+  const initialParentalAuth: ParentalAuthorizationData = existingParental
+    ? {
+        ...createEmptyParentalAuthorization(
+          (existingParental.phase as ParentalAuthorizationPhase) ||
+            (isMinorAge(validAge) ? 'AWAITING_ADULT_PRESENCE' : 'NOT_REQUIRED')
+        ),
+        guardianFullName: typeof existingParental.guardianFullName === 'string' ? existingParental.guardianFullName : '',
+        guardianRelationship:
+          typeof existingParental.guardianRelationship === 'string' ? existingParental.guardianRelationship : '',
+        guardianPhone: typeof existingParental.guardianPhone === 'string' ? existingParental.guardianPhone : '',
+        guardianEmail: typeof existingParental.guardianEmail === 'string' ? existingParental.guardianEmail : '',
+        completedPersonallyByAdult: Boolean(existingParental.completedPersonallyByAdult),
+        reviewedPrivacyPolicy: Boolean(existingParental.reviewedPrivacyPolicy),
+        reviewedTermsOfService: Boolean(existingParental.reviewedTermsOfService),
+        reviewedFreePlanBenefits: Boolean(existingParental.reviewedFreePlanBenefits),
+        explicitConsentGiven: Boolean(existingParental.explicitConsentGiven),
+        pausedAt: typeof existingParental.pausedAt === 'string' ? existingParental.pausedAt : null,
+        submittedAt: typeof existingParental.submittedAt === 'string' ? existingParental.submittedAt : null,
+      }
+    : createEmptyParentalAuthorization(
+        isPausedPendingParent
+          ? 'PAUSED_AWAITING_ADULT'
+          : isMinorAge(validAge)
+            ? 'AWAITING_ADULT_PRESENCE'
+            : 'NOT_REQUIRED'
+      );
+
   const answers: WelcomeQuestionnaireAnswers = {
     firstName,
     lastName,
-    nameConfirmedByTyping: false,
+    nameConfirmedByTyping: isPausedPendingParent && firstName.length > 0,
     age: validAge,
-    ageApproved: false,
+    ageApproved: isPausedPendingParent && validAge !== null,
+    parentalAuthorization: initialParentalAuth,
     countryOfResidence: savedCountry,
     countryApproved: false,
     track: validTrack,
@@ -981,7 +1207,7 @@ export function createInitialQuestionnaireState(
 
   return {
     active,
-    step: 'name',
+    step: isPausedPendingParent && isMinorAge(validAge) ? 'parental_authorization' : 'name',
     answers,
     studentProvidedDraft: null,
     isDemoMode: false,
@@ -1007,6 +1233,7 @@ export function createDemoOnboardingState(inviteContext?: {
       nameConfirmedByTyping: false,
       age: null,
       ageApproved: false,
+      parentalAuthorization: createEmptyParentalAuthorization('NOT_REQUIRED'),
       countryOfResidence: null,
       countryApproved: false,
       track: null,
@@ -1043,6 +1270,13 @@ export function getNextQuestionnaireStep(answers: WelcomeQuestionnaireAnswers): 
   }
   if (!answers.ageApproved || answers.age === null) {
     return 'age';
+  }
+  if (
+    isMinorAge(answers.age) &&
+    answers.parentalAuthorization?.phase !== 'PENDING_VERIFICATION' &&
+    answers.parentalAuthorization?.phase !== 'VERIFIED'
+  ) {
+    return 'parental_authorization';
   }
   if (!answers.countryApproved || !answers.countryOfResidence) {
     return 'country_of_residence';
@@ -1092,12 +1326,13 @@ export function getQuestionnaireStepOrder(
   track: WelcomeTrackId | null,
   age?: number | null
 ): WelcomeQuestionnaireStep[] {
+  const minorActive = isMinorAge(age);
   const autoStudent = shouldAutoAssignStudentForAge(age);
   if (autoStudent) {
-    // Exactly 11 stages for Student (<=12), with final review at 11/11
     return [
       'name',
       'age',
+      'parental_authorization',
       'country_of_residence',
       'student_school_level',
       'student_goal',
@@ -1112,7 +1347,9 @@ export function getQuestionnaireStepOrder(
 
   const effectiveTrack =
     track && isTrackAllowedForAge(track, age) ? track : null;
-  const base: WelcomeQuestionnaireStep[] = ['name', 'age', 'country_of_residence', 'track'];
+  const base: WelcomeQuestionnaireStep[] = minorActive
+    ? ['name', 'age', 'parental_authorization', 'country_of_residence', 'track']
+    : ['name', 'age', 'country_of_residence', 'track'];
   if (effectiveTrack === 'ESTUDIO') {
     base.push('student_school_level', 'student_goal');
   } else if (effectiveTrack === 'VIAJANTE') {
@@ -1141,14 +1378,32 @@ export function getQuestionnaireStepOrder(
   return base;
 }
 
+export const PARENTAL_PRESENCE_REQUEST_ES =
+  'Para continuar, necesito que tu mamá, papá o tutor legal esté contigo.\n\nPor favor, llámale y cuéntale que quieres aprender inglés con Voyager.\n\nNecesito su autorización para que podamos continuar.';
+
+export const PARENTAL_PRESENCE_REQUEST_EN =
+  'To continue, I need your mom, dad, or legal guardian to be with you.\n\nPlease call them and tell them that you want to learn English with Voyager.\n\nI need their authorization so we can continue.';
+
+export const PARENTAL_ADULT_GREETING_ES =
+  'Bienvenido a Voyager. Para autorizar el acceso del menor a nuestra plataforma educativa, necesitamos que usted complete personalmente la siguiente información.';
+
+export const PARENTAL_ADULT_GREETING_EN =
+  'Welcome to Voyager. To authorize the minor’s access to our educational platform, we need you to personally complete the following information.';
+
+export const PARENTAL_ADULT_SPOKEN_EXPLANATION_ES =
+  'Bienvenido a Voyager. Para autorizar el acceso del menor a nuestra plataforma educativa, necesitamos que usted complete personalmente la siguiente información. No se requiere tarjeta de crédito para autorizar el plan gratuito Discover Voyager, que incluye evaluación diagnóstica gratuita y una hora mensual de práctica educativa sin obligación de compra. Tenga en cuenta que la presencia física y sus datos de contacto por sí solos no constituyen consentimiento parental verificado, por lo que la cuenta del menor permanecerá sin activar hasta completar la verificación parental correspondiente. Puede revisar nuestra Política de Privacidad, los Términos de Servicio y los beneficios del plan gratuito mediante los enlaces en pantalla, y marcar la casilla única de aceptación cuando esté listo para confirmar.';
+
+export const PARENTAL_ADULT_SPOKEN_EXPLANATION_EN =
+  'Welcome to Voyager. To authorize the minor’s access to our educational platform, we need you to personally complete the following information. No credit card is required to authorize the Discover Voyager free plan, which includes a free diagnostic assessment and one monthly hour of educational practice with no obligation to buy. Please note that physical presence and contact details alone do not constitute verified parental consent, so the minor’s account will remain inactive until parental verification is completed. You may review our Privacy Policy, Terms of Service, and free-plan benefits via the links on screen, and check the single acceptance box when ready to confirm.';
+
 export const OFFICIAL_WELCOME_MESSAGE_ES =
-  'Yo soy USA Voyager, tu pasaporte al inglés americano. Para comenzar, por favor, introduce tu nombre completo en las casillas de abajo. Luego, pulsa el botón “Confirmar nombre” y podremos continuar nuestra conversación.';
+  'Yo soy USA Voyager, tu pasaporte al inglés americano. Para comenzar, por favor, escribe tu nombre completo en las casillas de abajo. Luego, pulsa el botón que confirma tu nombre y así podremos continuar nuestra conversación.';
 
 export const OFFICIAL_WELCOME_MESSAGE_EN =
-  'I am USA Voyager, your passport to American English. To get started, please enter your full name in the boxes below. Then, press the “Confirm name” button and we can continue our conversation.';
+  'I am USA Voyager, your passport to American English. To get started, please write your full name in the boxes below. Then, press the button that confirms your name so we can continue our conversation.';
 
 export const FRIENDLY_PAUSE_MESSAGE_ES =
-  '¿Sigues ahí? Como llevamos un ratito sin conversar, voy a ponerme en pausa. Cuando regreses, pulsa ‘Continuar conversación’ y seguimos donde nos quedamos.';
+  '¿Sigues ahí? Como llevamos un ratito sin conversar, voy a ponerme en pausa. Cuando regreses, pulsa ‘Continúa conversación’ y seguimos donde nos quedamos.';
 
 export const FRIENDLY_PAUSE_MESSAGE_EN =
   'Are you still there? Since we have been quiet for a little while, I am going to pause. When you come back, press ‘Continue conversation’ and we will pick up right where we left off.';
@@ -1164,7 +1419,7 @@ export function buildFriendlyInactivityPauseMessage(
       : FRIENDLY_PAUSE_MESSAGE_EN;
   }
   return cleanName
-    ? `${cleanName}, ¿sigues ahí? Como llevamos un ratito sin conversar, voy a ponerme en pausa. Cuando regreses, pulsa ‘Continuar conversación’ y seguimos donde nos quedamos.`
+    ? `${cleanName}, ¿sigues ahí? Como llevamos un ratito sin conversar, voy a ponerme en pausa. Cuando regreses, pulsa ‘Continúa conversación’ y seguimos donde nos quedamos.`
     : FRIENDLY_PAUSE_MESSAGE_ES;
 }
 
@@ -1192,14 +1447,14 @@ export function buildAvailabilityFlexibilityMessage(
   return '¡Muy bien! Ya guardé tu disponibilidad semanal.';
 }
 
-export const RESUME_CONVERSATION_LABEL_ES = 'Continuar conversación';
+export const RESUME_CONVERSATION_LABEL_ES = 'Continúa conversación';
 export const RESUME_CONVERSATION_LABEL_EN = 'Continue conversation';
 
 export const AGE_VALIDATION_PROMPT_ES = '¿Es esta tu edad?';
 export const AGE_VALIDATION_PROMPT_EN = 'Is this your age?';
-export const AGE_CONFIRM_BUTTON_ES = 'Sí, esa es mi edad.';
-export const AGE_CONFIRM_BUTTON_EN = 'Yes, that is my age.';
-export const FINAL_SAVE_BUTTON_ES = 'Guardar mis datos';
+export const AGE_CONFIRM_BUTTON_ES = '¿Es esta tu edad?';
+export const AGE_CONFIRM_BUTTON_EN = 'Is this your age?';
+export const FINAL_SAVE_BUTTON_ES = 'Guarda mis datos';
 export const FINAL_SAVE_BUTTON_EN = 'Save my information';
 
 export function buildQuestionnaireStepPrompt(
@@ -1217,6 +1472,18 @@ export function buildQuestionnaireStepPrompt(
       return lang === 'ES'
         ? `¡Mucho gusto${greetName}! ¿Cuántos años tienes? Puedes decírmelo o escribirlo en la casilla.`
         : `Nice to meet you${greetName}! How old are you? You can tell me or type it in the box.`;
+    case 'parental_authorization': {
+      const phase = answers.parentalAuthorization?.phase || 'AWAITING_ADULT_PRESENCE';
+      if (phase === 'ADULT_FORM') {
+        return lang === 'ES' ? PARENTAL_ADULT_GREETING_ES : PARENTAL_ADULT_GREETING_EN;
+      }
+      if (phase === 'PAUSED_AWAITING_ADULT') {
+        return lang === 'ES'
+          ? 'He pausado tu registro por ahora. Cuando tu mamá, papá o tutor legal esté contigo, vuelve y continuamos aquí mismo.'
+          : 'I have paused your registration for now. When your parent or legal guardian is with you, come back and we will continue right here.';
+      }
+      return lang === 'ES' ? PARENTAL_PRESENCE_REQUEST_ES : PARENTAL_PRESENCE_REQUEST_EN;
+    }
     case 'country_of_residence':
       return lang === 'ES'
         ? '¿En qué país vives actualmente? Puedes seleccionarlo de la lista o decírmelo directamente.'
@@ -1296,9 +1563,14 @@ export function buildQuestionnaireStepPrompt(
     }
     case 'review_approval':
       return lang === 'ES'
-        ? `Muy bien${greetName}. Revisa tus datos. Si quieres cambiar alguno, pulsa el lapicito correspondiente. Si todo está correcto, pulsa “Guardar mis datos”.`
+        ? `Muy bien${greetName}. Revisa tus datos. Si quieres cambiar alguno, pulsa el lapicito correspondiente. Si todo está correcto, pulsa “Guarda mis datos”.`
         : `Great${greetName}. Review your information. If you want to change anything, tap the pencil icon next to it. If everything is correct, press “Save my information”.`;
     case 'completed':
+      if (isMinorAge(answers.age)) {
+        return lang === 'ES'
+          ? `Gracias${greetName ? `, ${first}` : ''}. Registramos la información y la solicitud de autorización parental como pendiente de verificación. No se requiere tarjeta de crédito para el plan gratuito. La cuenta y el acceso a las funciones educativas se activarán una vez que el consentimiento parental sea verificado.`
+          : `Thank you${greetName ? `, ${first}` : ''}. We recorded the information and parental authorization request as pending verification. No credit card is required for the free plan. The account and access to educational features will be activated once parental consent is verified.`;
+      }
       return lang === 'ES'
         ? `¡Listo${greetName}! Tus datos quedaron guardados y ya organicé tu calendario.`
         : `All set${greetName}! Your information is saved and your calendar is ready.`;
@@ -1525,8 +1797,8 @@ export function applyStudentOnboardingAnswerToState(
     return { nextState: prev, shouldConfirmDraft: false, shouldFinalizeAll: false };
   }
 
-  // Never allow voice to advance or overwrite the typed 'name' step
-  if (prev.step === 'name') {
+  // Never allow voice to advance or overwrite the typed 'name' step or adult-only 'parental_authorization' step
+  if (prev.step === 'name' || prev.step === 'parental_authorization') {
     return { nextState: prev, shouldConfirmDraft: false, shouldFinalizeAll: false };
   }
 
@@ -1803,6 +2075,15 @@ export function commitApprovedStepAnswer(
     answers.age = clamped;
     answers.ageApproved = true;
 
+    if (isMinorAge(clamped)) {
+      const prevPhase = answers.parentalAuthorization?.phase || 'NOT_REQUIRED';
+      if (prevPhase === 'NOT_REQUIRED') {
+        answers.parentalAuthorization = createEmptyParentalAuthorization('AWAITING_ADULT_PRESENCE');
+      }
+    } else {
+      answers.parentalAuthorization = createEmptyParentalAuthorization('NOT_REQUIRED');
+    }
+
     if (shouldAutoAssignStudentForAge(clamped)) {
       if (answers.track !== 'ESTUDIO') {
         resetBranchFields();
@@ -1937,6 +2218,191 @@ export function rejectQuestionnaireReview(
 }
 
 /**
+ * Transitions the minor parental authorization stage from requesting the adult's presence
+ * (or paused state) to the adult-only authorization form.
+ */
+export function markParentalAdultPresent(
+  prev: WelcomeQuestionnaireState
+): WelcomeQuestionnaireState {
+  if (!isMinorAge(prev.answers.age)) return prev;
+  return {
+    ...prev,
+    active: true,
+    step: 'parental_authorization',
+    studentProvidedDraft: null,
+    answers: {
+      ...prev.answers,
+      parentalAuthorization: {
+        ...(prev.answers.parentalAuthorization || createEmptyParentalAuthorization('ADULT_FORM')),
+        phase: 'ADULT_FORM',
+        creditCardRequired: false,
+        physicalPresenceAloneInsufficient: true,
+        consentVerified: false,
+        verificationMechanismStatus: 'PENDING_LEGAL_REVIEW',
+      },
+    },
+  };
+}
+
+/**
+ * Pauses minor onboarding when no parent or legal guardian is available.
+ * Preserves only permitted early fields (name + age + paused status) and never grants platform access.
+ */
+export function pauseOnboardingAwaitingParent(
+  prev: WelcomeQuestionnaireState
+): WelcomeQuestionnaireState {
+  if (!isMinorAge(prev.answers.age)) return prev;
+  const nowIso = new Date().toISOString();
+  return {
+    ...prev,
+    active: true,
+    step: 'parental_authorization',
+    studentProvidedDraft: null,
+    answers: {
+      ...prev.answers,
+      parentalAuthorization: {
+        ...createEmptyParentalAuthorization('PAUSED_AWAITING_ADULT'),
+        pausedAt: nowIso,
+      },
+    },
+  };
+}
+
+/**
+ * Validates and records the adult-completed parental authorization form.
+ * Explicitly keeps consentVerified=false (physical presence & contact details alone are NOT verified consent)
+ * and advances to the next onboarding step so the adult & minor can complete profile preferences
+ * while the account remains unactivated until parental verification is completed.
+ */
+export function submitParentalAuthorizationForm(
+  prev: WelcomeQuestionnaireState,
+  input: ParentalAuthorizationSubmissionInput,
+  lang: 'ES' | 'EN' = 'ES'
+): {
+  valid: boolean;
+  error?: string;
+  missingRequirements?: string[];
+  missingFields?: ParentalMissingFieldKey[];
+  nextState: WelcomeQuestionnaireState;
+} {
+  const check = validateParentalAuthorizationSubmission(input, lang);
+  if (!check.valid || !check.normalized) {
+    return {
+      valid: false,
+      error: check.error,
+      missingRequirements: check.missingRequirements,
+      missingFields: check.missingFields,
+      nextState: prev,
+    };
+  }
+  const nowIso = new Date().toISOString();
+  const updatedAnswers: WelcomeQuestionnaireAnswers = {
+    ...prev.answers,
+    parentalAuthorization: {
+      phase: 'PENDING_VERIFICATION',
+      guardianFirstName: check.normalized.guardianFirstName,
+      guardianLastName: check.normalized.guardianLastName,
+      guardianFullName: check.normalized.guardianFullName,
+      guardianRelationship: check.normalized.guardianRelationship,
+      guardianPhone: check.normalized.guardianPhone,
+      guardianEmail: check.normalized.guardianEmail,
+      completedPersonallyByAdult: true,
+      reviewedPrivacyPolicy: true,
+      reviewedTermsOfService: true,
+      reviewedFreePlanBenefits: true,
+      explicitConsentGiven: true,
+      creditCardRequired: false,
+      physicalPresenceAloneInsufficient: true,
+      consentVerified: false,
+      verificationMechanismStatus: 'PENDING_LEGAL_REVIEW',
+      pausedAt: null,
+      submittedAt: nowIso,
+    },
+  };
+  const nextStep = getNextQuestionnaireStep(updatedAnswers);
+  return {
+    valid: true,
+    nextState: {
+      ...prev,
+      step: nextStep,
+      answers: updatedAnswers,
+      studentProvidedDraft: null,
+      reviewRejected: false,
+    },
+  };
+}
+
+/**
+ * Builds the minimal, permitted Firestore payload when minor onboarding is paused
+ * awaiting a parent or legal guardian. NEVER activates the account or grants free-plan/educational access.
+ */
+export function buildPausedMinorProfilePayload(
+  answers: WelcomeQuestionnaireAnswers,
+  existingProfile?: Partial<UserProfileData> | null
+): Partial<UserProfileData> {
+  const firstName = answers.firstName.trim() || existingProfile?.firstName || '';
+  const lastName = answers.lastName.trim();
+  const fullName = [firstName, lastName].filter(Boolean).join(' ').trim();
+  const nowIso = new Date().toISOString();
+
+  return {
+    ...(firstName ? { firstName } : {}),
+    lastName,
+    ...(fullName ? { name: fullName } : {}),
+    ...(answers.age !== null ? { age: answers.age } : {}),
+    onboardingCompleted: false,
+    welcomeQuestionnaireCompleted: false,
+    accountActivated: false,
+    parentalConsentVerified: false,
+    parentalAuthorizationStatus: 'PAUSED_AWAITING_ADULT',
+    freePlanAccessGranted: false,
+    educationalFeaturesGranted: false,
+    onboardingResponses: {
+      ...(existingProfile?.onboardingResponses || {}),
+      age: answers.age,
+      minorProtectionActive: true,
+      parentalConsentRequired: true,
+      parentalAuthorizationPaused: true,
+      parentalAuthorization: {
+        phase: 'PAUSED_AWAITING_ADULT',
+        creditCardRequired: false,
+        physicalPresenceAloneInsufficient: true,
+        consentVerified: false,
+        verificationMechanismStatus: 'PENDING_LEGAL_REVIEW',
+        pausedAt: nowIso,
+      },
+    },
+    updatedAt: nowIso,
+  };
+}
+
+/**
+ * Returns true when a minor's profile is awaiting verified parental consent and MUST NOT
+ * be granted access to the free plan or educational features.
+ */
+export function isMinorAccountPendingParentalVerification(
+  profile: Partial<UserProfileData> | null | undefined
+): boolean {
+  if (!profile) return false;
+  if (!isMinorAge(profile.age)) return false;
+  if (profile.parentalConsentVerified === true && profile.accountActivated === true) {
+    return false;
+  }
+  const status = profile.parentalAuthorizationStatus;
+  if (
+    status === 'PENDING_VERIFICATION' ||
+    status === 'PAUSED_AWAITING_ADULT' ||
+    status === 'AWAITING_ADULT_PRESENCE' ||
+    profile.accountActivated === false ||
+    profile.freePlanAccessGranted === false ||
+    profile.educationalFeaturesGranted === false
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Returns true if an approved numeric age falls under minor protection (< 18).
  */
 export function isMinorAge(age: number | null | undefined): boolean {
@@ -2053,6 +2519,26 @@ export function buildQuestionnaireProfilePayload(
           personalInfoShared: false as const,
         };
 
+  const parentalAuthRecord = minorActive
+    ? {
+        phase: 'PENDING_VERIFICATION' as const,
+        guardianFullName: answers.parentalAuthorization?.guardianFullName || '',
+        guardianRelationship: answers.parentalAuthorization?.guardianRelationship || '',
+        guardianPhone: answers.parentalAuthorization?.guardianPhone || '',
+        guardianEmail: answers.parentalAuthorization?.guardianEmail || '',
+        completedPersonallyByAdult: Boolean(answers.parentalAuthorization?.completedPersonallyByAdult),
+        reviewedPrivacyPolicy: Boolean(answers.parentalAuthorization?.reviewedPrivacyPolicy),
+        reviewedTermsOfService: Boolean(answers.parentalAuthorization?.reviewedTermsOfService),
+        reviewedFreePlanBenefits: Boolean(answers.parentalAuthorization?.reviewedFreePlanBenefits),
+        explicitConsentGiven: Boolean(answers.parentalAuthorization?.explicitConsentGiven),
+        creditCardRequired: false as const,
+        physicalPresenceAloneInsufficient: true as const,
+        consentVerified: false as const,
+        verificationMechanismStatus: 'PENDING_LEGAL_REVIEW' as const,
+        submittedAt: answers.parentalAuthorization?.submittedAt || nowIso,
+      }
+    : undefined;
+
   const payload: Partial<UserProfileData> = {
     ...(firstName ? { firstName } : {}),
     lastName,
@@ -2067,6 +2553,11 @@ export function buildQuestionnaireProfilePayload(
     ...(interestsText ? { interests: interestsText } : {}),
     onboardingCompleted: true,
     welcomeQuestionnaireCompleted: true,
+    accountActivated: !minorActive,
+    parentalConsentVerified: false,
+    parentalAuthorizationStatus: minorActive ? 'PENDING_VERIFICATION' : 'NOT_REQUIRED',
+    freePlanAccessGranted: !minorActive,
+    educationalFeaturesGranted: !minorActive,
     onboardingResponses: {
       ...(existingProfile?.onboardingResponses || {}),
       countryOfResidence: cleanedCountry || null,
@@ -2086,6 +2577,7 @@ export function buildQuestionnaireProfilePayload(
       teacherModality: answers.teacherModality,
       englishLevel: answers.englishLevel,
       teacherReferral: teacherReferralRecord,
+      ...(parentalAuthRecord ? { parentalAuthorization: parentalAuthRecord, parentalAuthorizationPaused: false } : {}),
       ...(effectiveTrack !== 'DOCENTES' && levelEstimate
         ? {
             selfReportedEnglishLevel: levelEstimate,
@@ -2125,6 +2617,15 @@ export function buildQuestionnaireLiveContextSummary(
   if (state.answers.ageApproved && state.answers.age !== null) {
     confirmedParts.push(`Age=${state.answers.age}`);
   }
+  if (
+    isMinorAge(state.answers.age) &&
+    state.answers.parentalAuthorization?.phase === 'PENDING_VERIFICATION' &&
+    state.answers.parentalAuthorization?.guardianFullName
+  ) {
+    confirmedParts.push(
+      `ParentalAuthorizationSubmitted(Guardian="${state.answers.parentalAuthorization.guardianFullName}", Status=PENDING_VERIFICATION)`
+    );
+  }
   if (state.answers.countryApproved && state.answers.countryOfResidence) {
     confirmedParts.push(`CountryOfResidence="${state.answers.countryOfResidence}"`);
   }
@@ -2159,7 +2660,7 @@ export function buildQuestionnaireLiveContextSummary(
       : '';
 
   const strictProfileBoundary =
-    'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): Speak in warm, natural, age-appropriate Spanish (avoid exaggerated compliments, unnecessary explanations, and corporate/administrative language). Ask each question ONLY ONCE and wait patiently without repeating yourself during silence. NEVER mention options that are not displayed on screen, NEVER reference buttons that are not yet visible, and NEVER request a final review before Stage 11 (review_approval). STRICT PERSONAL INFORMATION POLICY: NEVER propose, assume, estimate, infer, or invent personal information (name, age, country, occupation, nationality, timezone, or schedule). Wait for the student\'s actual response before calling record_student_onboarding_answer. Always write "USA Voyager" and pronounce it in crisp General American English ("yoo-ess-AY VOY-uh-jer").';
+    'PROFILE-CREATION-ONLY MODE (NOT TEACHING YET): Speak in warm, natural, age-appropriate Spanish (avoid exaggerated compliments, unnecessary explanations, and corporate/administrative language). Ask each question ONLY ONCE and wait patiently without repeating yourself during silence. NEVER mention options that are not displayed on screen, NEVER reference buttons that are not yet visible, and NEVER request a final review before the review_approval stage. STRICT PERSONAL INFORMATION POLICY: NEVER propose, assume, estimate, infer, or invent personal information (name, age, country, occupation, nationality, timezone, or schedule). NEVER assume the student has a teacher if none has been assigned. Wait for the student\'s actual response before calling record_student_onboarding_answer. Always write "USA Voyager" and pronounce it in crisp General American English ("yoo-ess-AY VOY-uh-jer").';
 
   if (state.step === 'name') {
     return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Stage 1: FIRST & LAST NAME (VOICE INPUT DISABLED). Deliver ONLY this exact official greeting verbatim once: "${lang === 'ES' ? OFFICIAL_WELCOME_MESSAGE_ES : OFFICIAL_WELCOME_MESSAGE_EN}". NEVER repeat it twice or move to Stage 2 until the typed name is confirmed.`;
@@ -2167,8 +2668,18 @@ export function buildQuestionnaireLiveContextSummary(
   if (state.step === 'age') {
     return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Stage 2: AGE. Ask warmly: "${buildQuestionnaireStepPrompt('age', state.answers, lang)}" and WAIT silently. NEVER guess or propose an age. ONLY AFTER the student explicitly states their age, call record_student_onboarding_answer({ age }) to populate the field, then ask naturally "${AGE_VALIDATION_PROMPT_ES}" (they can press "${AGE_CONFIRM_BUTTON_ES}" or say yes; then call { confirmDraft: true }).`;
   }
+  if (state.step === 'parental_authorization') {
+    const phase = state.answers.parentalAuthorization?.phase || 'AWAITING_ADULT_PRESENCE';
+    if (phase === 'ADULT_FORM') {
+      return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — MANDATORY PARENTAL AUTHORIZATION (ADULT PRESENT — FORM ONLY, VOICE INPUT DISABLED). Address the parent or legal guardian directly and respectfully using "usted". Speak this greeting and concise explanation aloud clearly once (the text is NOT written in a card box—YOU explain it verbally): "${lang === 'ES' ? PARENTAL_ADULT_SPOKEN_EXPLANATION_ES : PARENTAL_ADULT_SPOKEN_EXPLANATION_EN}". NEVER ask the minor to provide the parent's information and NEVER call record_student_onboarding_answer during this step.`;
+    }
+    if (phase === 'PAUSED_AWAITING_ADULT') {
+      return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — MANDATORY PARENTAL AUTHORIZATION (PAUSED). Reassure the student warmly that onboarding is paused until their parent or legal guardian is present, and do NOT proceed with onboarding or grant access to lessons or the free plan.`;
+    }
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — MANDATORY PARENTAL AUTHORIZATION (MINOR UNDER 18 DETECTED — VOICE FORM FILL DISABLED). Speak this exact message aloud clearly once (it is spoken by Voyager, not written in the card): "${lang === 'ES' ? PARENTAL_PRESENCE_REQUEST_ES : PARENTAL_PRESENCE_REQUEST_EN}". NEVER ask the minor for parent contact details on behalf of the adult, NEVER bypass this stage, and WAIT until the adult presses the button indicating they are present or pauses onboarding.`;
+  }
   if (state.step === 'country_of_residence') {
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Stage 3: COUNTRY OF RESIDENCE (NOT nationality, NEVER assume country or timezone). Ask warmly: "${buildQuestionnaireStepPrompt('country_of_residence', state.answers, lang)}" and WAIT. NEVER assume or guess a country. ONLY AFTER the student explicitly states their country of residence, call record_student_onboarding_answer({ countryOfResidence: "<Country>", confirmDraft: true }).`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Stage: COUNTRY OF RESIDENCE (NOT nationality, NEVER assume country or timezone). Ask warmly: "${buildQuestionnaireStepPrompt('country_of_residence', state.answers, lang)}" and WAIT. NEVER assume or guess a country. ONLY AFTER the student explicitly states their country of residence, call record_student_onboarding_answer({ countryOfResidence: "<Country>", confirmDraft: true }).`;
   }
   if (state.step === 'student_school_level') {
     const allowUni = isUniversityAllowedForAge(state.answers.age);
@@ -2199,7 +2710,7 @@ export function buildQuestionnaireLiveContextSummary(
     return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Step: ENGLISH PROFICIENCY. Ask ONLY: "${buildQuestionnaireStepPrompt('english_level', state.answers, lang)}" Do NOT read every option aloud unless the student asks for help (the 4 options are visible on screen: ${optList}). NEVER mention A1–C2. Wait patiently; ONLY AFTER they answer, call record_student_onboarding_answer({ englishLevel: <ID>, confirmDraft: true }).`;
   }
   if (state.step === 'teacher_referral') {
-    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Stage 10: TEACHER REFERRAL (BEFORE final review — do NOT mention final review or "Guardar mis datos" yet!). Ask: "${buildQuestionnaireStepPrompt('teacher_referral', state.answers, lang)}" If no, call record_student_onboarding_answer({ referredByTeacher: false, confirmDraft: true }). If yes, ask for the teacher's name, wait for their answer, then call record_student_onboarding_answer({ referredByTeacher: true, referringTeacherName: "<Name>" }).`;
+    return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Stage: TEACHER REFERRAL (BEFORE final review — do NOT mention final review or "Guarda mis datos" yet!). Ask: "${buildQuestionnaireStepPrompt('teacher_referral', state.answers, lang)}" If no, call record_student_onboarding_answer({ referredByTeacher: false, confirmDraft: true }). If yes, ask for the teacher's name, wait for their answer, then call record_student_onboarding_answer({ referredByTeacher: true, referringTeacherName: "<Name>" }).`;
   }
   if (state.step === 'review_approval') {
     return `${strictProfileBoundary}${confirmedSummary} ACTIVE WELCOME QUESTIONNAIRE — Final Stage (Review): Say warmly: "${buildQuestionnaireStepPrompt('review_approval', state.answers, lang)}" Only call record_student_onboarding_answer({ approveAll: true }) after they explicitly approve.`;

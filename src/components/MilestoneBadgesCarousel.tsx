@@ -395,7 +395,7 @@ export const MilestoneBadgesCarousel: React.FC<MilestoneBadgesCarouselProps> = (
                   )}
 
                   {isActiveGoal && (
-                    <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-amber-500 border-2 border-white flex items-center justify-center text-white" title={isEn ? "Personalized Goal" : "Meta Personalizada"}>
+                    <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#FFFF00] border-2 border-white flex items-center justify-center text-black" title={isEn ? "Personalized Goal" : "Meta Personalizada"}>
                       <Target className="w-2.5 h-2.5 stroke-[3]" />
                     </span>
                   )}
@@ -529,7 +529,7 @@ export const MilestoneBadgesCarousel: React.FC<MilestoneBadgesCarouselProps> = (
                     className={`h-full rounded-full transition-all duration-500 ${
                       selectedBadge.status === 'earned' 
                         ? 'bg-emerald-500' 
-                        : 'bg-amber-500'
+                        : 'bg-[#FFFF00]'
                     }`}
                     style={{ width: `${selectedBadge.progress}%` }}
                   />
@@ -572,7 +572,7 @@ export const MilestoneBadgesCarousel: React.FC<MilestoneBadgesCarouselProps> = (
                     onAskVoyager(prompt);
                     setSelectedBadge(null);
                   }}
-                  className="px-3.5 py-2 bg-amber-400 hover:bg-[#081545] text-black hover:text-white font-semibold rounded-full text-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                  className="px-3.5 py-2 bg-[#FFFF00] hover:bg-[#081545] text-black hover:text-white font-semibold rounded-full text-xs transition-colors cursor-pointer flex items-center gap-1.5"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>{isEn ? 'Practice with Voyager' : 'Practicar con Voyager'}</span>

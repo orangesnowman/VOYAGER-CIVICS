@@ -85,6 +85,17 @@ export interface UserProfileData {
   avatarType?: string;
   onboardingCompleted?: boolean;
   welcomeQuestionnaireCompleted?: boolean;
+  accountActivated?: boolean;
+  parentalConsentVerified?: boolean;
+  parentalAuthorizationStatus?:
+    | 'NOT_REQUIRED'
+    | 'AWAITING_ADULT_PRESENCE'
+    | 'PAUSED_AWAITING_ADULT'
+    | 'ADULT_FORM'
+    | 'PENDING_VERIFICATION'
+    | 'VERIFIED';
+  freePlanAccessGranted?: boolean;
+  educationalFeaturesGranted?: boolean;
   createdAt?: string;
   updatedAt?: string;
   [key: string]: any;

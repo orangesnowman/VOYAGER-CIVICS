@@ -56,6 +56,28 @@ service cloud.firestore {
       return !('role' in data) || data.role in ['STUDENT', 'LEARNER', 'USER'];
     }
 
+    function isMinorUserData(data) {
+      return ('age' in data) && (data.age is int || data.age is float) && data.age < 18;
+    }
+
+    function isSafeMinorActivationCreate(data) {
+      return !isMinorUserData(data) || (
+        (!('accountActivated' in data) || data.accountActivated == false)
+        && (!('parentalConsentVerified' in data) || data.parentalConsentVerified == false)
+        && (!('freePlanAccessGranted' in data) || data.freePlanAccessGranted == false)
+        && (!('educationalFeaturesGranted' in data) || data.educationalFeaturesGranted == false)
+      );
+    }
+
+    function isSafeMinorActivationUpdate(newData, oldData) {
+      return (!isMinorUserData(newData) && !isMinorUserData(oldData)) || (
+        (!('accountActivated' in newData) || newData.accountActivated == false || (('accountActivated' in oldData) && oldData.accountActivated == true && newData.accountActivated == true))
+        && (!('parentalConsentVerified' in newData) || newData.parentalConsentVerified == false || (('parentalConsentVerified' in oldData) && oldData.parentalConsentVerified == true && newData.parentalConsentVerified == true))
+        && (!('freePlanAccessGranted' in newData) || newData.freePlanAccessGranted == false || (('freePlanAccessGranted' in oldData) && oldData.freePlanAccessGranted == true && newData.freePlanAccessGranted == true))
+        && (!('educationalFeaturesGranted' in newData) || newData.educationalFeaturesGranted == false || (('educationalFeaturesGranted' in oldData) && oldData.educationalFeaturesGranted == true && newData.educationalFeaturesGranted == true))
+      );
+    }
+
     function isValidTeacherProfile(data) {
       return data.keys().hasAll(['id', 'name', 'hourlyRateUsd', 'currency', 'timeZone', 'updatedAt'])
         && isValidId(data.id)
@@ -109,6 +131,7 @@ service cloud.firestore {
           request.auth.uid == userId
           && hasNoForbiddenUserFields(request.resource.data)
           && isSafeSelfRoleCreate(request.resource.data)
+          && isSafeMinorActivationCreate(request.resource.data)
           && (!('uid' in request.resource.data) || request.resource.data.uid == userId)
           && !('assignedTeacherId' in request.resource.data)
           && !('assignedTeacherEmail' in request.resource.data)
@@ -120,6 +143,7 @@ service cloud.firestore {
         (
           request.auth.uid == userId
           && hasNoForbiddenUserFields(request.resource.data)
+          && isSafeMinorActivationUpdate(request.resource.data, resource.data)
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
             'role',
             'isAdmin',

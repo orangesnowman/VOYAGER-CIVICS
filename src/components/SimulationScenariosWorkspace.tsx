@@ -343,7 +343,7 @@ export const SimulationScenariosWorkspace: React.FC<SimulationScenariosWorkspace
                 <button
                   type="button"
                   onClick={handleAdvanceCheckpoint}
-                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-mono flex items-center gap-1.5 transition-all cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg bg-[#FFFF00] hover:bg-[#E6E600] text-black font-bold text-xs font-mono flex items-center gap-1.5 transition-all cursor-pointer"
                 >
                   <span>{isEn ? 'Next Checkpoint' : 'Siguiente Etapa'}</span>
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -379,7 +379,7 @@ export const SimulationScenariosWorkspace: React.FC<SimulationScenariosWorkspace
                   onClick={() => setSelectedCategory(cat.id as any)}
                   className={`px-2.5 py-1 rounded-lg border transition-all cursor-pointer whitespace-nowrap ${
                     selectedCategory === cat.id
-                      ? 'bg-amber-400 text-neutral-950 font-bold border-amber-400'
+                      ? 'bg-[#00FFFF] text-[#0D1E4A] font-bold border-[#00FFFF]'
                       : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:border-zinc-700'
                   }`}
                 >
@@ -453,7 +453,7 @@ export const SimulationScenariosWorkspace: React.FC<SimulationScenariosWorkspace
                     <button
                       type="button"
                       onClick={() => handleStartScenario(scen)}
-                      className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs font-sans flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
+                      className="px-3 py-1.5 rounded-lg bg-[#FFFF00] hover:bg-[#E6E600] text-black font-bold text-xs font-sans flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
                     >
                       <Play className="w-3 h-3 fill-current" />
                       <span>{isEn ? 'Start Role-Play' : 'Iniciar Simulación'}</span>
@@ -490,7 +490,7 @@ export const SimulationScenariosWorkspace: React.FC<SimulationScenariosWorkspace
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-black font-mono px-2.5 py-0.5 rounded-md bg-amber-400 text-neutral-950">
+                      <span className="text-sm font-black font-mono px-2.5 py-0.5 rounded-md bg-[#FFFF00] text-black">
                         {exam.cefrLevel}
                       </span>
                       <span className="text-[10px] font-mono text-zinc-400">
@@ -530,7 +530,7 @@ export const SimulationScenariosWorkspace: React.FC<SimulationScenariosWorkspace
                     <button
                       type="button"
                       onClick={() => handleStartExam(exam)}
-                      className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs font-sans flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
+                      className="px-3.5 py-1.5 rounded-lg bg-[#FFFF00] hover:bg-[#E6E600] text-black font-bold text-xs font-sans flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
                     >
                       <GraduationCap className="w-3.5 h-3.5" />
                       <span>{isEn ? `Take ${exam.cefrLevel} Mock Exam` : `Rendir Examen ${exam.cefrLevel}`}</span>
@@ -570,7 +570,7 @@ export const SimulationScenariosWorkspace: React.FC<SimulationScenariosWorkspace
                     <button
                       type="button"
                       onClick={() => handleStartCapstone(cap)}
-                      className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs font-sans flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
+                      className="px-3.5 py-1.5 rounded-lg bg-[#FFFF00] hover:bg-[#E6E600] text-black font-bold text-xs font-sans flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>{isEn ? 'Begin Capstone' : 'Iniciar Capstone'}</span>
@@ -776,7 +776,7 @@ export const SimulationScenariosWorkspace: React.FC<SimulationScenariosWorkspace
               <button
                 type="button"
                 onClick={() => setRecentEvaluation(null)}
-                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold text-xs font-sans transition-all cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#FFFF00] hover:bg-[#E6E600] text-black font-bold text-xs font-sans transition-all cursor-pointer"
               >
                 {isEn ? 'Continue Learning' : 'Continuar Aprendiendo'}
               </button>

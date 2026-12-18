@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Pencil, Plus, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronLeft, Pencil, Plus, X } from 'lucide-react';
 import {
   AGE_CONFIRM_BUTTON_EN,
   AGE_CONFIRM_BUTTON_ES,
-  AGE_VALIDATION_PROMPT_EN,
-  AGE_VALIDATION_PROMPT_ES,
   COUNTRY_OF_RESIDENCE_OPTIONS,
   FINAL_SAVE_BUTTON_EN,
   FINAL_SAVE_BUTTON_ES,
+  GUARDIAN_RELATIONSHIP_OPTIONS,
+  type ParentalAuthorizationSubmissionInput,
+  type ParentalMissingFieldKey,
   type TeacherReferralAnswerValue,
   WelcomeQuestionnaireState,
   WelcomeQuestionnaireStep,
@@ -22,6 +23,7 @@ import {
   parseWeeklyHoursValue,
   sanitizePersonalInterests,
   shouldAutoAssignStudentForAge,
+  validateParentalAuthorizationSubmission,
 } from '../domain/WelcomeQuestionnaire';
 import {
   type StudentScheduleWindow,
@@ -44,6 +46,11 @@ interface WelcomeQuestionnaireCardProps {
   onUserActivity?: () => void;
   onConfirmName: (firstName: string, lastName: string) => void;
   onConfirmAge: (age: number) => void;
+  onParentalAdultPresent?: () => void;
+  onPauseParentalAuthorization?: () => void;
+  onSubmitParentalAuthorization?: (input: ParentalAuthorizationSubmissionInput) => void;
+  onOpenPrivacyPolicy?: () => void;
+  onOpenTermsOfService?: () => void;
   onConfirmCountry: (country: string) => void;
   onConfirmInterests: (interests: string[]) => void;
   onConfirmWeeklyTime: (hours: number) => void;
@@ -72,6 +79,11 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
   onUserActivity,
   onConfirmName,
   onConfirmAge,
+  onParentalAdultPresent,
+  onPauseParentalAuthorization,
+  onSubmitParentalAuthorization,
+  onOpenPrivacyPolicy,
+  onOpenTermsOfService,
   onConfirmCountry,
   onConfirmInterests,
   onConfirmWeeklyTime,
@@ -80,8 +92,8 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
   onSelectOption,
   onEditStep,
   onApproveAndSaveAll,
-  onRejectSaveAll,
-  onRestartDemo,
+  onRejectSaveAll: _onRejectSaveAll,
+  onRestartDemo: _onRestartDemo,
   onExitDemo,
   onOpenProfile,
   voyagerSelectedIndicator = null,
@@ -148,6 +160,39 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
         : state.answers.studentSchedule || []
     )
   );
+  const [guardianFirstNameInput, setGuardianFirstNameInput] = useState(() => {
+    const pa = state.answers.parentalAuthorization;
+    if (pa?.guardianFirstName) return pa.guardianFirstName;
+    const parts = (pa?.guardianFullName || '').trim().split(/\s+/).filter(Boolean);
+    return parts[0] || '';
+  });
+  const [guardianLastNameInput, setGuardianLastNameInput] = useState(() => {
+    const pa = state.answers.parentalAuthorization;
+    if (pa?.guardianLastName) return pa.guardianLastName;
+    const parts = (pa?.guardianFullName || '').trim().split(/\s+/).filter(Boolean);
+    return parts.slice(1).join(' ');
+  });
+  const [guardianRelationshipInput, setGuardianRelationshipInput] = useState(
+    state.answers.parentalAuthorization?.guardianRelationship || ''
+  );
+  const [guardianPhoneInput, setGuardianPhoneInput] = useState(
+    state.answers.parentalAuthorization?.guardianPhone || ''
+  );
+  const [guardianEmailInput, setGuardianEmailInput] = useState(
+    state.answers.parentalAuthorization?.guardianEmail || ''
+  );
+  const [singleParentalAcceptance, setSingleParentalAcceptance] = useState(
+    Boolean(
+      state.answers.parentalAuthorization?.completedPersonallyByAdult &&
+        state.answers.parentalAuthorization?.reviewedPrivacyPolicy &&
+        state.answers.parentalAuthorization?.reviewedTermsOfService &&
+        state.answers.parentalAuthorization?.reviewedFreePlanBenefits &&
+        state.answers.parentalAuthorization?.explicitConsentGiven
+    )
+  );
+  const [showFreePlanBenefitsPreview, setShowFreePlanBenefitsPreview] = useState(false);
+  const [parentalMissingFields, setParentalMissingFields] = useState<ParentalMissingFieldKey[]>([]);
+  const [parentalMissingRequirements, setParentalMissingRequirements] = useState<string[]>([]);
   const [inputError, setInputError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -292,8 +337,30 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
   }, [referralChoice, referralTeacherName, state.step]);
 
   useEffect(() => {
+    const auth = state.answers.parentalAuthorization;
+    if (!auth) return;
+    const parts = (auth.guardianFullName || '').trim().split(/\s+/).filter(Boolean);
+    setGuardianFirstNameInput(auth.guardianFirstName || parts[0] || '');
+    setGuardianLastNameInput(auth.guardianLastName || parts.slice(1).join(' ') || '');
+    setGuardianRelationshipInput(auth.guardianRelationship || '');
+    setGuardianPhoneInput(auth.guardianPhone || '');
+    setGuardianEmailInput(auth.guardianEmail || '');
+    setSingleParentalAcceptance(
+      Boolean(
+        auth.completedPersonallyByAdult &&
+          auth.reviewedPrivacyPolicy &&
+          auth.reviewedTermsOfService &&
+          auth.reviewedFreePlanBenefits &&
+          auth.explicitConsentGiven
+      )
+    );
+  }, [state.answers.parentalAuthorization]);
+
+  useEffect(() => {
     setInputError(null);
-  }, [state.step]);
+    setParentalMissingFields([]);
+    setParentalMissingRequirements([]);
+  }, [state.step, state.answers.parentalAuthorization?.phase]);
 
   if (!state.active) return null;
   if (state.step === 'completed' && !state.isDemoMode) return null;
@@ -350,6 +417,37 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
     }
     setInputError(null);
     onConfirmAge(Math.floor(parsed));
+  };
+
+  const handleParentalAuthSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const combinedFullName = [guardianFirstNameInput.trim(), guardianLastNameInput.trim()]
+      .filter(Boolean)
+      .join(' ');
+    const payload: ParentalAuthorizationSubmissionInput = {
+      guardianFirstName: guardianFirstNameInput,
+      guardianLastName: guardianLastNameInput,
+      guardianFullName: combinedFullName,
+      guardianRelationship: guardianRelationshipInput,
+      guardianPhone: guardianPhoneInput,
+      guardianEmail: guardianEmailInput,
+      completedPersonallyByAdult: singleParentalAcceptance,
+      reviewedPrivacyPolicy: singleParentalAcceptance,
+      reviewedTermsOfService: singleParentalAcceptance,
+      reviewedFreePlanBenefits: singleParentalAcceptance,
+      explicitConsentGiven: singleParentalAcceptance,
+    };
+    const check = validateParentalAuthorizationSubmission(payload, selectedLang);
+    if (!check.valid) {
+      setParentalMissingFields(check.missingFields || []);
+      setParentalMissingRequirements(check.missingRequirements || []);
+      setInputError(check.error || (isES ? 'Verifica los datos ingresados.' : 'Please verify the entered fields.'));
+      return;
+    }
+    setParentalMissingFields([]);
+    setParentalMissingRequirements([]);
+    setInputError(null);
+    onSubmitParentalAuthorization?.(payload);
   };
 
   const handleCountrySubmit = (e: React.FormEvent) => {
@@ -599,6 +697,23 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
             : `${state.answers.age} years old`
           : '',
     },
+    ...(isMinorAge(state.answers.age) && state.answers.parentalAuthorization?.guardianFullName
+      ? [
+          {
+            step: 'parental_authorization' as WelcomeQuestionnaireStep,
+            label: isES ? 'Padre, madre o tutor legal' : 'Parent or legal guardian',
+            value: [
+              state.answers.parentalAuthorization.guardianFullName,
+              state.answers.parentalAuthorization.guardianRelationship,
+              state.answers.parentalAuthorization.guardianPhone,
+              state.answers.parentalAuthorization.guardianEmail,
+              isES ? '(Verificación pendiente)' : '(Verification pending)',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          },
+        ]
+      : []),
     {
       step: 'country_of_residence',
       label: isES ? 'País de residencia' : 'Country of residence',
@@ -706,6 +821,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
   const stageTitleMap: Record<WelcomeQuestionnaireStep, { es: string; en: string }> = {
     name: { es: 'Nombre', en: 'Name' },
     age: { es: 'Edad', en: 'Age' },
+    parental_authorization: { es: 'Autorización', en: 'Authorization' },
     country_of_residence: { es: 'País', en: 'Country' },
     track: { es: 'Perfil', en: 'Track' },
     student_school_level: { es: 'Nivel Escolar', en: 'School Level' },
@@ -727,51 +843,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
     ? stageTitleMap[state.step]?.es || 'Perfil'
     : stageTitleMap[state.step]?.en || 'Profile';
 
-  const isCurrentStepAnswered = (() => {
-    switch (state.step) {
-      case 'name':
-        return Boolean(state.answers.nameConfirmedByTyping && state.answers.firstName.trim() && state.answers.lastName.trim());
-      case 'age':
-        return Boolean(state.answers.ageApproved && state.answers.age !== null);
-      case 'country_of_residence':
-        return Boolean(state.answers.countryOfResidence && state.answers.countryOfResidence.trim());
-      case 'track':
-        return Boolean(state.answers.track);
-      case 'student_school_level':
-        return Boolean(state.answers.schoolLevel);
-      case 'student_goal':
-        return Boolean(state.answers.academicGoal);
-      case 'traveler_goal':
-        return Boolean(state.answers.travelerGoal);
-      case 'personal_interests':
-        return Array.isArray(state.answers.personalInterests) && state.answers.personalInterests.length > 0;
-      case 'student_weekly_time':
-        return state.answers.studentWeeklyHours !== null;
-      case 'student_schedule':
-        return Boolean(state.answers.studentSchedule?.some((w) => w.enabled));
-      case 'prof_goal':
-        return Boolean(state.answers.profSubGoal);
-      case 'prof_interest':
-        return Boolean(state.answers.profInterest);
-      case 'teacher_org':
-        return Boolean(state.answers.teacherOrg);
-      case 'teacher_modality':
-        return Boolean(state.answers.teacherModality);
-      case 'english_level':
-        return Boolean(state.answers.englishLevel);
-      case 'teacher_referral':
-        return state.answers.referredByTeacher !== null;
-      case 'review_approval':
-        return true;
-      case 'completed':
-        return Boolean(onOpenProfile);
-      default:
-        return false;
-    }
-  })();
-
   const canGoPrev = state.step === 'completed' || currentStepIndex > 0;
-  const showNextButton = state.step !== 'completed' || Boolean(onOpenProfile);
 
   const handleNavPrev = () => {
     if (!canGoPrev) return;
@@ -783,164 +855,9 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
     if (prevStep) onEditStep(prevStep);
   };
 
-  const handleNavNext = () => {
-    if (state.step === 'completed') {
-      if (onOpenProfile) onOpenProfile();
-      return;
-    }
-    if (state.step === 'review_approval') {
-      onApproveAndSaveAll();
-      return;
-    }
-    if (state.step === 'name') {
-      const cleanedFirst = firstNameInput.trim();
-      const cleanedLast = lastNameInput.trim();
-      if (!cleanedFirst || !cleanedLast) {
-        setInputError(
-          isES
-            ? 'Por favor escribe tu nombre y tu apellido para asegurar la ortografía.'
-            : 'Please type both your first and last name so spelling is accurate.'
-        );
-        return;
-      }
-      setInputError(null);
-      if (
-        isCurrentStepAnswered &&
-        cleanedFirst === state.answers.firstName.trim() &&
-        cleanedLast === state.answers.lastName.trim()
-      ) {
-        const nextStep = stepOrder[currentStepIndex + 1];
-        if (nextStep) onEditStep(nextStep);
-        return;
-      }
-      onConfirmName(cleanedFirst, cleanedLast);
-      return;
-    }
-    if (state.step === 'age') {
-      const parsed = Number(ageInput.trim());
-      if (!Number.isFinite(parsed) || parsed < 5 || parsed > 120) {
-        setInputError(
-          isES
-            ? 'Por favor ingresa una edad válida entre 5 y 120 años.'
-            : 'Please enter a valid age between 5 and 120.'
-        );
-        return;
-      }
-      setInputError(null);
-      const floored = Math.floor(parsed);
-      if (isCurrentStepAnswered && state.answers.age === floored) {
-        const nextStep = stepOrder[currentStepIndex + 1];
-        if (nextStep) onEditStep(nextStep);
-        return;
-      }
-      onConfirmAge(floored);
-      return;
-    }
-    if (state.step === 'personal_interests') {
-      const cleaned = sanitizePersonalInterests(selectedInterests, 4);
-      if (cleaned.length === 0) {
-        setInputError(
-          isES
-            ? 'Elige o escribe tus 4 intereses personales relacionados con tu ruta.'
-            : 'Please pick or type your 4 personal interests related to your path.'
-        );
-        return;
-      }
-      setInputError(null);
-      onConfirmInterests(cleaned);
-      return;
-    }
-    if (state.step === 'student_weekly_time') {
-      const parsed = parseWeeklyHoursValue(customHoursInput);
-      if (parsed !== null) {
-        setInputError(null);
-        if (isCurrentStepAnswered && state.answers.studentWeeklyHours === parsed) {
-          const nextStep = stepOrder[currentStepIndex + 1];
-          if (nextStep) onEditStep(nextStep);
-          return;
-        }
-        onConfirmWeeklyTime(parsed);
-        return;
-      }
-      if (isCurrentStepAnswered && currentStepIndex < stepOrder.length - 1) {
-        const nextStep = stepOrder[currentStepIndex + 1];
-        if (nextStep) onEditStep(nextStep);
-        return;
-      }
-      setInputError(
-        isES
-          ? 'Selecciona una opción o ingresa cuántas horas por semana tienes disponibles.'
-          : 'Select an option or enter how many hours per week you have available.'
-      );
-      return;
-    }
-    if (state.step === 'student_schedule') {
-      const merged = buildScheduleFromInputs();
-      if (!merged) return;
-      onConfirmSchedule(merged);
-      return;
-    }
-    if (state.step === 'country_of_residence') {
-      const cleaned = countryInput.trim();
-      if (!cleaned) {
-        setInputError(
-          isES
-            ? 'Por favor selecciona el país donde vives actualmente.'
-            : 'Please select the country where you currently live.'
-        );
-        return;
-      }
-      setInputError(null);
-      if (isCurrentStepAnswered && state.answers.countryOfResidence === cleaned) {
-        const nextStep = stepOrder[currentStepIndex + 1];
-        if (nextStep) onEditStep(nextStep);
-        return;
-      }
-      onConfirmCountry(cleaned);
-      return;
-    }
-    if (state.step === 'teacher_referral') {
-      if (referralChoice === 'no') {
-        onConfirmTeacherReferral({
-          referredByTeacher: false,
-          referringTeacherName: '',
-          referringTeacherId: null,
-          referringTeacherRegistered: false,
-          referralAuthorizationGranted: false,
-        });
-        return;
-      }
-      if (referralChoice === 'yes' && referralTeacherName.trim()) {
-        const isMinor = isMinorAge(state.answers.age);
-        const isRegistered = Boolean(teacherLookupMatch?.registered);
-        onConfirmTeacherReferral({
-          referredByTeacher: true,
-          referringTeacherName: teacherLookupMatch?.teacherName || referralTeacherName.trim(),
-          referringTeacherId: teacherLookupMatch?.teacherId || null,
-          referringTeacherRegistered: isRegistered,
-          referralAuthorizationGranted: !isMinor && isRegistered && referralAuthGranted,
-        });
-        return;
-      }
-      if (isCurrentStepAnswered && currentStepIndex < stepOrder.length - 1) {
-        const nextStep = stepOrder[currentStepIndex + 1];
-        if (nextStep) onEditStep(nextStep);
-        return;
-      }
-      setInputError(
-        isES ? 'Por favor elige Sí o No para continuar.' : 'Please choose Yes or No to continue.'
-      );
-      return;
-    }
-    if (isCurrentStepAnswered && currentStepIndex < stepOrder.length - 1) {
-      const nextStep = stepOrder[currentStepIndex + 1];
-      if (nextStep) onEditStep(nextStep);
-    }
-  };
-
   const navIconButtonClass = isDarkMode
-    ? 'w-[28px] h-[28px] rounded-full border-[1.5px] border-slate-100 text-slate-100 hover:bg-[#0D1E4A] hover:border-[#3B82F6] hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer'
-    : 'w-[28px] h-[28px] rounded-full border-[1.5px] border-[#0D1E4A] text-[#0D1E4A] hover:bg-[#0D1E4A] hover:border-[#0D1E4A] hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer';
+    ? 'w-[28px] h-[28px] rounded-full border-[1.5px] border-slate-100 text-slate-100 hover:bg-[#00FFFF] hover:border-[#00FFFF] hover:text-[#0D1E4A] inline-flex items-center justify-center transition-colors cursor-pointer'
+    : 'w-[28px] h-[28px] rounded-full border-[1.5px] border-[#0D1E4A] text-[#0D1E4A] hover:bg-[#00FFFF] hover:border-[#0D1E4A] hover:text-[#0D1E4A] inline-flex items-center justify-center transition-colors cursor-pointer';
 
   return (
     <div
@@ -979,7 +896,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
             {state.step === 'completed' ? (
               <span
                 data-testid="onboarding-stage-completed-check"
-                className="w-[17px] h-[17px] rounded-full bg-[#059669] text-white inline-flex items-center justify-center shrink-0"
+                className="w-[17px] h-[17px] rounded-full bg-[#34A853] text-white inline-flex items-center justify-center shrink-0"
                 aria-hidden="true"
               >
                 <Check className="w-[10px] h-[10px]" strokeWidth={3.4} />
@@ -997,12 +914,12 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
           </div>
         </div>
 
-        {/* Navigation Icons aligned flush left next to the tab (only forward arrow on step 1) */}
-        <div
-          className="flex items-center gap-2 pb-2 shrink-0"
-          data-testid="onboarding-stage-nav-icons"
-        >
-          {canGoPrev && (
+        {/* Back navigation icon only on steps > 1 (no forward arrow on any onboarding step) */}
+        {canGoPrev && (
+          <div
+            className="flex items-center gap-2 pb-2 shrink-0"
+            data-testid="onboarding-stage-nav-icons"
+          >
             <button
               type="button"
               onClick={handleNavPrev}
@@ -1013,36 +930,8 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
             >
               <ChevronLeft className="w-[15px] h-[15px]" strokeWidth={2.5} aria-hidden="true" />
             </button>
-          )}
-          {showNextButton && (
-            <button
-              type="button"
-              onClick={handleNavNext}
-              data-testid="onboarding-nav-next-btn"
-              title={
-                state.step === 'completed'
-                  ? isES
-                    ? 'Ir a Mi Perfil'
-                    : 'Go to My Profile'
-                  : isES
-                    ? 'Siguiente pregunta'
-                    : 'Next step'
-              }
-              aria-label={
-                state.step === 'completed'
-                  ? isES
-                    ? 'Ir a Mi Perfil'
-                    : 'Go to My Profile'
-                  : isES
-                    ? 'Siguiente pregunta'
-                    : 'Next step'
-              }
-              className={navIconButtonClass}
-            >
-              <ChevronRight className="w-[15px] h-[15px]" strokeWidth={2.5} aria-hidden="true" />
-            </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Main IndexCard Body — exact var(--index-card-bg) frame */}
@@ -1058,7 +947,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
           {state.step === 'completed' && state.isDemoMode && state.demoSavedPreview ? (
             <div className="space-y-4" data-testid="demo-onboarding-completed-preview">
               <div className="flex items-start gap-2.5">
-                <span className="mt-0.5 w-[20px] h-[20px] rounded-full bg-[#059669] text-white inline-flex items-center justify-center shrink-0">
+                <span className="mt-0.5 w-[20px] h-[20px] rounded-full bg-[#34A853] text-white inline-flex items-center justify-center shrink-0">
                   <Check className="w-[12px] h-[12px]" strokeWidth={3.2} />
                 </span>
                 <p className={`text-[14.5px] leading-relaxed font-normal ${primaryTextClass}`}>
@@ -1151,9 +1040,9 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                     <button
                       type="button"
                       onClick={onOpenProfile}
-                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#34A853]/40 rounded ${headingTextClass}`}
                     >
-                      <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#34A853] group-hover:bg-[#2D9249] text-white inline-flex items-center justify-center shrink-0 transition-colors">
                         <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
                       </span>
                       <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
@@ -1235,77 +1124,422 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                   <div className="pt-1 flex flex-wrap items-center justify-between gap-4">
                     <button
                       type="submit"
-                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#34A853]/40 rounded ${headingTextClass}`}
                     >
-                      <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#34A853] group-hover:bg-[#2D9249] text-white inline-flex items-center justify-center shrink-0 transition-colors">
                         <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
                       </span>
                       <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
-                        {isES ? 'Confirmar nombre' : 'Confirm name'}
+                        {isES ? 'Confirma nombre' : 'Confirm name'}
                       </span>
                     </button>
                   </div>
                 </form>
               )}
 
-              {/* Step: Age (strictly empty until student responds; validation prompt "¿Es esta tu edad?" + "Sí, esa es mi edad.") */}
-              {state.step === 'age' && (() => {
-                const parsedAgeVal = Number(ageInput.trim());
-                const hasValidAge =
-                  ageInput.trim().length > 0 &&
-                  Number.isFinite(parsedAgeVal) &&
-                  parsedAgeVal >= 5 &&
-                  parsedAgeVal <= 120;
-                return (
-                  <form onSubmit={handleAgeSubmit} className="space-y-3.5">
-                    <div className="max-w-[160px]">
-                      <input
-                        type="number"
-                        min={5}
-                        max={120}
-                        value={ageInput}
-                        onChange={(e) => {
-                          onUserActivity?.();
-                          setAgeInput(e.target.value);
-                        }}
-                        aria-label={isES ? 'Edad' : 'Age'}
-                        placeholder={isES ? 'Edad' : 'Age'}
-                        data-testid="onboarding-age-input"
-                        className={`w-full transition-colors [font-variant-numeric:lining-nums_tabular-nums] ${inputClass}`}
-                      />
+              {/* Step: Age (strictly empty until student responds; confirmation button reads "¿Es esta tu edad?") */}
+              {state.step === 'age' && (
+                <form onSubmit={handleAgeSubmit} className="space-y-3.5">
+                  <div className="max-w-[160px]">
+                    <input
+                      type="number"
+                      min={5}
+                      max={120}
+                      value={ageInput}
+                      onChange={(e) => {
+                        onUserActivity?.();
+                        setAgeInput(e.target.value);
+                      }}
+                      aria-label={isES ? 'Edad' : 'Age'}
+                      placeholder={isES ? 'Edad' : 'Age'}
+                      data-testid="onboarding-age-input"
+                      className={`w-full transition-colors [font-variant-numeric:lining-nums_tabular-nums] ${inputClass}`}
+                    />
+                  </div>
+                  {inputError && (
+                    <p className="text-[13px] font-semibold text-[#DC2626]">{inputError}</p>
+                  )}
+
+                  {/* Footer Action Bar — green checkmark CTA */}
+                  <div className="pt-0.5 flex flex-wrap items-center justify-between gap-4">
+                    <button
+                      type="submit"
+                      data-testid="confirm-age-btn"
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#34A853]/40 rounded ${headingTextClass}`}
+                    >
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#34A853] group-hover:bg-[#2D9249] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                        <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
+                      </span>
+                      <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
+                        {isES ? AGE_CONFIRM_BUTTON_ES : AGE_CONFIRM_BUTTON_EN}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Step: Mandatory Parental Authorization for Minors (< 18) */}
+              {state.step === 'parental_authorization' && (() => {
+                const phase = state.answers.parentalAuthorization?.phase || 'AWAITING_ADULT_PRESENCE';
+                const neutralOutlinePillClass = isDarkMode
+                  ? 'px-4 py-2.5 rounded-full border-[1pt] border-slate-200 bg-transparent hover:bg-[#00FFFF] hover:border-[#00FFFF] hover:text-[#0D1E4A] text-slate-100 text-[13.5px] font-medium transition-colors cursor-pointer'
+                  : 'px-4 py-2.5 rounded-full border-[1pt] border-black bg-transparent hover:bg-[#00FFFF] hover:text-[#0D1E4A] text-black text-[13.5px] font-medium transition-colors cursor-pointer';
+
+                if (phase === 'AWAITING_ADULT_PRESENCE') {
+                  return (
+                    <div className="space-y-4" data-testid="parental-awaiting-adult-panel">
+                      <div className="flex items-center gap-2.5">
+                        <AlertTriangle
+                          data-testid="parental-awaiting-warning-icon"
+                          className="w-[24px] h-[24px] text-[#D9A830] shrink-0"
+                          strokeWidth={2.2}
+                          aria-label={isES ? 'Se requiere autorización de un adulto' : 'Parental authorization required'}
+                        />
+                      </div>
+                      <div className="flex flex-col items-start gap-2.5">
+                        <button
+                          type="button"
+                          data-testid="parental-adult-present-btn"
+                          onClick={() => {
+                            onUserActivity?.();
+                            onParentalAdultPresent?.();
+                          }}
+                          className={neutralOutlinePillClass}
+                        >
+                          {isES ? 'Mi mamá, papá o tutor está aquí' : 'My parent or legal guardian is here'}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="parental-pause-btn"
+                          onClick={() => {
+                            onUserActivity?.();
+                            onPauseParentalAuthorization?.();
+                          }}
+                          className={neutralOutlinePillClass}
+                        >
+                          {isES ? 'No está disponible ahora (pausar)' : 'Not available right now (pause)'}
+                        </button>
+                      </div>
                     </div>
-                    {hasValidAge && (
-                      <p
-                        data-testid="onboarding-age-validation-prompt"
-                        className={`text-[13.5px] font-medium ${primaryTextClass}`}
-                      >
-                        {isES ? AGE_VALIDATION_PROMPT_ES : AGE_VALIDATION_PROMPT_EN}
-                      </p>
-                    )}
+                  );
+                }
+
+                if (phase === 'PAUSED_AWAITING_ADULT') {
+                  return (
+                    <div className="space-y-3.5" data-testid="parental-paused-panel">
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle
+                          className="w-[20px] h-[20px] text-[#D9A830] shrink-0 mt-0.5"
+                          strokeWidth={2.2}
+                          aria-hidden="true"
+                        />
+                        <p className={`text-[14px] leading-relaxed font-normal ${primaryTextClass}`}>
+                          {isES
+                            ? 'El registro está en pausa esperando a tu mamá, papá o tutor legal. Solo guardamos la información permitida en esta etapa y todavía no se activa el plan gratuito ni las funciones educativas.'
+                            : 'Onboarding is paused while waiting for your parent or legal guardian. Only information permitted at this stage is saved, and neither the free plan nor educational features are granted yet.'}
+                        </p>
+                      </div>
+                      <div>
+                        <button
+                          type="button"
+                          data-testid="parental-resume-adult-present-btn"
+                          onClick={() => {
+                            onUserActivity?.();
+                            onParentalAdultPresent?.();
+                          }}
+                          className={neutralOutlinePillClass}
+                        >
+                          {isES ? 'Mi mamá, papá o tutor ya está aquí' : 'My parent or legal guardian is here now'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const hasMissing = (key: ParentalMissingFieldKey) =>
+                  parentalMissingFields.includes(key);
+                const clearFieldMissing = (key: ParentalMissingFieldKey) => {
+                  if (parentalMissingFields.includes(key)) {
+                    setParentalMissingFields((prev) => prev.filter((k) => k !== key));
+                  }
+                };
+
+                return (
+                  <form
+                    onSubmit={handleParentalAuthSubmit}
+                    noValidate
+                    className="space-y-3.5"
+                    data-testid="parental-adult-form"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          className={`${fieldLabelClass} inline-flex items-center gap-1.5`}
+                          htmlFor="guardian-first-name"
+                        >
+                          <span>{isES ? 'Nombre *' : 'First name *'}</span>
+                          {hasMissing('guardianFirstName') && (
+                            <AlertTriangle
+                              className="w-[14px] h-[14px] text-[#DC2626] shrink-0"
+                              strokeWidth={2.4}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </label>
+                        <input
+                          id="guardian-first-name"
+                          type="text"
+                          value={guardianFirstNameInput}
+                          onChange={(e) => {
+                            onUserActivity?.();
+                            setGuardianFirstNameInput(e.target.value);
+                            clearFieldMissing('guardianFirstName');
+                          }}
+                          placeholder={isES ? 'Nombre' : 'First name'}
+                          data-testid="guardian-first-name-input"
+                          className={`w-full transition-colors ${inputClass} ${
+                            hasMissing('guardianFirstName') ? '!border-[#DC2626]' : ''
+                          }`}
+                        />
+                      </div>
+                      <div>
+                        <label
+                          className={`${fieldLabelClass} inline-flex items-center gap-1.5`}
+                          htmlFor="guardian-last-name"
+                        >
+                          <span>{isES ? 'Apellido *' : 'Last name *'}</span>
+                          {hasMissing('guardianLastName') && (
+                            <AlertTriangle
+                              className="w-[14px] h-[14px] text-[#DC2626] shrink-0"
+                              strokeWidth={2.4}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </label>
+                        <input
+                          id="guardian-last-name"
+                          type="text"
+                          value={guardianLastNameInput}
+                          onChange={(e) => {
+                            onUserActivity?.();
+                            setGuardianLastNameInput(e.target.value);
+                            clearFieldMissing('guardianLastName');
+                          }}
+                          placeholder={isES ? 'Apellido' : 'Last name'}
+                          data-testid="guardian-last-name-input"
+                          className={`w-full transition-colors ${inputClass} ${
+                            hasMissing('guardianLastName') ? '!border-[#DC2626]' : ''
+                          }`}
+                        />
+                      </div>
+                      <div>
+                        <label
+                          className={`${fieldLabelClass} inline-flex items-center gap-1.5`}
+                          htmlFor="guardian-relationship"
+                        >
+                          <span>{isES ? 'Relación con el estudiante *' : 'Relationship to student *'}</span>
+                          {hasMissing('guardianRelationship') && (
+                            <AlertTriangle
+                              className="w-[14px] h-[14px] text-[#DC2626] shrink-0"
+                              strokeWidth={2.4}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </label>
+                        <select
+                          id="guardian-relationship"
+                          value={guardianRelationshipInput}
+                          onChange={(e) => {
+                            onUserActivity?.();
+                            setGuardianRelationshipInput(e.target.value);
+                            clearFieldMissing('guardianRelationship');
+                          }}
+                          data-testid="guardian-relationship-select"
+                          className={`w-full transition-colors cursor-pointer ${inputClass} ${
+                            hasMissing('guardianRelationship') ? '!border-[#DC2626]' : ''
+                          }`}
+                        >
+                          <option value="">
+                            {isES ? 'Selecciona la relación' : 'Select relationship'}
+                          </option>
+                          {GUARDIAN_RELATIONSHIP_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.labelES}>
+                              {isES ? opt.labelES : opt.labelEN}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          className={`${fieldLabelClass} inline-flex items-center gap-1.5`}
+                          htmlFor="guardian-phone"
+                        >
+                          <span>{isES ? 'Número de teléfono *' : 'Phone number *'}</span>
+                          {hasMissing('guardianPhone') && (
+                            <AlertTriangle
+                              className="w-[14px] h-[14px] text-[#DC2626] shrink-0"
+                              strokeWidth={2.4}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </label>
+                        <input
+                          id="guardian-phone"
+                          type="tel"
+                          value={guardianPhoneInput}
+                          onChange={(e) => {
+                            onUserActivity?.();
+                            setGuardianPhoneInput(e.target.value);
+                            clearFieldMissing('guardianPhone');
+                          }}
+                          placeholder={isES ? 'Ej. +1 555 123 4567' : 'e.g. +1 555 123 4567'}
+                          data-testid="guardian-phone-input"
+                          className={`w-full transition-colors ${inputClass} ${
+                            hasMissing('guardianPhone') ? '!border-[#DC2626]' : ''
+                          }`}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label
+                          className={`${fieldLabelClass} inline-flex items-center gap-1.5`}
+                          htmlFor="guardian-email"
+                        >
+                          <span>{isES ? 'Correo electrónico *' : 'Email address *'}</span>
+                          {hasMissing('guardianEmail') && (
+                            <AlertTriangle
+                              className="w-[14px] h-[14px] text-[#DC2626] shrink-0"
+                              strokeWidth={2.4}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </label>
+                        <input
+                          id="guardian-email"
+                          type="email"
+                          value={guardianEmailInput}
+                          onChange={(e) => {
+                            onUserActivity?.();
+                            setGuardianEmailInput(e.target.value);
+                            clearFieldMissing('guardianEmail');
+                          }}
+                          placeholder={isES ? 'correo@ejemplo.com' : 'email@example.com'}
+                          data-testid="guardian-email-input"
+                          className={`w-full transition-colors ${inputClass} ${
+                            hasMissing('guardianEmail') ? '!border-[#DC2626]' : ''
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 pt-1">
+                      <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={singleParentalAcceptance}
+                          onChange={(e) => {
+                            onUserActivity?.();
+                            setSingleParentalAcceptance(e.target.checked);
+                            clearFieldMissing('acceptance');
+                          }}
+                          data-testid="guardian-single-acceptance-checkbox"
+                          className="mt-0.5 h-4 w-4 rounded border-[#0D1E4A] cursor-pointer shrink-0"
+                        />
+                        <span className={`text-[12.5px] leading-snug font-normal ${primaryTextClass}`}>
+                          {isES
+                            ? 'Confirmo que soy el padre, madre o tutor legal, completé personalmente esta información y acepto la '
+                            : 'I confirm I am the parent or legal guardian, personally completed this information, and accept the '}
+                          <button
+                            type="button"
+                            onClick={() => onOpenPrivacyPolicy?.()}
+                            className="underline font-semibold bg-transparent border-0 p-0 cursor-pointer text-inherit"
+                          >
+                            {isES ? 'Política de Privacidad' : 'Privacy Policy'}
+                          </button>
+                          {isES ? ', los ' : ', '}
+                          <button
+                            type="button"
+                            onClick={() => onOpenTermsOfService?.()}
+                            className="underline font-semibold bg-transparent border-0 p-0 cursor-pointer text-inherit"
+                          >
+                            {isES ? 'Términos de Servicio' : 'Terms of Service'}
+                          </button>
+                          {isES ? ' y los ' : ', and '}
+                          <button
+                            type="button"
+                            onClick={() => setShowFreePlanBenefitsPreview((v) => !v)}
+                            className="underline font-semibold bg-transparent border-0 p-0 cursor-pointer text-inherit"
+                          >
+                            {isES ? 'beneficios del plan gratuito Discover Voyager' : 'Discover Voyager free-plan benefits'}
+                          </button>
+                          .
+                        </span>
+                      </label>
+                      {showFreePlanBenefitsPreview && (
+                        <div
+                          data-testid="guardian-free-plan-details"
+                          className={`ml-6 rounded-[8px] border px-3 py-2 text-[12px] leading-snug ${
+                            isDarkMode
+                              ? 'border-slate-700 bg-slate-800/60 text-slate-200'
+                              : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#162946]'
+                          }`}
+                        >
+                          {isES
+                            ? 'Discover Voyager ($0/mes): evaluación diagnóstica gratuita, 1 hora mensual de práctica educativa con renovación mensual, sin tarjeta de crédito y sin obligación de compra.'
+                            : 'Discover Voyager ($0/month): free diagnostic assessment, 1 monthly hour of educational practice renewed each month, no credit card required, and no obligation to buy.'}
+                        </div>
+                      )}
+                    </div>
+
                     {inputError && (
-                      <p className="text-[13px] font-semibold text-[#DC2626]">{inputError}</p>
+                      <div
+                        data-testid="parental-validation-warning"
+                        role="alert"
+                        className="flex items-start gap-2 text-[13px] font-semibold text-[#DC2626]"
+                      >
+                        <AlertTriangle
+                          className="w-[17px] h-[17px] text-[#DC2626] shrink-0 mt-0.5"
+                          strokeWidth={2.3}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {parentalMissingRequirements.length > 0
+                            ? isES
+                              ? `Faltan los siguientes requisitos: ${parentalMissingRequirements.join(', ')}.`
+                              : `Missing required information: ${parentalMissingRequirements.join(', ')}.`
+                            : inputError}
+                        </span>
+                      </div>
                     )}
 
-                    {/* Footer Action Bar — green checkmark CTA */}
-                    <div className="pt-0.5 flex flex-wrap items-center justify-between gap-4">
+                    <div className="pt-1 flex flex-wrap items-center justify-between gap-4">
                       <button
                         type="submit"
-                        data-testid="confirm-age-btn"
-                        className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                        data-testid="submit-parental-auth-btn"
+                        className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#34A853]/40 rounded ${headingTextClass}`}
                       >
-                        <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                        <span className="w-[28px] h-[28px] rounded-full bg-[#34A853] group-hover:bg-[#2D9249] text-white inline-flex items-center justify-center shrink-0 transition-colors">
                           <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
                         </span>
                         <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
-                          {isES ? AGE_CONFIRM_BUTTON_ES : AGE_CONFIRM_BUTTON_EN}
+                          {isES ? 'Confirma autorización parental' : 'Confirm parental authorization'}
                         </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUserActivity?.();
+                          onPauseParentalAuthorization?.();
+                        }}
+                        className={`bg-transparent border-0 p-0 text-[12.5px] font-medium hover:underline cursor-pointer ${mutedTextClass}`}
+                      >
+                        {isES ? 'Pausar para después' : 'Pause for later'}
                       </button>
                     </div>
                   </form>
                 );
               })()}
 
-              {/* Step: Country of Residence (empty dropdown; never assumes nationality or timezone) */}
+              {/* Step: Country of Residence (dropdown only — no duplicate country button rows; never assumes nationality or timezone) */}
               {state.step === 'country_of_residence' && (
                 <form onSubmit={handleCountrySubmit} className="space-y-4" data-testid="country-of-residence-form">
                   <div className="max-w-[300px]">
@@ -1315,12 +1549,12 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                         onUserActivity?.();
                         setCountryInput(e.target.value);
                       }}
-                      aria-label={isES ? 'País de residencia' : 'Country of residence'}
+                      aria-label={isES ? 'Selecciona el país donde vives' : 'Select the country where you live'}
                       data-testid="onboarding-country-select"
                       className={`w-full transition-colors cursor-pointer ${inputClass}`}
                     >
                       <option value="">
-                        {isES ? 'Selecciona tu país de residencia' : 'Select your country of residence'}
+                        {isES ? 'Selecciona el país donde vives' : 'Select the country where you live'}
                       </option>
                       {COUNTRY_OF_RESIDENCE_OPTIONS.map((c) => (
                         <option key={c.id} value={c.labelES}>
@@ -1336,13 +1570,13 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                     <button
                       type="submit"
                       data-testid="confirm-country-btn"
-                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#34A853]/40 rounded ${headingTextClass}`}
                     >
-                      <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#34A853] group-hover:bg-[#2D9249] text-white inline-flex items-center justify-center shrink-0 transition-colors">
                         <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
                       </span>
                       <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
-                        {isES ? 'Confirmar país' : 'Confirm country'}
+                        {isES ? 'Confirma país' : 'Confirm country'}
                       </span>
                     </button>
                   </div>
@@ -1393,11 +1627,9 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                             aria-pressed={active}
                             className={`w-full px-3.5 py-2 rounded-full border text-[13px] font-semibold transition-colors cursor-pointer inline-flex items-center justify-start text-left ${
                               active
-                                ? isDarkMode
-                                  ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
-                                  : 'border-[#0D1E4A] bg-[#0D1E4A] text-white'
+                                ? 'border-[#0D1E4A] bg-[#00FFFF] text-[#0D1E4A] hover:bg-[#00E5E5]'
                                 : isDarkMode
-                                  ? 'border-slate-500 bg-slate-950 text-slate-200 hover:border-slate-300'
+                                  ? 'border-slate-500 bg-slate-950 text-slate-200 hover:border-[#00FFFF]'
                                   : 'border-[#0D1E4A] bg-white text-[#0D1E4A] hover:bg-[#F1F5F9]'
                             }`}
                           >
@@ -1411,11 +1643,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                           type="button"
                           onClick={() => toggleInterestChoice(item)}
                           aria-pressed={true}
-                          className={`w-full px-3.5 py-2 rounded-full border text-[13px] font-semibold transition-colors cursor-pointer inline-flex items-center justify-start text-left ${
-                            isDarkMode
-                              ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
-                              : 'border-[#0D1E4A] bg-[#0D1E4A] text-white'
-                          }`}
+                          className="w-full px-3.5 py-2 rounded-full border border-[#0D1E4A] bg-[#00FFFF] text-[#0D1E4A] hover:bg-[#00E5E5] text-[13px] font-semibold transition-colors cursor-pointer inline-flex items-center justify-start text-left"
                         >
                           <span className="truncate">{item}</span>
                         </button>
@@ -1451,11 +1679,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                           data-testid="add-custom-interest-btn"
                           title={isES ? 'Agregar interés' : 'Add interest'}
                           aria-label={isES ? 'Agregar interés' : 'Add interest'}
-                          className={`w-[40px] h-[40px] rounded-full border-[1.5px] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                            isDarkMode
-                              ? 'border-[#3B82F6] bg-[#0D1E4A] text-white hover:bg-[#152B65]'
-                              : 'border-[#0D1E4A] bg-[#0D1E4A] text-white hover:bg-[#162E6B]'
-                          }`}
+                          className="w-[40px] h-[40px] rounded-full border-[1.5px] border-[#0D1E4A] bg-[#00FFFF] text-[#0D1E4A] hover:bg-[#00E5E5] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                         >
                           <Plus className="w-[18px] h-[18px]" strokeWidth={2.6} aria-hidden="true" />
                         </button>
@@ -1466,9 +1690,9 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                       Array.isArray(voyagerSelectedIndicator.value) && (
                         <div
                           data-testid="voyager-interests-checkmark"
-                          className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#059669] animate-fade-in"
+                          className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#34A853] animate-fade-in"
                         >
-                          <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0">
+                          <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#34A853] text-white shrink-0">
                             <Check className="w-[12px] h-[12px] stroke-[3]" />
                           </span>
                           <span>
@@ -1485,13 +1709,13 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                       <button
                         type="submit"
                         data-testid="confirm-interests-btn"
-                        className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                        className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#34A853]/40 rounded ${headingTextClass}`}
                       >
-                        <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                        <span className="w-[28px] h-[28px] rounded-full bg-[#34A853] group-hover:bg-[#2D9249] text-white inline-flex items-center justify-center shrink-0 transition-colors">
                           <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
                         </span>
                         <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
-                          {isES ? 'Confirmar intereses' : 'Confirm interests'}
+                          {isES ? 'Confirma tus intereses' : 'Confirm your interests'}
                         </span>
                       </button>
                     </div>
@@ -1500,7 +1724,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
               })()}
 
               {/* Multiple-choice steps rendered as clean editorial cards inside the white card */}
-              {options.length > 0 && state.step !== 'student_weekly_time' && (
+              {options.length > 0 && state.step !== 'student_weekly_time' && state.step !== 'country_of_residence' && (
                 <div className="space-y-4">
                   <div className="grid gap-2.5 grid-cols-1 sm:grid-cols-2">
                     {options.map((opt) => {
@@ -1510,8 +1734,8 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
 
                       const buttonClass = isVoyagerPicked
                         ? isDarkMode
-                          ? 'border-[#059669] bg-emerald-950/50 text-white'
-                          : 'border-[#059669] bg-[#ECFDF5]/80 text-[#0D224A]'
+                          ? 'border-[#34A853] bg-emerald-950/50 text-white'
+                          : 'border-[#34A853] bg-[#ECFDF5]/80 text-[#0D224A]'
                         : isDarkMode
                           ? 'border-slate-700 bg-slate-950/60 text-slate-100 hover:border-slate-400 hover:bg-slate-800/80'
                           : 'border-[#CBD5E1] bg-white text-[#162946] hover:border-[#0D224A] hover:bg-[#F8FAFC]';
@@ -1530,7 +1754,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                             {isVoyagerPicked && (
                               <span
                                 data-testid={`voyager-option-checkmark-${opt.id}`}
-                                className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0 mt-0.5 animate-fade-in"
+                                className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#34A853] text-white shrink-0 mt-0.5 animate-fade-in"
                                 aria-label={isES ? 'Seleccionado por Voyager' : 'Selected by Voyager'}
                               >
                                 <Check className="w-[12px] h-[12px] stroke-[3]" />
@@ -1571,13 +1795,13 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                     <button
                       type="submit"
                       data-testid="confirm-weekly-time-btn"
-                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#34A853]/40 rounded ${headingTextClass}`}
                     >
-                      <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#34A853] group-hover:bg-[#2D9249] text-white inline-flex items-center justify-center shrink-0 transition-colors">
                         <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
                       </span>
                       <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
-                        {isES ? 'Confirmar tiempo' : 'Confirm time'}
+                        {isES ? 'Horas que puedo dedicar al estudio' : 'Hours I can dedicate to studying'}
                       </span>
                     </button>
                   </div>
@@ -1585,9 +1809,9 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                     typeof voyagerSelectedIndicator.value === 'number' && (
                       <div
                         data-testid="voyager-weekly-time-checkmark"
-                        className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#059669] animate-fade-in"
+                        className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#34A853] animate-fade-in"
                       >
-                        <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0">
+                        <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#34A853] text-white shrink-0">
                           <Check className="w-[12px] h-[12px] stroke-[3]" />
                         </span>
                         <span>
@@ -1668,11 +1892,9 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                               data-testid={`schedule-day-${day.dow}`}
                               className={`w-full h-[34px] px-0.5 rounded-[9px] border text-[12px] sm:text-[12.5px] font-semibold transition-colors cursor-pointer inline-flex items-center justify-center ${
                                 active
-                                  ? isDarkMode
-                                    ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
-                                    : 'border-[#0D1E4A] bg-[#0D1E4A] text-white'
+                                  ? 'border-[#0D1E4A] bg-[#00FFFF] text-[#0D1E4A] hover:bg-[#00E5E5]'
                                   : isDarkMode
-                                    ? 'border-slate-500 bg-slate-950 text-slate-200 hover:border-slate-300'
+                                    ? 'border-slate-500 bg-slate-950 text-slate-200 hover:border-[#00FFFF]'
                                     : 'border-[#0D1E4A] bg-white text-[#0D1E4A] hover:bg-[#F1F5F9]'
                               }`}
                             >
@@ -1718,11 +1940,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                             : 'Add time block (you can add multiple blocks or different times per day)'
                         }
                         aria-label={isES ? 'Agregar bloque de horario' : 'Add time block'}
-                        className={`w-[38px] h-[38px] rounded-full border-[1.5px] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                          isDarkMode
-                            ? 'border-[#3B82F6] bg-[#0D1E4A] text-white hover:bg-[#152B65]'
-                            : 'border-[#0D1E4A] bg-[#0D1E4A] text-white hover:bg-[#162E6B]'
-                        }`}
+                        className="w-[38px] h-[38px] rounded-full border-[1.5px] border-[#0D1E4A] bg-[#00FFFF] text-[#0D1E4A] hover:bg-[#00E5E5] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                       >
                         <Plus className="w-[17px] h-[17px]" strokeWidth={2.6} aria-hidden="true" />
                       </button>
@@ -1780,7 +1998,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                             : `Weekly availability: ${totalWeeklySummary}`}
                         </span>
                         {targetHours !== null && (
-                          <span className={`whitespace-nowrap ${hasFlexibleCapacity ? 'text-[#059669] font-medium' : mutedTextClass}`}>
+                          <span className={`whitespace-nowrap ${hasFlexibleCapacity ? 'text-[#34A853] font-medium' : mutedTextClass}`}>
                             {isES
                               ? `Meta de estudio: ${formatWeeklyHoursLabel(targetHours, 'ES')}`
                               : `Study goal: ${formatWeeklyHoursLabel(targetHours, 'EN')}`}
@@ -1793,9 +2011,9 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                       Array.isArray(voyagerSelectedIndicator.value) && (
                         <div
                           data-testid="voyager-schedule-checkmark"
-                          className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#059669] animate-fade-in"
+                          className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#34A853] animate-fade-in"
                         >
-                          <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#059669] text-white shrink-0">
+                          <span className="inline-flex items-center justify-center w-[20px] h-[20px] rounded-full bg-[#34A853] text-white shrink-0">
                             <Check className="w-[12px] h-[12px] stroke-[3]" />
                           </span>
                           <span>
@@ -1814,13 +2032,13 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                       <button
                         type="submit"
                         data-testid="confirm-schedule-btn"
-                        className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                        className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#34A853]/40 rounded ${headingTextClass}`}
                       >
-                        <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                        <span className="w-[28px] h-[28px] rounded-full bg-[#34A853] group-hover:bg-[#2D9249] text-white inline-flex items-center justify-center shrink-0 transition-colors">
                           <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
                         </span>
                         <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
-                          {isES ? 'Confirmar horario' : 'Confirm schedule'}
+                          {isES ? 'Confirma horario' : 'Confirm schedule'}
                         </span>
                       </button>
                     </div>
@@ -1828,7 +2046,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                 );
               })()}
 
-              {/* Step 10: Teacher Referral & Academic Association (immediately before Final Review) */}
+              {/* Step: Teacher Referral & Academic Association (immediately before Final Review) */}
               {state.step === 'teacher_referral' && (() => {
                 const isMinor = isMinorAge(state.answers.age);
                 return (
@@ -1852,11 +2070,9 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                         }}
                         className={`rounded-[12px] border px-4 py-3 text-left text-[14px] font-semibold transition-colors cursor-pointer ${
                           referralChoice === 'yes'
-                            ? isDarkMode
-                              ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
-                              : 'border-[#0D1E4A] bg-[#0D1E4A] text-white'
+                            ? 'border-[#0D1E4A] bg-[#00FFFF] text-[#0D1E4A] hover:bg-[#00E5E5]'
                             : isDarkMode
-                              ? 'border-slate-700 bg-slate-950/60 text-slate-100 hover:border-slate-400'
+                              ? 'border-slate-700 bg-slate-950/60 text-slate-100 hover:border-[#00FFFF]'
                               : 'border-[#CBD5E1] bg-white text-[#162946] hover:border-[#0D1E4A]'
                         }`}
                       >
@@ -1879,11 +2095,9 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                         }}
                         className={`rounded-[12px] border px-4 py-3 text-left text-[14px] font-semibold transition-colors cursor-pointer ${
                           referralChoice === 'no'
-                            ? isDarkMode
-                              ? 'border-[#3B82F6] bg-[#0D1E4A] text-white'
-                              : 'border-[#0D1E4A] bg-[#0D1E4A] text-white'
+                            ? 'border-[#0D1E4A] bg-[#00FFFF] text-[#0D1E4A] hover:bg-[#00E5E5]'
                             : isDarkMode
-                              ? 'border-slate-700 bg-slate-950/60 text-slate-100 hover:border-slate-400'
+                              ? 'border-slate-700 bg-slate-950/60 text-slate-100 hover:border-[#00FFFF]'
                               : 'border-[#CBD5E1] bg-white text-[#162946] hover:border-[#0D1E4A]'
                         }`}
                       >
@@ -1913,7 +2127,7 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                             {isCheckingTeacher ? (
                               <span>{isES ? 'Verificando en Voyager...' : 'Checking in Voyager...'}</span>
                             ) : teacherLookupMatch?.registered ? (
-                              <span className="text-[#059669] font-medium">
+                              <span className="text-[#34A853] font-medium">
                                 {isES
                                   ? `Profesor registrado en Voyager: ${teacherLookupMatch.teacherName}`
                                   : `Registered Voyager teacher: ${teacherLookupMatch.teacherName}`}
@@ -1967,13 +2181,13 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                           <button
                             type="submit"
                             data-testid="confirm-teacher-referral-btn"
-                            className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                            className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#34A853]/40 rounded ${headingTextClass}`}
                           >
-                            <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                            <span className="w-[28px] h-[28px] rounded-full bg-[#34A853] group-hover:bg-[#2D9249] text-white inline-flex items-center justify-center shrink-0 transition-colors">
                               <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
                             </span>
                             <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight whitespace-nowrap">
-                              {isES ? 'Confirmar' : 'Confirm'}
+                              {isES ? 'Confirma' : 'Confirm'}
                             </span>
                           </button>
                         </div>
@@ -2038,6 +2252,17 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                     </p>
                   )}
 
+                  {isMinorAge(state.answers.age) && (
+                    <p
+                      data-testid="review-minor-verification-notice"
+                      className={`text-[12.5px] leading-snug font-normal ${mutedTextClass}`}
+                    >
+                      {isES
+                        ? 'Por ser menor de 18 años, al guardar se registrará la solicitud de autorización parental como pendiente de verificación. No se requiere tarjeta de crédito para el plan gratuito, y el acceso educativo se activará únicamente tras verificar el consentimiento parental.'
+                        : 'Because the student is under 18, saving records the parental authorization request as pending verification. No credit card is required for the free plan, and educational access activates only after parental consent is verified.'}
+                    </p>
+                  )}
+
                   {/* Footer Action Bar — single final confirmation button */}
                   <div className="pt-1 flex flex-wrap items-center justify-start gap-4">
                     <button
@@ -2045,9 +2270,9 @@ export const WelcomeQuestionnaireCard: React.FC<WelcomeQuestionnaireCardProps> =
                       disabled={isSaving}
                       onClick={onApproveAndSaveAll}
                       data-testid="questionnaire-approve-save-btn"
-                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left disabled:opacity-50 hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#059669]/40 rounded ${headingTextClass}`}
+                      className={`group inline-flex items-center justify-start gap-2.5 bg-transparent border-0 p-0 text-left disabled:opacity-50 hover:opacity-85 transition-opacity cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#34A853]/40 rounded ${headingTextClass}`}
                     >
-                      <span className="w-[28px] h-[28px] rounded-full bg-[#059669] group-hover:bg-[#047857] text-white inline-flex items-center justify-center shrink-0 transition-colors">
+                      <span className="w-[28px] h-[28px] rounded-full bg-[#34A853] group-hover:bg-[#2D9249] text-white inline-flex items-center justify-center shrink-0 transition-colors">
                         <Check className="w-[15px] h-[15px]" strokeWidth={3} aria-hidden="true" />
                       </span>
                       <span className="text-[14.5px] sm:text-[15px] font-semibold leading-tight">

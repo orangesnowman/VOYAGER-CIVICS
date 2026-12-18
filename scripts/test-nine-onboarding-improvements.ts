@@ -35,9 +35,28 @@ import {
   createDemoOnboardingState,
   createInitialQuestionnaireState,
   getQuestionnaireStepOrder,
+  markParentalAdultPresent,
   matchCountryOfResidenceFromText,
   matchOptionFromText,
+  submitParentalAuthorizationForm,
 } from '../src/domain/WelcomeQuestionnaire.ts';
+
+function completeMinorAuth(state: ReturnType<typeof createInitialQuestionnaireState>) {
+  const present = markParentalAdultPresent(state);
+  const submitted = submitParentalAuthorizationForm(present, {
+    guardianFullName: 'Laura Ríos',
+    guardianRelationship: 'Madre',
+    guardianPhone: '+52 55 9876 5432',
+    guardianEmail: 'laura.rios@example.com',
+    completedPersonallyByAdult: true,
+    reviewedPrivacyPolicy: true,
+    reviewedTermsOfService: true,
+    reviewedFreePlanBenefits: true,
+    explicitConsentGiven: true,
+  });
+  assert.equal(submitted.valid, true, `Parental auth helper failed: ${submitted.error || ''}`);
+  return submitted.nextState;
+}
 import { computeWeeklyScheduleMetrics } from '../src/domain/WeeklyTimeManagement.ts';
 import {
   CALENDAR_CATEGORY_LABELS,
@@ -82,6 +101,7 @@ test('Improvement 1: Natural conversation & student interests prompt (zero exagg
   let s = createInitialQuestionnaireState(null, true);
   s = commitApprovedStepAnswer(s, 'name', { firstName: 'Mateo', lastName: 'Ríos' });
   s = commitApprovedStepAnswer(s, 'age', 11);
+  s = completeMinorAuth(s);
   s = commitApprovedStepAnswer(s, 'country_of_residence', 'México');
   s = commitApprovedStepAnswer(s, 'student_school_level', 'ELEMENTARY_SCHOOL');
   s = commitApprovedStepAnswer(s, 'student_goal', 'ACADEMIC_SUCCESS');
@@ -120,10 +140,11 @@ test('Improvement 2: Weekly availability & study goal are independent (greater a
   let s = createInitialQuestionnaireState(null, true);
   s = commitApprovedStepAnswer(s, 'name', { firstName: 'Lucía', lastName: 'Paz' });
   s = commitApprovedStepAnswer(s, 'age', 11);
+  s = completeMinorAuth(s);
   s = commitApprovedStepAnswer(s, 'country_of_residence', 'Colombia');
   s = commitApprovedStepAnswer(s, 'student_school_level', 'ELEMENTARY_SCHOOL');
   s = commitApprovedStepAnswer(s, 'student_goal', 'ACADEMIC_SUCCESS');
-  s = commitApprovedStepAnswer(s, 'personal_interests', ['Deportes y competencias']);
+  s = commitApprovedStepAnswer(s, 'personal_interests', ['Deportes']);
   s = commitApprovedStepAnswer(s, 'student_weekly_time', 10);
   assert.equal(s.step, 'student_schedule');
 
@@ -170,17 +191,20 @@ test('Improvement 4 & 6: Complete 11-stage flow with Stage 3 Country of Residenc
   s = commitApprovedStepAnswer(s, 'name', { firstName: 'Diego', lastName: 'Morales' });
   assert.equal(s.step, 'age');
 
-  // Stage 2: Age (11 -> minor, auto-assigns ESTUDIO, skips track)
+  // Stage 2: Age (11 -> minor, auto-assigns ESTUDIO, enters parental_authorization before country_of_residence)
   s = commitApprovedStepAnswer(s, 'age', 11);
-  assert.equal(s.step, 'country_of_residence', 'Stage 3 immediately after Age must be country_of_residence');
+  assert.equal(s.step, 'parental_authorization', 'Stage 3 immediately after minor Age must be parental_authorization');
+  s = completeMinorAuth(s);
+  assert.equal(s.step, 'country_of_residence', 'Stage 4 immediately after minor Parental Auth must be country_of_residence');
   assert.equal(s.answers.countryOfResidence, null, 'Country must NEVER be pre-selected or assumed');
 
   const stepOrder = getQuestionnaireStepOrder(s.answers.track, s.answers.age);
-  assert.equal(stepOrder.length, 11, 'Student <=12 flow must have exactly 11 stages');
+  assert.equal(stepOrder.length, 12, 'Minor Student <=12 flow must have exactly 12 stages (including parental_authorization)');
   assert.equal(stepOrder.indexOf('age') + 1, 2);
-  assert.equal(stepOrder.indexOf('country_of_residence') + 1, 3);
-  assert.equal(stepOrder.indexOf('teacher_referral') + 1, 10);
-  assert.equal(stepOrder.indexOf('review_approval') + 1, 11);
+  assert.equal(stepOrder.indexOf('parental_authorization') + 1, 3);
+  assert.equal(stepOrder.indexOf('country_of_residence') + 1, 4);
+  assert.equal(stepOrder.indexOf('teacher_referral') + 1, 11);
+  assert.equal(stepOrder.indexOf('review_approval') + 1, 12);
 
   assert.equal(
     buildQuestionnaireStepPrompt('country_of_residence', s.answers, 'ES'),
@@ -193,17 +217,17 @@ test('Improvement 4 & 6: Complete 11-stage flow with Stage 3 Country of Residenc
 
   const countryHtml = renderCard(s);
   assert.ok(countryHtml.includes('data-testid="onboarding-country-select"'));
-  assert.ok(countryHtml.includes('>3/11<'), 'Country stage fraction must be 3/11');
-  assert.ok(countryHtml.includes('Selecciona tu país de residencia'));
+  assert.ok(countryHtml.includes('>4/12<'), 'Country stage fraction for minor must be 4/12');
+  assert.ok(countryHtml.includes('Selecciona el país donde vives'));
 
-  // Stage 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11
+  // Stage 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11 -> 12
   s = commitApprovedStepAnswer(s, 'country_of_residence', 'México');
   assert.equal(s.step, 'student_school_level');
   s = commitApprovedStepAnswer(s, 'student_school_level', 'ELEMENTARY_SCHOOL');
   assert.equal(s.step, 'student_goal');
   s = commitApprovedStepAnswer(s, 'student_goal', 'ACADEMIC_SUCCESS');
   assert.equal(s.step, 'personal_interests');
-  s = commitApprovedStepAnswer(s, 'personal_interests', ['Deportes y competencias', 'Videojuegos y tecnología']);
+  s = commitApprovedStepAnswer(s, 'personal_interests', ['Deportes', 'Videojuegos']);
   assert.equal(s.step, 'student_weekly_time');
   s = commitApprovedStepAnswer(s, 'student_weekly_time', 6);
   assert.equal(s.step, 'student_schedule');
@@ -214,14 +238,14 @@ test('Improvement 4 & 6: Complete 11-stage flow with Stage 3 Country of Residenc
   ]);
   assert.equal(s.step, 'english_level');
   s = commitApprovedStepAnswer(s, 'english_level', 'CAN_HOLD_CONVERSATIONS');
-  assert.equal(s.step, 'teacher_referral', 'Stage 10 immediately before Final Review must be teacher_referral');
+  assert.equal(s.step, 'teacher_referral', 'Stage 11 immediately before Final Review must be teacher_referral');
 
   assert.equal(
     buildQuestionnaireStepPrompt('teacher_referral', s.answers, 'ES'),
     '¿Algún profesor o profesora te recomendó usar Voyager?'
   );
   const referralHtml = renderCard(s);
-  assert.ok(referralHtml.includes('>10/11<'), 'Teacher Referral stage fraction must be 10/11');
+  assert.ok(referralHtml.includes('>11/12<'), 'Teacher Referral stage fraction for minor must be 11/12');
   assert.ok(referralHtml.includes('data-testid="teacher-referral-form"'));
 
   s = commitApprovedStepAnswer(s, 'teacher_referral', {
@@ -243,10 +267,11 @@ test('Improvement 5: Compact Final Review (single-line Label: Value, alternating
   let s = createInitialQuestionnaireState(null, true);
   s = commitApprovedStepAnswer(s, 'name', { firstName: 'Sofía', lastName: 'Vega' });
   s = commitApprovedStepAnswer(s, 'age', 11);
+  s = completeMinorAuth(s);
   s = commitApprovedStepAnswer(s, 'country_of_residence', 'Perú');
   s = commitApprovedStepAnswer(s, 'student_school_level', 'ELEMENTARY_SCHOOL');
   s = commitApprovedStepAnswer(s, 'student_goal', 'ACADEMIC_SUCCESS');
-  s = commitApprovedStepAnswer(s, 'personal_interests', ['Música y entretenimiento']);
+  s = commitApprovedStepAnswer(s, 'personal_interests', ['Música']);
   s = commitApprovedStepAnswer(s, 'student_weekly_time', 4);
   s = commitApprovedStepAnswer(s, 'student_schedule', [
     { dayOfWeek: 2, enabled: true, startTime: '17:00', endTime: '19:00', repeats: true },
@@ -264,12 +289,13 @@ test('Improvement 5: Compact Final Review (single-line Label: Value, alternating
 
   assert.equal(
     buildQuestionnaireStepPrompt('review_approval', s.answers, 'ES'),
-    'Muy bien, Sofía. Revisa tus datos. Si quieres cambiar alguno, pulsa el lapicito correspondiente. Si todo está correcto, pulsa “Guardar mis datos”.'
+    'Muy bien, Sofía. Revisa tus datos. Si quieres cambiar alguno, pulsa el lapicito correspondiente. Si todo está correcto, pulsa “Guarda mis datos”.'
   );
 
   const html = renderCard(s);
-  assert.ok(html.includes('>11/11<'), 'Final Review must be 11/11');
+  assert.ok(html.includes('>12/12<'), 'Final Review for minor must be 12/12');
   assert.ok(html.includes('data-testid="onboarding-review-rows"'));
+  assert.ok(html.includes('data-testid="review-row-parental_authorization"'), 'Parent/guardian summary must appear in Final Review for minors');
   assert.ok(html.includes('data-testid="review-row-country_of_residence"'), 'Country must appear in Final Review');
   assert.ok(html.includes('data-testid="review-edit-country_of_residence"'), 'Country must have pencil edit button');
   assert.ok(html.includes('País de residencia:</span> <span class="font-normal">Perú</span>'));
@@ -277,7 +303,7 @@ test('Improvement 5: Compact Final Review (single-line Label: Value, alternating
   assert.ok(html.includes('bg-white') && html.includes('bg-[#F8FAFC]'), 'Must alternate white and light gray rows');
   assert.ok(!html.includes('divide-y'), 'Must NOT use horizontal divider lines');
   assert.ok(!html.includes('>Editar<'), 'Must replace word "Editar" with pencil icon only');
-  assert.ok(html.includes(FINAL_SAVE_BUTTON_ES), 'Final button must say "Guardar mis datos"');
+  assert.ok(html.includes(FINAL_SAVE_BUTTON_ES), 'Final button must say "Guarda mis datos"');
   assert.ok(!html.includes('Ok, guarda mis datos'), 'Old button label must be replaced');
 });
 
@@ -404,37 +430,34 @@ test('Improvement 9: Age registration (empty + "¿Es esta tu edad?" + "Sí, esa 
   );
   const emptyAgeHtml = renderCard(s);
   assert.ok(emptyAgeHtml.includes('value=""'), 'Age input must start completely empty');
-  assert.ok(!emptyAgeHtml.includes(AGE_VALIDATION_PROMPT_ES), 'Validation prompt only shows after student provides age');
-  assert.ok(emptyAgeHtml.includes(AGE_CONFIRM_BUTTON_ES), 'Button must say "Sí, esa es mi edad."');
+  assert.ok(emptyAgeHtml.includes(AGE_CONFIRM_BUTTON_ES), 'Button must say "¿Es esta tu edad?"');
   assert.ok(!emptyAgeHtml.includes('Confirmar edad'), 'Old "Confirmar edad" label must be replaced');
 
   const populated = applyStudentOnboardingAnswerToState(s, { age: 14 }).nextState;
   const populatedHtml = renderCard(populated);
-  assert.ok(populatedHtml.includes(AGE_VALIDATION_PROMPT_ES), 'Validation prompt "¿Es esta tu edad?" must appear');
+  assert.ok(populatedHtml.includes(AGE_VALIDATION_PROMPT_ES), 'Age button "¿Es esta tu edad?" must appear');
   assert.ok(populatedHtml.includes(AGE_CONFIRM_BUTTON_ES));
 
   // 9B: Personalized auto-pause message & playback exclusion
   assert.equal(
     buildFriendlyInactivityPauseMessage('Camila', 'ES'),
-    'Camila, ¿sigues ahí? Como llevamos un ratito sin conversar, voy a ponerme en pausa. Cuando regreses, pulsa ‘Continuar conversación’ y seguimos donde nos quedamos.'
+    'Camila, ¿sigues ahí? Como llevamos un ratito sin conversar, voy a ponerme en pausa. Cuando regreses, pulsa ‘Continúa conversación’ y seguimos donde nos quedamos.'
   );
   const sessionSrc = fs.readFileSync('src/components/useConversationSession.ts', 'utf8');
   assert.ok(sessionSrc.includes('isModelTurnActiveRef'), 'Inactivity timer must exclude Voyager speaking turns');
   assert.ok(sessionSrc.includes('getRemainingPlaybackMs'), 'Inactivity timer must exclude active audio playback buffer');
   assert.ok(sessionSrc.includes('buildFriendlyInactivityPauseMessage'), 'Session pause must speak personalized pause message');
 
-  // 9C: Resume button styling (pill, 1px black outline, soft yellow bg, black text, NO eagle logo, NO icons, NO shadows)
+  // 9C / Item 2: Resume button styling (NO pill, warning sign icon next to Continúa conversación, NO eagle logo, NO shadows)
   const liveAgentSrc = fs.readFileSync('src/components/LiveAgent.tsx', 'utf8');
   const resumeBtnMatches = liveAgentSrc.match(/data-testid="resume-conversation-btn"[\s\S]*?<\/button>/g) || [];
   assert.equal(resumeBtnMatches.length, 2, 'Both Home and CHARLA resume buttons must exist');
   for (const btn of resumeBtnMatches) {
-    assert.ok(btn.includes('rounded-full'), 'Resume button must be pill-shaped');
-    assert.ok(btn.includes('border border-black'), 'Resume button must have thin solid black border');
-    assert.ok(btn.includes('bg-[#FEF08A]'), 'Resume button must have soft yellow background');
-    assert.ok(btn.includes('text-black'), 'Resume button must have black text');
+    assert.ok(!btn.includes('rounded-full'), 'Resume button must NOT be pill-shaped');
+    assert.ok(btn.includes('bg-transparent border-0'), 'Resume button must have no pill fill or border');
+    assert.ok(btn.includes('<AlertTriangle'), 'Resume button must include a warning sign icon');
     assert.ok(btn.includes('shadow-none'), 'Resume button must have NO shadows');
     assert.ok(!btn.includes('<img'), 'Resume button must NOT include the eagle logo');
-    assert.ok(!btn.includes('<svg'), 'Resume button must NOT include additional icons');
   }
 
   // Context summary still preserves Strict Personal Information Policy

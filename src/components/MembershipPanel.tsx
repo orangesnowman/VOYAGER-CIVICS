@@ -1869,7 +1869,7 @@ Explica brevemente en 2 o 3 oraciones claras cómo consultar el historial mensua
                                       ? 'bg-[#22C55E] text-white'
                                       : isFailed
                                         ? 'bg-[#DC2626] text-white'
-                                        : 'bg-[#F59E0B] text-white'
+                                        : 'bg-[#FFFF00] text-black'
                                   }`}
                                 >
                                   {isFailed ? (

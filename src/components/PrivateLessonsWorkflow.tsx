@@ -526,7 +526,7 @@ export const PrivateLessonsWorkflow: React.FC<PrivateLessonsWorkflowProps> = ({
                 type="button"
                 onClick={() => setViewMode('requests')}
                 className={`px-3 py-1 rounded-full font-semibold transition-colors cursor-pointer ${
-                  viewMode === 'requests' ? 'bg-amber-400 text-black' : 'text-neutral-700 hover:text-black'
+                  viewMode === 'requests' ? 'bg-[#00FFFF] text-[#0D1E4A]' : 'text-neutral-700 hover:text-black'
                 }`}
               >
                 {isEn ? `My Proposals (${myRequests.length})` : `Mis Propuestas (${myRequests.length})`}
@@ -538,7 +538,7 @@ export const PrivateLessonsWorkflow: React.FC<PrivateLessonsWorkflowProps> = ({
                   setQuestionStep(0);
                 }}
                 className={`px-3 py-1 rounded-full font-semibold transition-colors cursor-pointer ${
-                  viewMode === 'questionnaire' ? 'bg-amber-400 text-black' : 'text-neutral-700 hover:text-black'
+                  viewMode === 'questionnaire' ? 'bg-[#00FFFF] text-[#0D1E4A]' : 'text-neutral-700 hover:text-black'
                 }`}
               >
                 {isEn ? 'New Request' : 'Nueva Solicitud'}
@@ -799,7 +799,7 @@ export const PrivateLessonsWorkflow: React.FC<PrivateLessonsWorkflowProps> = ({
                     setQuestionStep(1);
                     handleOpenStepVoice('logistical');
                   }}
-                  className="h-8 px-5 rounded-full text-xs font-bold uppercase tracking-wide bg-amber-400 hover:bg-amber-300 text-black transition-colors cursor-pointer"
+                  className="h-8 px-5 rounded-full text-xs font-bold uppercase tracking-wide bg-[#FFFF00] hover:bg-[#E6E600] text-black transition-colors cursor-pointer"
                 >
                   {isEn ? 'Next: Schedule' : 'Siguiente: Horarios'}
                 </button>
@@ -871,7 +871,7 @@ export const PrivateLessonsWorkflow: React.FC<PrivateLessonsWorkflowProps> = ({
                         onClick={() => toggleDay(day.value)}
                         className={`px-3 py-1.5 rounded-lg text-xs border font-semibold cursor-pointer transition-colors ${
                           active
-                            ? 'bg-amber-400 text-black border-amber-500'
+                            ? 'bg-[#00FFFF] text-[#0D1E4A] border-[#0D1E4A]'
                             : 'bg-white text-neutral-700 border-neutral-300 hover:border-neutral-600'
                         }`}
                       >
@@ -1533,7 +1533,7 @@ export const PrivateLessonsWorkflow: React.FC<PrivateLessonsWorkflowProps> = ({
                 type="button"
                 disabled={isSyncingCalendar}
                 onClick={() => handleConfirmCalendarSyncMutation(true)}
-                className="h-8 px-4 rounded-full text-xs font-bold bg-amber-400 hover:bg-amber-300 text-black inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-4 rounded-full text-xs font-bold bg-[#FFFF00] hover:bg-[#E6E600] text-black inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {isSyncingCalendar && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
                 <span>{isEn ? 'Confirm & Add Events' : 'Confirmar y agregar'}</span>

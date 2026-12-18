@@ -2682,15 +2682,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       const saved = localStorage.getItem('voyager_teacher_chat_messages');
       if (saved) return JSON.parse(saved);
     } catch (e) {}
-    return [
-      {
-        id: 'tc-1',
-        sender: 'Profesora Voyager',
-        role: 'teacher',
-        text: '¡Hola Federico! Soy tu profesora y tutora académica. En este espacio directo podemos resolver cualquier duda sobre tus lecciones, gramática o pronunciación. ¿En qué te puedo ayudar hoy?',
-        date: 'Hoy, 09:00'
-      }
-    ];
+    return [];
   });
 
   const [groupChatMessages, setGroupChatMessages] = useState<any[]>(() => {
@@ -2701,8 +2693,8 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
     return [
       {
         id: 'gc-1',
-        sender: 'Profesora Voyager',
-        role: 'teacher',
+        sender: 'USA Voyager',
+        role: 'voyager',
         text: '¡Bienvenidos al grupo de práctica conversacional! Aquí compartimos consultas, ejercicios y temas de interés de la semana.',
         date: 'Hoy, 08:30'
       },
@@ -2763,13 +2755,14 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       localStorage.setItem('voyager_teacher_chat_messages', JSON.stringify(updated));
     } catch (err) {}
 
-    // Simulate direct pedagogical teacher response
+    // Direct guidance reply attributed to the assigned teacher if one exists, otherwise USA Voyager
+    const assignedTeacherName = user.bookedLesson?.teacherName?.trim();
     setTimeout(() => {
       const replyMsg = {
         id: `tc-reply-${Date.now()}`,
-        sender: 'Profesora Voyager',
-        role: 'teacher',
-        text: `¡Hola ${user.firstName || 'Federico'}! He recibido tu consulta: "${txt}". Muy buen punto. Recuerda que puedes practicar la pronunciación de esa frase activando el micrófono en cualquier momento. ¡Sigue así!`,
+        sender: assignedTeacherName || 'USA Voyager',
+        role: assignedTeacherName ? 'teacher' : 'voyager',
+        text: `¡Hola ${user.firstName || 'estudiante'}! He recibido tu consulta: "${txt}". Muy buen punto. Recuerda que puedes practicar la pronunciación de esa frase activando el micrófono en cualquier momento. ¡Sigue así!`,
         date: 'Ahora mismo'
       };
       setTeacherChatMessages(prev => {
@@ -5123,6 +5116,12 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                       const strokeWidth = 11;
                       const circumference = 2 * Math.PI * radius;
 
+                      const hasAssignedTeacher = Boolean(
+                        user.bookedLesson?.teacherName ||
+                          timeBreakdownByOrigin.teacher.lessonCount > 0 ||
+                          timeBreakdownByOrigin.teacher.spentMinutes > 0
+                      );
+
                       const originCharts = [
                         {
                           id: 'weeklyGoal' as const,
@@ -5140,24 +5139,28 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
                             ? `[AUTO_SYSTEM: The user clicked their weekly study progress circle (${displayProgressPercent}%, ${formatDurationCompact(timeBreakdownByOrigin.totalSpentMinutes)} invested toward their ${weeklyStudyProgress.targetHours}-hour weekly goal). Briefly encourage their weekly pace and suggest a practical way to reach their target.]`
                             : `[AUTO_SYSTEM: El usuario hizo clic en su círculo de progreso semanal (${displayProgressPercent}%, ${formatDurationCompact(timeBreakdownByOrigin.totalSpentMinutes)} dedicados hacia su meta semanal de ${weeklyStudyProgress.targetHours} horas). Motiva brevemente su ritmo semanal y sugiere una forma práctica de alcanzar su meta.]`,
                         },
-                        {
-                          id: 'teacher' as const,
-                          label: selectedLang === 'EN' ? 'Teacher' : 'Profe',
-                          Icon: GraduationCap,
-                          pct: timeBreakdownByOrigin.teacher.sharePct,
-                          subtext: `${formatDurationCompact(timeBreakdownByOrigin.teacher.spentMinutes)} · ${timeBreakdownByOrigin.teacher.lessonCount} ${
-                            selectedLang === 'EN'
-                              ? (timeBreakdownByOrigin.teacher.lessonCount === 1 ? 'lesson' : 'lessons')
-                              : (timeBreakdownByOrigin.teacher.lessonCount === 1 ? 'lección' : 'lecciones')
-                          }`,
-                          tooltip:
-                            selectedLang === 'EN'
-                              ? 'Click to hear Voyager analyze your Teacher study time'
-                              : 'Haz clic para escuchar el análisis de Voyager sobre tu tiempo con Profe',
-                          prompt: selectedLang === 'EN'
-                            ? `[AUTO_SYSTEM: The user clicked their Teacher-assigned study time breakdown (${timeBreakdownByOrigin.teacher.sharePct}%, ${formatDurationCompact(timeBreakdownByOrigin.teacher.spentMinutes)} across ${timeBreakdownByOrigin.teacher.lessonCount} lessons). Briefly explain how this portion of their weekly ${weeklyStudyProgress.targetHours}-hour goal balances teacher-guided instruction with independent practice.]`
-                            : `[AUTO_SYSTEM: El usuario hizo clic en el desglose de tiempo asignado por su Profe (${timeBreakdownByOrigin.teacher.sharePct}%, ${formatDurationCompact(timeBreakdownByOrigin.teacher.spentMinutes)} en ${timeBreakdownByOrigin.teacher.lessonCount} lecciones). Explica brevemente cómo esta parte de su meta semanal de ${weeklyStudyProgress.targetHours} horas equilibra la guía docente con la práctica autónoma.]`,
-                        },
+                        ...(hasAssignedTeacher
+                          ? [
+                              {
+                                id: 'teacher' as const,
+                                label: selectedLang === 'EN' ? 'Teacher' : 'Profe',
+                                Icon: GraduationCap,
+                                pct: timeBreakdownByOrigin.teacher.sharePct,
+                                subtext: `${formatDurationCompact(timeBreakdownByOrigin.teacher.spentMinutes)} · ${timeBreakdownByOrigin.teacher.lessonCount} ${
+                                  selectedLang === 'EN'
+                                    ? (timeBreakdownByOrigin.teacher.lessonCount === 1 ? 'lesson' : 'lessons')
+                                    : (timeBreakdownByOrigin.teacher.lessonCount === 1 ? 'lección' : 'lecciones')
+                                }`,
+                                tooltip:
+                                  selectedLang === 'EN'
+                                    ? 'Click to hear Voyager analyze your Teacher study time'
+                                    : 'Haz clic para escuchar el análisis de Voyager sobre tu tiempo con Profe',
+                                prompt: selectedLang === 'EN'
+                                  ? `[AUTO_SYSTEM: The user clicked their Teacher-assigned study time breakdown (${timeBreakdownByOrigin.teacher.sharePct}%, ${formatDurationCompact(timeBreakdownByOrigin.teacher.spentMinutes)} across ${timeBreakdownByOrigin.teacher.lessonCount} lessons). Briefly explain how this portion of their weekly ${weeklyStudyProgress.targetHours}-hour goal balances teacher-guided instruction with independent practice.]`
+                                  : `[AUTO_SYSTEM: El usuario hizo clic en el desglose de tiempo asignado por su Profe (${timeBreakdownByOrigin.teacher.sharePct}%, ${formatDurationCompact(timeBreakdownByOrigin.teacher.spentMinutes)} en ${timeBreakdownByOrigin.teacher.lessonCount} lecciones). Explica brevemente cómo esta parte de su meta semanal de ${weeklyStudyProgress.targetHours} horas equilibra la guía docente con la práctica autónoma.]`,
+                              },
+                            ]
+                          : []),
                         {
                           id: 'voyager' as const,
                           label: 'Voyager',
@@ -5198,23 +5201,29 @@ REGLAS STRICTAS E INQUEBRANTABLES PARA ESTA SECCIÓN:
 
                       return (
                         <div className="w-full text-left animate-fade-in my-auto space-y-4 sm:space-y-6 md:space-y-7">
-                          {/* Box 1: Highlights — Title, Explainer & 4 Circle Graphs (Weekly Progress + 3 Lesson Origins) */}
+                          {/* Box 1: Highlights — Title, Explainer & Circle Graphs (Weekly Progress + Lesson Origins) */}
                           <div className="w-full rounded-2xl bg-white p-4 sm:p-5">
                             <h4 className="text-[15.5px] sm:text-[17px] font-bold tracking-wider text-neutral-900 font-mono uppercase mb-1.5">
                               <button
                                 type="button"
                                 onClick={() => {
                                   handleStopVoiceExplanation();
+                                  const distributionEn = hasAssignedTeacher
+                                    ? `Teacher (${timeBreakdownByOrigin.teacher.sharePct}%), Voyager (${timeBreakdownByOrigin.voyager.sharePct}%), and Student (${timeBreakdownByOrigin.student.sharePct}%)`
+                                    : `Voyager (${timeBreakdownByOrigin.voyager.sharePct}%) and Student (${timeBreakdownByOrigin.student.sharePct}%)`;
+                                  const distributionEs = hasAssignedTeacher
+                                    ? `Profe (${timeBreakdownByOrigin.teacher.sharePct}%), Voyager (${timeBreakdownByOrigin.voyager.sharePct}%) y Estudiante (${timeBreakdownByOrigin.student.sharePct}%)`
+                                    : `Voyager (${timeBreakdownByOrigin.voyager.sharePct}%) y Estudiante (${timeBreakdownByOrigin.student.sharePct}%)`;
                                   const prompt = selectedLang === 'EN'
                                     ? `[AUTO_SYSTEM: MANDATORY VOYAGER VOICE INSTRUCTION]
 As USA Voyager, speak directly and warmly to the student in English using your official Voyager voice.
 The student clicked the voice icon next to "How Do You Spend Your Time?" in their Profile.
-In 2 to 3 concise sentences, explain their current weekly study goal (${weeklyStudyProgress.targetHours} hrs/week), their progress (${displayProgressPercent}%, with ${formatDurationCompact(timeBreakdownByOrigin.totalSpentMinutes)} invested across lessons), and how their time is distributed across Teacher (${timeBreakdownByOrigin.teacher.sharePct}%), Voyager (${timeBreakdownByOrigin.voyager.sharePct}%), and Student (${timeBreakdownByOrigin.student.sharePct}%). Invite them to ask if they want to adjust their goal.
+In 2 to 3 concise sentences, explain their current weekly study goal (${weeklyStudyProgress.targetHours} hrs/week), their progress (${displayProgressPercent}%, with ${formatDurationCompact(timeBreakdownByOrigin.totalSpentMinutes)} invested across lessons), and how their time is distributed across ${distributionEn}. ${hasAssignedTeacher ? '' : 'Do NOT mention or assume the student has an assigned teacher.'} Invite them to ask if they want to adjust their goal.
 MANDATORY: Speak aloud in your official Voyager voice only.`
                                     : `[AUTO_SYSTEM: INSTRUCCIÓN MANDATORIA DE VOZ DE VOYAGER]
 Como USA Voyager, habla directamente y con calidez al estudiante en español usando tu voz oficial de Voyager.
 El estudiante hizo clic en el ícono de voz junto a "Cómo gastas tu tiempo?" en su Perfil.
-En 2 a 3 oraciones claras y motivadoras, explica su meta semanal actual (${weeklyStudyProgress.targetHours} hrs/semana), su avance (${displayProgressPercent}%, con ${formatDurationCompact(timeBreakdownByOrigin.totalSpentMinutes)} dedicados en lecciones), y cómo se distribuye su tiempo entre Profe (${timeBreakdownByOrigin.teacher.sharePct}%), Voyager (${timeBreakdownByOrigin.voyager.sharePct}%) y Estudiante (${timeBreakdownByOrigin.student.sharePct}%). Invítale brevemente a preguntar si desea ajustar su horario o meta.
+En 2 a 3 oraciones claras y motivadoras, explica su meta semanal actual (${weeklyStudyProgress.targetHours} hrs/semana), su avance (${displayProgressPercent}%, con ${formatDurationCompact(timeBreakdownByOrigin.totalSpentMinutes)} dedicados en lecciones), y cómo se distribuye su tiempo entre ${distributionEs}. ${hasAssignedTeacher ? '' : 'NO menciones ni asumas que el estudiante tiene un profesor asignado.'} Invítale brevemente a preguntar si desea ajustar su horario o meta.
 OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                   onAskVoyager(prompt);
                                 }}
@@ -5237,7 +5246,8 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                   goal, you have completed{' '}
                                   <span className="font-semibold text-neutral-900">{displayProgressPercent}%</span>{' '}
                                   ({formatDurationCompact(timeBreakdownByOrigin.totalSpentMinutes)}), split across{' '}
-                                  {timeBreakdownByOrigin.teacher.sharePct}% Teacher, {timeBreakdownByOrigin.voyager.sharePct}% Voyager, and{' '}
+                                  {hasAssignedTeacher && <>{timeBreakdownByOrigin.teacher.sharePct}% Teacher, </>}
+                                  {timeBreakdownByOrigin.voyager.sharePct}% Voyager, and{' '}
                                   {timeBreakdownByOrigin.student.sharePct}% Student classes you created.
                                 </>
                               ) : (
@@ -5249,15 +5259,16 @@ OBLIGATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
                                   , llevas un{' '}
                                   <span className="font-semibold text-neutral-900">{displayProgressPercent}%</span>{' '}
                                   completado ({formatDurationCompact(timeBreakdownByOrigin.totalSpentMinutes)}), distribuido en{' '}
-                                  {timeBreakdownByOrigin.teacher.sharePct}% con Profe, {timeBreakdownByOrigin.voyager.sharePct}% con Voyager y{' '}
+                                  {hasAssignedTeacher && <>{timeBreakdownByOrigin.teacher.sharePct}% con Profe, </>}
+                                  {timeBreakdownByOrigin.voyager.sharePct}% con Voyager y{' '}
                                   {timeBreakdownByOrigin.student.sharePct}% en clases que has creado tú como Estudiante.
                                 </>
                               )}
                             </p>
 
-                            {/* 4 Circle Graphs Row: Weekly Progress + 3 Lesson Origins */}
+                            {/* Circle Graphs Row: Weekly Progress + Active Lesson Origins */}
                             <div className="w-full">
-                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 sm:gap-3 w-full">
+                              <div className={`grid grid-cols-2 ${hasAssignedTeacher ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3.5 sm:gap-3 w-full`}>
                                 {originCharts.map(({ id, label, Icon, pct, subtext, tooltip, prompt }) => {
                                   const clampedPct = Math.max(0, Math.min(100, pct));
                                   const strokeDashoffset = circumference - (clampedPct / 100) * circumference;

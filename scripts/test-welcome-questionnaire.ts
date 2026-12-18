@@ -50,6 +50,7 @@ import {
   getQuestionnaireStepOrder,
   isMinorAge,
   isTrackAllowedForAge,
+  markParentalAdultPresent,
   matchOptionFromText,
   parseAgeFromText,
   parseWeeklyHoursValue,
@@ -58,7 +59,25 @@ import {
   sanitizePersonalInterests,
   shouldAutoAssignStudentForAge,
   shouldStartWelcomeQuestionnaire,
+  submitParentalAuthorizationForm,
 } from '../src/domain/WelcomeQuestionnaire.ts';
+
+function completeMinorParentalAuth(state: ReturnType<typeof createInitialQuestionnaireState>) {
+  const present = markParentalAdultPresent(state);
+  const submitted = submitParentalAuthorizationForm(present, {
+    guardianFullName: 'María Morales',
+    guardianRelationship: 'Madre',
+    guardianPhone: '+52 55 1234 5678',
+    guardianEmail: 'maria.morales@example.com',
+    completedPersonallyByAdult: true,
+    reviewedPrivacyPolicy: true,
+    reviewedTermsOfService: true,
+    reviewedFreePlanBenefits: true,
+    explicitConsentGiven: true,
+  });
+  assert.equal(submitted.valid, true, `Parental auth helper failed: ${submitted.error || ''}`);
+  return submitted.nextState;
+}
 import { compileSystemPrompt } from '../src/constitution/compileSystemPrompt.ts';
 import { COMMERCIAL_TOOL_NAMES, resolveAllowedToolNames } from '../src/constitution/toolPermissions.ts';
 import { translations } from '../src/components/Translations.ts';
@@ -87,7 +106,7 @@ test('2. Exact opening CHARLA prompt & typed-name enforcement', () => {
   const step1Prompt = buildQuestionnaireStepPrompt('name', initial.answers, 'ES');
   assert.equal(
     step1Prompt,
-    'Yo soy USA Voyager, tu pasaporte al inglés americano. Para comenzar, por favor, introduce tu nombre completo en las casillas de abajo. Luego, pulsa el botón “Confirmar nombre” y podremos continuar nuestra conversación.'
+    'Yo soy USA Voyager, tu pasaporte al inglés americano. Para comenzar, por favor, escribe tu nombre completo en las casillas de abajo. Luego, pulsa el botón que confirma tu nombre y así podremos continuar nuestra conversación.'
   );
 
   // Voice tool cannot bypass typed name
@@ -205,6 +224,8 @@ test('4. All 4 age-gated tracks (Student, Professional, Traveler, Teacher) & NO 
   let s = createInitialQuestionnaireState(null, true);
   s = commitApprovedStepAnswer(s, 'name', { firstName: 'Mateo', lastName: 'Cruz' });
   s = commitApprovedStepAnswer(s, 'age', 16);
+  assert.equal(s.step, 'parental_authorization');
+  s = completeMinorParentalAuth(s);
   assert.equal(s.step, 'country_of_residence');
   s = commitApprovedStepAnswer(s, 'country_of_residence', 'México');
   assert.equal(s.step, 'track');
@@ -435,7 +456,7 @@ test('6. Explicit approval AND explicit rejection (proposal-level & final review
   // Live context reflects review state cleanly
   const reviewLiveSummary = buildQuestionnaireLiveContextSummary(rejected, 'ES');
   assert.ok(
-    reviewLiveSummary.includes('Final Stage (Review)') && reviewLiveSummary.includes('Guardar mis datos')
+    reviewLiveSummary.includes('Final Stage (Review)') && reviewLiveSummary.includes('Guarda mis datos')
   );
 
   // User edits age and then explicitly approves via tool/button -> produces persisted payload
@@ -469,6 +490,8 @@ test('7. Profile persistence, returning users, and session refresh (before vs af
   let flow = createInitialQuestionnaireState(freshProfile, true);
   flow = commitApprovedStepAnswer(flow, 'name', { firstName: 'María', lastName: 'Silva' });
   flow = commitApprovedStepAnswer(flow, 'age', 17);
+  flow = completeMinorParentalAuth(flow);
+  flow = commitApprovedStepAnswer(flow, 'country_of_residence', 'México');
   flow = commitApprovedStepAnswer(flow, 'track', 'ESTUDIO');
   flow = commitApprovedStepAnswer(flow, 'student_school_level', 'COLLEGE_UNIVERSITY');
   flow = commitApprovedStepAnswer(flow, 'student_goal', 'ACADEMIC_SUCCESS');
@@ -527,6 +550,7 @@ test('8. Demo Onboarding mode & intent-aware unauthenticated homepage policy', (
     'Active questionnaire context must carry confirmed answers forward so Voyager never restarts'
   );
   d = commitApprovedStepAnswer(d, 'age', 15);
+  d = completeMinorParentalAuth(d);
   d = commitApprovedStepAnswer(d, 'country_of_residence', 'México');
   d = commitApprovedStepAnswer(d, 'track', 'ESTUDIO');
   const branchCtx = buildQuestionnaireLiveContextSummary(d, 'ES');
@@ -608,11 +632,13 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.equal(stated.shouldConfirmDraft, false);
     assert.equal(stated.nextState.studentProvidedDraft?.value, childAge);
 
-    // User confirms age -> automatically assigns ESTUDIO, advances to Stage 3 country_of_residence, then skips track directly to student_school_level
+    // User confirms age -> automatically assigns ESTUDIO, enters mandatory parental_authorization before country_of_residence, then skips track directly to student_school_level
     s = commitApprovedStepAnswer(stated.nextState, 'age', childAge);
     assert.equal(s.answers.age, childAge);
     assert.equal(s.answers.track, 'ESTUDIO', `Age ${childAge} must auto-assign ESTUDIO`);
-    assert.equal(s.step, 'country_of_residence', `Age ${childAge} must ask country_of_residence immediately after age`);
+    assert.equal(s.step, 'parental_authorization', `Age ${childAge} must require parental_authorization immediately after age`);
+    s = completeMinorParentalAuth(s);
+    assert.equal(s.step, 'country_of_residence', `Age ${childAge} must ask country_of_residence immediately after parental_authorization`);
     s = commitApprovedStepAnswer(s, 'country_of_residence', 'México');
     assert.equal(
       s.step,
@@ -630,11 +656,12 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.ok(!liveCtx.includes('COLLEGE_UNIVERSITY'), `Age ${childAge} live context must omit COLLEGE_UNIVERSITY`);
     assert.ok(!liveCtx.includes('CURRENT ACTIVE STEP = track'));
 
-    // Synchronized step counter (no 'track' in step order -> 11 steps, currently 4/11)
+    // Synchronized step counter (includes parental_authorization, omits 'track' -> 12 steps, currently 5/12)
     const stepOrder = getQuestionnaireStepOrder(s.answers.track, s.answers.age);
     assert.equal(stepOrder.includes('track'), false, `Age ${childAge} stepOrder must omit track`);
-    assert.equal(stepOrder.length, 11);
-    assert.equal(stepOrder.indexOf(s.step) + 1, 4, `Age ${childAge} student_school_level must be step 4/11`);
+    assert.equal(stepOrder.includes('parental_authorization'), true, `Age ${childAge} stepOrder must include parental_authorization`);
+    assert.equal(stepOrder.length, 12);
+    assert.equal(stepOrder.indexOf(s.step) + 1, 5, `Age ${childAge} student_school_level must be step 5/12`);
 
     // Application logic must block voice, text, and direct commit attempts to switch track to Teacher/Professional/Traveler
     for (const forbidden of ['DOCENTES', 'PROFESSIONAL', 'VIAJANTE'] as const) {
@@ -672,7 +699,7 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
       referralAuthorizationGranted: false,
     });
     assert.equal(s.step, 'review_approval');
-    assert.equal(stepOrder.indexOf(s.step) + 1, 11);
+    assert.equal(stepOrder.indexOf(s.step) + 1, 12);
 
     const payload = buildQuestionnaireProfilePayload(s.answers, null, 'ES');
     assert.equal(payload.age, childAge);
@@ -713,6 +740,8 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     let s = createInitialQuestionnaireState(null, true);
     s = commitApprovedStepAnswer(s, 'name', { firstName: 'Sofía', lastName: 'Luna' });
     s = commitApprovedStepAnswer(s, 'age', teenAge);
+    assert.equal(s.step, 'parental_authorization');
+    s = completeMinorParentalAuth(s);
     assert.equal(s.step, 'country_of_residence');
     s = commitApprovedStepAnswer(s, 'country_of_residence', 'Colombia');
     assert.equal(s.step, 'track', `Age ${teenAge} must show track step after country`);
@@ -727,10 +756,10 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.ok(trackPromptEN.includes('Student') && trackPromptEN.includes('Traveler'));
     assert.ok(!trackPromptEN.includes('Teacher') && !trackPromptEN.includes('Professional'));
 
-    // Synchronized step counter before choosing track: includes 'track' at position 4
+    // Synchronized step counter before choosing track: includes parental_authorization & 'track' at position 5
     const preTrackOrder = getQuestionnaireStepOrder(s.answers.track, s.answers.age);
     assert.equal(preTrackOrder.includes('track'), true);
-    assert.equal(preTrackOrder.indexOf('track') + 1, 4);
+    assert.equal(preTrackOrder.indexOf('track') + 1, 5);
 
     // Reject DOCENTES & PROFESSIONAL across voice answers, text matching, and direct commits
     for (const forbidden of ['DOCENTES', 'PROFESSIONAL'] as const) {
@@ -747,12 +776,12 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.equal(matchOptionFromText('track', 'Soy estudiante', teenAge)?.id, 'ESTUDIO');
     assert.equal(matchOptionFromText('track', 'Viajero', teenAge)?.id, 'VIAJANTE');
 
-    // Path A: Traveler (VIAJANTE) completes cleanly with synchronized 11-step order
+    // Path A: Traveler (VIAJANTE) completes cleanly with synchronized 12-step order (includes parental_authorization)
     let tFlow = commitApprovedStepAnswer(s, 'track', 'VIAJANTE');
     assert.equal(tFlow.step, 'traveler_goal');
     const travelerOrder = getQuestionnaireStepOrder('VIAJANTE', teenAge);
-    assert.equal(travelerOrder.length, 11);
-    assert.equal(travelerOrder.indexOf('traveler_goal') + 1, 5);
+    assert.equal(travelerOrder.length, 12);
+    assert.equal(travelerOrder.indexOf('traveler_goal') + 1, 6);
     tFlow = commitApprovedStepAnswer(tFlow, 'traveler_goal', 'CULTURA');
     assert.equal(tFlow.step, 'personal_interests');
     assert.ok(getPersonalInterestPresetsForTrack('VIAJANTE').length >= 4);
@@ -779,7 +808,7 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
       referralAuthorizationGranted: false,
     });
     assert.equal(tFlow.step, 'review_approval');
-    assert.equal(travelerOrder.indexOf(tFlow.step) + 1, 11);
+    assert.equal(travelerOrder.indexOf(tFlow.step) + 1, 12);
 
     const tPayload = buildQuestionnaireProfilePayload(tFlow.answers, null, 'ES');
     assert.equal(tPayload.age, teenAge);
@@ -788,13 +817,13 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
     assert.equal((tPayload.onboardingResponses as any)?.minorProtectionActive, true);
     assert.equal((tPayload.onboardingResponses as any)?.parentalConsentRequired, true);
 
-    // Path B: Student (ESTUDIO) lands on exact «¿En qué nivel estás?» with 12-step order
+    // Path B: Student (ESTUDIO) lands on exact «¿En qué nivel estás?» with 13-step order (includes parental_authorization)
     const sFlow = commitApprovedStepAnswer(s, 'track', 'ESTUDIO');
     assert.equal(sFlow.step, 'student_school_level');
     assert.ok(buildQuestionnaireStepPrompt(sFlow.step, sFlow.answers, 'ES').startsWith('¿En qué nivel estás?'));
     const studentTeenOrder = getQuestionnaireStepOrder('ESTUDIO', teenAge);
-    assert.equal(studentTeenOrder.length, 12);
-    assert.equal(studentTeenOrder.indexOf('student_school_level') + 1, 5);
+    assert.equal(studentTeenOrder.length, 13);
+    assert.equal(studentTeenOrder.indexOf('student_school_level') + 1, 6);
 
     // Parental consent & TEEN policy safeguards remain active
     const policy = compileSystemPrompt({
@@ -856,19 +885,23 @@ test('9. Mandatory Age-Based Onboarding Enforcement across ages 10, 12, 13, 17, 
   assert.equal(isMinorAge(18), false);
 
   // === Editing age downward dynamically enforces rules and clears disallowed tracks ===
-  // 18 (DOCENTES) -> edited to 12: auto-assigns ESTUDIO, country already confirmed -> skips track directly to student_school_level
+  // 18 (DOCENTES) -> edited to 12: auto-assigns ESTUDIO, requires parental_authorization first!
   const downgradedTo12 = commitApprovedStepAnswer(adultTeacher, 'age', 12);
   assert.equal(downgradedTo12.answers.age, 12);
   assert.equal(downgradedTo12.answers.track, 'ESTUDIO');
-  assert.equal(downgradedTo12.step, 'student_school_level');
+  assert.equal(downgradedTo12.step, 'parental_authorization');
+  const downgradedTo12AfterAuth = completeMinorParentalAuth(downgradedTo12);
+  assert.equal(downgradedTo12AfterAuth.step, 'student_school_level');
 
-  // 18 (DOCENTES) -> edited to 17: clears disallowed DOCENTES and returns to track with only Student & Traveler
+  // 18 (DOCENTES) -> edited to 17: clears disallowed DOCENTES, requires parental_authorization, then returns to track with only Student & Traveler
   const downgradedTo17 = commitApprovedStepAnswer(adultTeacher, 'age', 17);
   assert.equal(downgradedTo17.answers.age, 17);
   assert.equal(downgradedTo17.answers.track, null);
-  assert.equal(downgradedTo17.step, 'track');
+  assert.equal(downgradedTo17.step, 'parental_authorization');
+  const downgradedTo17AfterAuth = completeMinorParentalAuth(downgradedTo17);
+  assert.equal(downgradedTo17AfterAuth.step, 'track');
   assert.deepEqual(
-    getOptionsForStep('track', downgradedTo17.answers.age).map((o) => o.id),
+    getOptionsForStep('track', downgradedTo17AfterAuth.answers.age).map((o) => o.id),
     ['ESTUDIO', 'VIAJANTE']
   );
 });
@@ -894,16 +927,17 @@ test('10. Rendered WelcomeQuestionnaireCard UI matches mandatory rules for ages 
       })
     );
 
-  // Ages 10 & 12: Card renders Nivel Escolar (4/11) after Country with ONLY Primaria & Secundaria (NO Universidad), NEVER Perfil/Docente/Profesional/Viajero
+  // Ages 10 & 12: Card renders Nivel Escolar (5/12) after Parental Auth & Country with ONLY Primaria & Secundaria (NO Universidad), NEVER Perfil/Docente/Profesional/Viajero
   for (const age of [10, 12]) {
     let st = createInitialQuestionnaireState(null, true);
     st = commitApprovedStepAnswer(st, 'name', { firstName: 'Leo', lastName: 'Ruiz' });
     st = commitApprovedStepAnswer(st, 'age', age);
+    st = completeMinorParentalAuth(st);
     st = commitApprovedStepAnswer(st, 'country_of_residence', 'México');
     const html = renderCard(st);
     assert.ok(html.includes('onboarding-folder-tab-student_school_level'), `Age ${age} UI tab must be student_school_level`);
     assert.ok(html.includes('Nivel Escolar'), `Age ${age} UI tab title must be Nivel Escolar`);
-    assert.ok(html.includes('>4/11<'), `Age ${age} UI step counter must be 4/11`);
+    assert.ok(html.includes('>5/12<'), `Age ${age} UI step counter must be 5/12`);
     assert.ok(html.includes('Primaria') && html.includes('Secundaria'));
     assert.ok(!html.includes('Universidad'), `Age ${age} UI must NOT show Universidad`);
     assert.ok(!html.includes('Escuela Primaria') && !html.includes('Escuela Secundaria'));
@@ -912,11 +946,12 @@ test('10. Rendered WelcomeQuestionnaireCard UI matches mandatory rules for ages 
     assert.ok(!html.includes('Viajero'), `Age ${age} UI must NEVER show Viajero`);
   }
 
-  // Ages 13 & 17: Card renders Perfil after Country with ONLY Estudiante & Viajero
+  // Ages 13 & 17: Card renders Perfil after Parental Auth & Country with ONLY Estudiante & Viajero
   for (const age of [13, 17]) {
     let st = createInitialQuestionnaireState(null, true);
     st = commitApprovedStepAnswer(st, 'name', { firstName: 'Valeria', lastName: 'Díaz' });
     st = commitApprovedStepAnswer(st, 'age', age);
+    st = completeMinorParentalAuth(st);
     st = commitApprovedStepAnswer(st, 'country_of_residence', 'Colombia');
     const html = renderCard(st);
     assert.ok(html.includes('onboarding-folder-tab-track'), `Age ${age} UI tab must be track`);
@@ -968,6 +1003,7 @@ test('11. Mejores calificaciones label, all 7 age-adaptive interest ranges (exac
   let goalState = createInitialQuestionnaireState(null, true);
   goalState = commitApprovedStepAnswer(goalState, 'name', { firstName: 'Ana', lastName: 'Sol' });
   goalState = commitApprovedStepAnswer(goalState, 'age', 15);
+  goalState = completeMinorParentalAuth(goalState);
   goalState = commitApprovedStepAnswer(goalState, 'country_of_residence', 'México');
   goalState = commitApprovedStepAnswer(goalState, 'track', 'ESTUDIO');
   goalState = commitApprovedStepAnswer(goalState, 'student_school_level', 'HIGH_SCHOOL');
@@ -1016,12 +1052,12 @@ test('11. Mejores calificaciones label, all 7 age-adaptive interest ranges (exac
       ages: [11, 13],
       defaultTrack: 'ESTUDIO',
       expected6: [
-        'Deportes y competencias',
-        'Videojuegos y tecnología',
-        'Música y entretenimiento',
-        'Ciencia y descubrimientos',
-        'Arte y creatividad',
-        'Amigos y aventuras',
+        'Deportes',
+        'Videojuegos',
+        'Música',
+        'Ciencia',
+        'Arte',
+        'Mundo de Aventuras',
       ],
     },
     {
@@ -1108,6 +1144,9 @@ test('11. Mejores calificaciones label, all 7 age-adaptive interest ranges (exac
       let st = createInitialQuestionnaireState(null, true);
       st = commitApprovedStepAnswer(st, 'name', { firstName: 'Test', lastName: 'User' });
       st = commitApprovedStepAnswer(st, 'age', age);
+      if (age < 18) {
+        st = completeMinorParentalAuth(st);
+      }
       st = commitApprovedStepAnswer(st, 'country_of_residence', 'México');
       if (age >= 13) {
         st = commitApprovedStepAnswer(st, 'track', tc.defaultTrack);
@@ -1131,7 +1170,7 @@ test('11. Mejores calificaciones label, all 7 age-adaptive interest ranges (exac
         assert.ok(liveCtx.includes(label), `Age ${age} live context must include "${label}"`);
       }
 
-      // Render UI card with 2 selected presets and verify Passport Blue, NO black buttons, NO checkmarks inside interest buttons, inline placeholder
+      // Render UI card with 2 selected presets and verify 100% Cyan (#00FFFF) highlight, NO black buttons, NO checkmarks inside interest buttons, inline placeholder
       const stWithSelection = {
         ...st,
         answers: {
@@ -1145,7 +1184,7 @@ test('11. Mejores calificaciones label, all 7 age-adaptive interest ranges (exac
       for (const label of tc.expected6) {
         assert.ok(html.includes(label), `Age ${age} UI must display "${label}"`);
       }
-      assert.ok(html.includes('bg-[#0D1E4A]'), `Age ${age} UI must use Passport Blue (#0D1E4A) for selected & action buttons`);
+      assert.ok(html.includes('bg-[#00FFFF]'), `Age ${age} UI must use 100% Cyan (#00FFFF) for selected & action highlight buttons`);
       assert.ok(!html.includes('bg-black'), `Age ${age} UI must NEVER use black buttons`);
       assert.ok(!html.includes('border-black'), `Age ${age} UI must NEVER use black borders`);
       assert.ok(!html.includes('O agrega uno propio'), `Age ${age} UI must NOT render an external label above the custom input`);
@@ -1196,12 +1235,12 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
       })
     );
 
-  // Item 1: Passport Google circle is 5% more transparent (bg-black/45)
+  // Item 4: Passport Google circle uses the exact gold color chip (#D9A830)
   const liveAgentSource = fs.readFileSync('src/components/LiveAgent.tsx', 'utf8');
   assert.ok(
     liveAgentSource.includes('data-testid="passport-home-google-icon"') &&
-      liveAgentSource.includes('bg-black/45 hover:bg-black/55'),
-    'Passport Google ENTRADA logo circle must be bg-black/45 hover:bg-black/55'
+      liveAgentSource.includes('bg-[#D9A830] hover:bg-[#C69727]'),
+    'Passport Google ENTRADA logo circle must use the gold color chip (#D9A830)'
   );
 
   // Item 2: Name step moves labels inside input boxes (no external <label> tags) & zero black in buttons
@@ -1212,10 +1251,10 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
   assert.ok(!nameHtml.includes('<label'), 'Name step must not render external labels above inputs');
   assert.ok(!nameHtml.includes('border-black') && !nameHtml.includes('bg-black'));
 
-  // Item 3: Opening Voyager text exact wording
+  // Item 1: Opening Voyager text exact wording with "y así podremos"
   assert.equal(
     buildQuestionnaireStepPrompt('name', nameState.answers, 'ES'),
-    'Yo soy USA Voyager, tu pasaporte al inglés americano. Para comenzar, por favor, introduce tu nombre completo en las casillas de abajo. Luego, pulsa el botón “Confirmar nombre” y podremos continuar nuestra conversación.'
+    'Yo soy USA Voyager, tu pasaporte al inglés americano. Para comenzar, por favor, escribe tu nombre completo en las casillas de abajo. Luego, pulsa el botón que confirma tu nombre y así podremos continuar nuestra conversación.'
   );
 
   // Item 4: Age step moves EDAD inside box without "(ej. 28)" & removes helper paragraph
@@ -1237,14 +1276,15 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
 
   // Item 7: Step 7 Study goal exact question & range support (no days/times asked)
   let s = commitApprovedStepAnswer(ageState, 'age', 11);
+  s = completeMinorParentalAuth(s);
   s = commitApprovedStepAnswer(s, 'country_of_residence', 'México');
   s = commitApprovedStepAnswer(s, 'student_school_level', 'ELEMENTARY_SCHOOL');
   s = commitApprovedStepAnswer(s, 'student_goal', 'ACADEMIC_SUCCESS');
   s = commitApprovedStepAnswer(s, 'personal_interests', [
-    'Deportes y competencias',
-    'Videojuegos y tecnología',
-    'Música y entretenimiento',
-    'Ciencia y descubrimientos',
+    'Deportes',
+    'Videojuegos',
+    'Música',
+    'Ciencia',
   ]);
   assert.equal(s.step, 'student_weekly_time');
   assert.equal(
@@ -1354,13 +1394,14 @@ test('12. All 10 onboarding polish, copy, availability, multi-block schedule, si
   });
   assert.equal(s.step, 'review_approval');
   const reviewHtml = renderCard(s);
-  assert.ok(reviewHtml.includes('Guardar mis datos'), 'Review CTA must say "Guardar mis datos"');
+  assert.ok(reviewHtml.includes('Guarda mis datos'), 'Review CTA must say "Guarda mis datos"');
   assert.ok(!reviewHtml.includes('Aprobar y guardar en Mis Datos'), 'Old review CTA text must be replaced');
   assert.ok(!reviewHtml.includes('No guardar todavía'), '"No guardar todavía" button must be removed');
   assert.ok(!reviewHtml.includes('questionnaire-reject-save-btn'), 'Reject button element must be removed');
 
   // Verify Viajero description, "marco" instead of "escojo", and no duplicate "Perfecto" prefix on track prompts
   let teenTrackState = commitApprovedStepAnswer(ageState, 'age', 13);
+  teenTrackState = completeMinorParentalAuth(teenTrackState);
   teenTrackState = commitApprovedStepAnswer(teenTrackState, 'country_of_residence', 'México');
   assert.equal(teenTrackState.step, 'track');
   const teenTrackHtml = renderCard(teenTrackState);
@@ -1425,6 +1466,7 @@ test('14. Latest 11 edits: nivel/no-Universidad for young ages, 2-col interests,
   let young = createInitialQuestionnaireState(null, true);
   young = commitApprovedStepAnswer(young, 'name', { firstName: 'Mateo', lastName: 'Solís' });
   young = commitApprovedStepAnswer(young, 'age', 11);
+  young = completeMinorParentalAuth(young);
   young = commitApprovedStepAnswer(young, 'country_of_residence', 'México');
   assert.equal(young.step, 'student_school_level');
   assert.deepEqual(
@@ -1511,7 +1553,7 @@ test('15. Strict Personal Information Policy: zero proposals, empty unanswered f
   assert.ok(!emptyAgeHtml.includes('Voyager proposes'), 'EN proposal banner must be completely removed');
   assert.ok(!emptyAgeHtml.includes('>Aprobar<'), 'Extra Aprobar button must not exist');
   assert.ok(!emptyAgeHtml.includes('>Cambiar<'), 'Extra Cambiar button must not exist');
-  assert.ok(emptyAgeHtml.includes('Sí, esa es mi edad.'), 'Updated "Sí, esa es mi edad." button must be rendered');
+  assert.ok(emptyAgeHtml.includes('¿Es esta tu edad?'), 'Updated "¿Es esta tu edad?" button must be rendered');
 
   // 2. When student actually provides an age (e.g. 14), ONLY the existing age input populates — still zero extra approval panel
   const withStudentAge = applyStudentOnboardingAnswerToState(st, { age: 14 });
@@ -1520,8 +1562,7 @@ test('15. Strict Personal Information Policy: zero proposals, empty unanswered f
   const populatedAgeHtml = renderCard(withStudentAge.nextState);
   assert.ok(!populatedAgeHtml.includes('Voyager propone registrar'), 'Even with student-stated draft, NEVER show Voyager propone registrar banner');
   assert.ok(!populatedAgeHtml.includes('>Aprobar<'), 'Even with student-stated draft, NEVER show extra Aprobar panel');
-  assert.ok(populatedAgeHtml.includes('¿Es esta tu edad?'), 'Age validation prompt must appear');
-  assert.ok(populatedAgeHtml.includes('Sí, esa es mi edad.'), 'Updated "Sí, esa es mi edad." button must be used');
+  assert.ok(populatedAgeHtml.includes('¿Es esta tu edad?'), 'Updated "¿Es esta tu edad?" button must be used');
 
   // 3. Cross-step isolation: while on Step 2 (age), unrelated personal fields (track, weeklyHours) are strictly ignored
   const crossStepAttempt = applyStudentOnboardingAnswerToState(st, {
