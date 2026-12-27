@@ -1425,6 +1425,21 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
         } catch {
           // ignore
         }
+        return;
+      }
+      if (section === 'analysis_global' || section === 'analysis_details' || section === 'analysis_suggestions') {
+        const nextTab =
+          section === 'analysis_details'
+            ? 'analysis'
+            : section === 'analysis_suggestions'
+              ? 'suggestions'
+              : 'global';
+        setActiveAnalysisTab(nextTab);
+        try {
+          sessionStorage.removeItem('voyager_pending_analysis_tab');
+        } catch {
+          // ignore
+        }
       }
     };
     window.addEventListener(VOYAGER_ASSISTANT_NAVIGATE_EVENT, handleVoiceNavigate);
@@ -1433,7 +1448,18 @@ export const RoadmapPanel: React.FC<RoadmapPanelProps> = ({
 
   const [timeClassOriginFilter, setTimeClassOriginFilter] = useState<'all' | 'teacher' | 'voyager' | 'student'>('all');
   const [activePaymentsTab, setActivePaymentsTab] = useState<'packages' | 'customClasses' | 'bills' | 'creditCards'>('packages');
-  const [activeAnalysisTab, setActiveAnalysisTab] = useState<'global' | 'analysis' | 'suggestions'>('global');
+  const [activeAnalysisTab, setActiveAnalysisTab] = useState<'global' | 'analysis' | 'suggestions'>(() => {
+    try {
+      const pending = sessionStorage.getItem('voyager_pending_analysis_tab');
+      if (pending === 'global' || pending === 'analysis' || pending === 'suggestions') {
+        sessionStorage.removeItem('voyager_pending_analysis_tab');
+        return pending;
+      }
+    } catch {
+      // ignore
+    }
+    return 'global';
+  });
   const [isCalendarFullPage, setIsCalendarFullPage] = useState<boolean>(false);
   const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState<boolean>(false);
   const [deleteAccountInput, setDeleteAccountInput] = useState<string>('');

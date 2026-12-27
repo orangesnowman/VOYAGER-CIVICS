@@ -3492,7 +3492,7 @@ MANDATORIO: Habla en voz alta con tu voz oficial de Voyager únicamente.`;
       handleGoogleLogin();
       return;
     }
-    if (activePassportRole === 'admin' && isCurrentUserAdmin) {
+    if ((activePassportRole === 'admin' || activePassportRole === 'owner') && isCurrentUserAdmin) {
       setAdminViewMode('admin');
       setRightPanelTab('admin');
     } else if (activePassportRole === 'teacher') {
@@ -5163,7 +5163,7 @@ MANDATOS OBLIGATORIOS PARA TU RESPUESTA DE VOZ EN ESPAÑOL:
         ? buildSafeFirstGreeting({
             identity: verifiedIdentity,
             selectedLang,
-            role: activePassportRole,
+            role: activePassportRole === 'owner' ? 'admin' : activePassportRole,
             isReturningUser: returningUser,
           })
         : welcomeQuestionnaireRef.current.active
@@ -7894,17 +7894,105 @@ ${greetingPrompt}`;
         return;
       }
 
-      if (section === 'payments') {
+      if (section === 'payments' || section === 'membership_agreements') {
+        try {
+          sessionStorage.setItem(
+            'voyager_pending_membership_tab',
+            section === 'membership_agreements' ? 'agreements' : 'membership'
+          );
+        } catch {
+          // ignore
+        }
         setRightPanelTab('membership');
         if (typeof window !== 'undefined') {
           window.location.hash = '#/membership';
+          window.dispatchEvent(
+            new CustomEvent('voyager:open-membership-tab', {
+              detail: { tab: section === 'membership_agreements' ? 'agreements' : 'membership' },
+            })
+          );
         }
         return;
       }
 
+      // Role-scoped Teacher destinations: ONLY navigate when caller is already in Teacher role (never escalates privileges)
+      if (section.startsWith('teacher_')) {
+        if (activePassportRole === 'teacher') {
+          setRightPanelTab('teachers');
+          if (typeof window !== 'undefined') {
+            window.location.hash = '#/teachers';
+          }
+        }
+        return;
+      }
+
+      // Role-scoped Institutional Admin / Global Owner destinations: strictly bounded to active authorized role
+      if (section.startsWith('admin_')) {
+        if (activePassportRole === 'admin' || activePassportRole === 'owner') {
+          setAdminViewMode('admin');
+          setRightPanelTab('admin');
+          if (typeof window !== 'undefined') {
+            window.location.hash = '#/admin';
+          }
+        }
+        return;
+      }
+      if (section.startsWith('owner_')) {
+        if (activePassportRole === 'owner') {
+          setAdminViewMode('admin');
+          setRightPanelTab('admin');
+          if (typeof window !== 'undefined') {
+            window.location.hash = '#/admin';
+          }
+        }
+        return;
+      }
+
+      if (section === 'analysis_global' || section === 'analysis_details' || section === 'analysis_suggestions') {
+        const mappedAnalysisTab =
+          section === 'analysis_details'
+            ? 'analysis'
+            : section === 'analysis_suggestions'
+              ? 'suggestions'
+              : 'global';
+        try {
+          sessionStorage.setItem('voyager_pending_analysis_tab', mappedAnalysisTab);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (
+        section === 'lessons_suggestions' ||
+        section === 'lessons_assigned' ||
+        section === 'lessons_in_progress' ||
+        section === 'lessons_completed'
+      ) {
+        const mappedLessonsTab =
+          section === 'lessons_suggestions'
+            ? 'suggestions'
+            : section === 'lessons_assigned'
+              ? 'assigned'
+              : section === 'lessons_in_progress'
+                ? 'to_complete'
+                : 'completed';
+        try {
+          sessionStorage.setItem('voyager_pending_lessons_tab', mappedLessonsTab);
+        } catch {
+          // ignore
+        }
+      }
+
       const sectionDomIdMap: Partial<Record<VoiceAssistantSection, string>> = {
         analysis: 'voyager-analysis-progress-section',
+        analysis_global: 'voyager-analysis-progress-section',
+        analysis_details: 'voyager-analysis-progress-section',
+        analysis_suggestions: 'voyager-analysis-progress-section',
         lessons: 'voyager-lessons-section',
+        lessons_suggestions: 'voyager-lessons-section',
+        lessons_assigned: 'voyager-lessons-section',
+        lessons_in_progress: 'voyager-lessons-section',
+        lessons_completed: 'voyager-lessons-section',
         messaging: 'voyager-messaging-section',
         calendar: 'voyager-activity-calendar-section',
       };
@@ -7931,7 +8019,7 @@ ${greetingPrompt}`;
       window.removeEventListener(VOYAGER_ASSISTANT_NAVIGATE_EVENT, handleVoiceNavigate);
       window.removeEventListener(VOYAGER_ASSISTANT_START_LESSON_EVENT, handleVoiceStartLesson);
     };
-  }, [scrollToProfileSection, handleStartLessonInChat]);
+  }, [scrollToProfileSection, handleStartLessonInChat, activePassportRole]);
 
   // Keep document root data-passport-role in sync so the Passport cover & index-card tints
   // exclusively reflect organizational role (Student=Blue, Teacher=Burgundy, Administrator=Forest Green),
@@ -7963,7 +8051,7 @@ ${greetingPrompt}`;
     // Pre-mark lastVisitedTabRef so the tab arrival effect does not speak a duplicate generic greeting
     lastVisitedTabRef.current = roleExp.defaultTab;
 
-    if (activePassportRole === 'admin') {
+    if (activePassportRole === 'admin' || activePassportRole === 'owner') {
       setAdminViewMode('admin');
       setRightPanelTab('admin');
     } else if (activePassportRole === 'teacher') {
@@ -8284,6 +8372,14 @@ ${greetingPrompt}`;
           >
             {selectedLang === 'EN' ? 'YOUR PASSPORT TO AMERICAN ENGLISH' : 'TU PASAPORTE AL INGLÉS AMERICANO'}
           </span>
+          {activePassportRole === 'owner' && (
+            <span
+              data-testid="passport-owner-caption"
+              className="mt-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#E8B931] block"
+            >
+              {selectedLang === 'EN' ? 'GLOBAL OWNER · EXCLUSIVE VIEW' : 'PROPIETARIO GLOBAL · VISTA EXCLUSIVA'}
+            </span>
+          )}
         </div>
       ) : (
         /* UNIFIED GOLD US PASSPORT HEADER (MI PERFIL & ALL OTHER TABS) */
@@ -8377,20 +8473,24 @@ ${greetingPrompt}`;
           title={
             !isLoggedIn
               ? (selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google')
-              : activePassportRole === 'admin'
-                ? (selectedLang === 'EN' ? 'Open Admin Panel' : 'Abrir Panel de Administración')
-                : activePassportRole === 'teacher'
-                  ? (selectedLang === 'EN' ? 'Open Teacher Portal' : 'Abrir Portal Docente')
-                  : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')
+              : activePassportRole === 'owner'
+                ? (selectedLang === 'EN' ? 'Open Global Owner Panel' : 'Abrir Panel Propietario Global')
+                : activePassportRole === 'admin'
+                  ? (selectedLang === 'EN' ? 'Open Institutional Admin' : 'Abrir Administración Institucional')
+                  : activePassportRole === 'teacher'
+                    ? (selectedLang === 'EN' ? 'Open Teacher Portal' : 'Abrir Portal Docente')
+                    : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')
           }
           aria-label={
             !isLoggedIn
               ? (selectedLang === 'EN' ? 'Sign in with Google' : 'Iniciar sesión con Google')
-              : activePassportRole === 'admin'
-                ? (selectedLang === 'EN' ? 'Open Admin Panel' : 'Abrir Panel de Administración')
-                : activePassportRole === 'teacher'
-                  ? (selectedLang === 'EN' ? 'Open Teacher Portal' : 'Abrir Portal Docente')
-                  : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')
+              : activePassportRole === 'owner'
+                ? (selectedLang === 'EN' ? 'Open Global Owner Panel' : 'Abrir Panel Propietario Global')
+                : activePassportRole === 'admin'
+                  ? (selectedLang === 'EN' ? 'Open Institutional Admin' : 'Abrir Administración Institucional')
+                  : activePassportRole === 'teacher'
+                    ? (selectedLang === 'EN' ? 'Open Teacher Portal' : 'Abrir Portal Docente')
+                    : (selectedLang === 'EN' ? 'Open My Profile' : 'Abrir Mi Perfil')
           }
         >
           {!isLoggedIn ? (
@@ -10061,7 +10161,7 @@ ${greetingPrompt}`;
                   </div>
                 )}
 
-                {/* MIDDLE: Demo CHARLA Conversation Transcript — pure white fade (to-white/0 avoids gray midpoint) */}
+                {/* MIDDLE: Demo CHARLA Conversation Transcript */}
                 <div
                   className={`relative w-full flex flex-col overflow-hidden ${
                     hasConversationStarted
@@ -10071,11 +10171,6 @@ ${greetingPrompt}`;
                       : 'max-h-[30%] shrink-0'
                   }`}
                 >
-                  <div
-                    aria-hidden="true"
-                    data-testid="home-demo-top-fade"
-                    className="pointer-events-none absolute top-0 left-0 right-0 h-6 sm:h-7 z-20 bg-gradient-to-b from-white via-white/70 to-white/0"
-                  />
                   <div
                     data-testid="home-demo-charla"
                     className="w-full flex-1 min-h-0 overflow-y-auto px-1 sm:px-2 pt-3 sm:pt-4 pb-3 flex flex-col gap-2.5 text-left"
@@ -11434,6 +11529,7 @@ ${greetingPrompt}`;
   </div>
   ) : !welcomeQuestionnaire.isDemoMode &&
     activePassportRole !== 'admin' &&
+    activePassportRole !== 'owner' &&
     isMinorAccountPendingParentalVerification(verifiedProfileDoc) &&
     (rightPanelTab === 'lessons' ||
       rightPanelTab === 'membership' ||

@@ -36,8 +36,8 @@ export const AdminRoleSwitcherBar: React.FC<AdminRoleSwitcherBarProps> = ({
   const isEn = selectedLang === 'EN';
   const activePassportRole = resolvePassportRole(simulatedRole);
 
-  // Exclusively the 3 organizational roles (no separate Super Administrator passport or dashboard)
-  const roleOptions: PassportRole[] = ['student', 'teacher', 'admin'];
+  // Exclusively for verified Super Administrator: 3 organizational roles + separate Global Owner view
+  const roleOptions: PassportRole[] = ['student', 'teacher', 'admin', 'owner'];
 
   const handleSelectRole = (nextRole: PassportRole) => {
     const switched = setSimulatedRole(nextRole);
@@ -65,7 +65,7 @@ export const AdminRoleSwitcherBar: React.FC<AdminRoleSwitcherBarProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-4 sm:gap-5" role="tablist" aria-label={isEn ? 'Role selector' : 'Selector de rol'}>
+        <div className="flex flex-wrap items-center gap-4 sm:gap-5" role="tablist" aria-label={isEn ? 'Role selector' : 'Selector de rol'}>
           {roleOptions.map((roleId) => {
             const meta = SIMULATED_ROLES[roleId];
             const isActive = activePassportRole === roleId;
@@ -88,7 +88,9 @@ export const AdminRoleSwitcherBar: React.FC<AdminRoleSwitcherBarProps> = ({
               >
                 <span
                   aria-hidden="true"
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                    roleId === 'owner' ? 'ring-1 ring-[#E8B931] ring-offset-1' : ''
+                  }`}
                   style={{ backgroundColor: swatchHex }}
                 />
                 <span>{isEn ? meta.labelEn : meta.labelEs}</span>

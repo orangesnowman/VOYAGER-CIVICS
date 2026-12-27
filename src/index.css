@@ -31,6 +31,7 @@
   --passport-surface: #0B1940;
   --passport-menu-bg: rgba(8, 21, 46, 0.95);
   --passport-glow: rgba(24, 52, 120, 0.20);
+  --role-accent: #0D1E4A;
   /* STUDENT Index Card Tints (Approved Blue Hue 223°) */
   --index-card-bg: #D4DAE6;
   --index-card-tab-hover: #DFE4EC;
@@ -44,6 +45,7 @@
   --passport-surface: #230910;
   --passport-menu-bg: rgba(30, 8, 14, 0.96);
   --passport-glow: rgba(74, 22, 35, 0.20);
+  --role-accent: #2C0C14;
   /* TEACHER Index Card Tints (Approved Burgundy Hue 345°) */
   --index-card-bg: #E3D6D9;
   --index-card-tab-hover: #EBE1E4;
@@ -51,16 +53,31 @@
 }
 
 [data-passport-role="admin"] {
-  /* ADMINISTRATOR — Existing Approved Forest Green */
+  /* INSTITUTIONAL ADMINISTRATOR — Existing Approved Forest Green */
   --passport-bg: #03291B;
   --passport-border: #011A11;
   --passport-surface: #022015;
   --passport-menu-bg: rgba(2, 30, 19, 0.96);
   --passport-glow: rgba(8, 62, 41, 0.12);
+  --role-accent: #03291B;
   /* ADMINISTRATOR Index Card Tints (Approved Forest Green Hue 158°) */
   --index-card-bg: #D5E3DD;
   --index-card-tab-hover: #E0EAE6;
   --index-card-tab-inactive: #EBF2EF;
+}
+
+[data-passport-role="owner"] {
+  /* GLOBAL OWNER — Separate Exclusive Dark Navy View (distinct from Student) */
+  --passport-bg: #0D1E4A;
+  --passport-border: #091538;
+  --passport-surface: #0B1940;
+  --passport-menu-bg: rgba(8, 21, 46, 0.96);
+  --passport-glow: rgba(24, 52, 120, 0.28);
+  --role-accent: #0D1E4A;
+  /* GLOBAL OWNER Index Card Tints */
+  --index-card-bg: #D4DAE6;
+  --index-card-tab-hover: #DFE4EC;
+  --index-card-tab-inactive: #EAEEF4;
 }
 
 @theme {

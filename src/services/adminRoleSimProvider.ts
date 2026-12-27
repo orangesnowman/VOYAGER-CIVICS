@@ -6,8 +6,8 @@ import {
   type ServerAuthContext,
 } from './firebaseAuth';
 
-export type SimulatedRole = 'admin' | 'institutional_admin' | 'student' | 'teacher';
-export type PassportRole = 'student' | 'teacher' | 'admin';
+export type SimulatedRole = 'admin' | 'institutional_admin' | 'student' | 'teacher' | 'owner';
+export type PassportRole = 'student' | 'teacher' | 'admin' | 'owner';
 
 const LEGACY_STORAGE_KEY = 'voyager_admin_simulated_role';
 const SESSION_STORAGE_KEY = 'voyager_active_role_context_v2';
@@ -20,6 +20,7 @@ export const APPROVED_PASSPORT_ROLE_HEX: Record<PassportRole, string> = {
   student: '#0D1E4A',
   teacher: '#2C0C14',
   admin: '#03291B',
+  owner: '#0D1E4A',
 };
 
 export interface SimulatedRoleMeta {
@@ -66,26 +67,39 @@ export const SIMULATED_ROLES: Record<SimulatedRole, SimulatedRoleMeta> = {
   admin: {
     id: 'admin',
     passportRole: 'admin',
-    labelEn: 'Administrator',
-    labelEs: 'Administrador',
+    labelEn: 'Institutional Admin',
+    labelEs: 'Admin. Institucional',
     icon: '🛡️',
-    descriptionEn: 'Administrator experience (platform metrics, operations, and management)',
-    descriptionEs: 'Experiencia de Administrador (métricas de plataforma, operaciones y gestión)',
-    badgeEn: 'ADMINISTRATOR',
-    badgeEs: 'ADMINISTRADOR',
+    descriptionEn: 'Institutional Administrator experience (single-institution scope)',
+    descriptionEs: 'Experiencia de Administrador Institucional (ámbito de una sola institución)',
+    badgeEn: 'INSTITUTIONAL ADMIN',
+    badgeEs: 'ADMIN. INSTITUCIONAL',
     defaultTab: 'admin',
     defaultHash: '#/admin',
   },
   institutional_admin: {
     id: 'institutional_admin',
     passportRole: 'admin',
-    labelEn: 'Administrator',
-    labelEs: 'Administrador',
+    labelEn: 'Institutional Admin',
+    labelEs: 'Admin. Institucional',
     icon: '🏛️',
     descriptionEn: 'Institutional Administrator experience (single-institution scope)',
-    descriptionEs: 'Experiencia de Administrador Institucional (ámbito de institución única)',
-    badgeEn: 'ADMINISTRATOR',
-    badgeEs: 'ADMINISTRADOR',
+    descriptionEs: 'Experiencia de Administrador Institucional (ámbito de una sola institución)',
+    badgeEn: 'INSTITUTIONAL ADMIN',
+    badgeEs: 'ADMIN. INSTITUCIONAL',
+    defaultTab: 'admin',
+    defaultHash: '#/admin',
+  },
+  owner: {
+    id: 'owner',
+    passportRole: 'owner',
+    labelEn: 'Global Owner',
+    labelEs: 'Propietario Global',
+    icon: '🧭',
+    descriptionEn: 'Exclusive Global Owner experience (separate consolidated global view)',
+    descriptionEs: 'Experiencia exclusiva del Propietario Global (vista global consolidada separada)',
+    badgeEn: 'GLOBAL OWNER',
+    badgeEs: 'PROPIETARIO GLOBAL',
     defaultTab: 'admin',
     defaultHash: '#/admin',
   },
@@ -102,21 +116,24 @@ export interface RoleExperienceSpec {
 }
 
 /**
- * Resolves any active role or server role string to one of the 3 approved
- * organizational passport roles: Student (Blue), Teacher (Burgundy), Administrator (Forest Green).
+ * Resolves any active role or server role string to one of the 4 approved
+ * passport contexts: Student (Blue), Teacher (Burgundy), Institutional Admin (Forest Green),
+ * or separate Global Owner (Dark Navy — strictly server-verified SUPER_ADMIN only).
  * Completely independent of membership tiers (Tourist, Resident, Citizen).
- * Note: Super Administrator defaults to 'student' unless explicitly switched.
  */
 export function resolvePassportRole(role?: SimulatedRole | string | null): PassportRole {
   const normalized = String(role || '').trim().toLowerCase();
   if (normalized === 'teacher') return 'teacher';
   if (normalized === 'admin' || normalized === 'institutional_admin') return 'admin';
+  if (normalized === 'owner' || normalized === 'super_admin') {
+    return isVerifiedSuperAdminSession() ? 'owner' : 'student';
+  }
   return 'student';
 }
 
 export function resolveOrganizationalRoleFromServerAuth(ctx: ServerAuthContext | null): PassportRole {
   if (!ctx?.authenticated) return 'student';
-  // Owner / Super Administrator defaults to Student experience (no separate Super Admin passport)
+  // Owner / Super Administrator defaults to Student experience until explicitly switching context
   if (ctx.isSuperAdmin || ctx.role === 'SUPER_ADMIN') return 'student';
   if (ctx.role === 'TEACHER' || ctx.isTeacher) return 'teacher';
   if (ctx.role === 'INSTITUTIONAL_ADMIN' || ctx.role === 'ADMIN' || ctx.isAdmin) return 'admin';
@@ -178,6 +195,25 @@ export function resolveRoleExperience(
     };
   }
 
+  if (passportRole === 'owner') {
+    const greetingSpeech =
+      selectedLang === 'EN'
+        ? `Hello${namePrefixEn}! You are now in the Global Owner experience. Here you can review consolidated platform operations and governance separately from institutional roles.`
+        : `¡Hola${namePrefixEs}! Ahora estás en la experiencia exclusiva de Propietario Global. Aquí puedes revisar el panorama consolidado y la gobernanza de forma separada a los roles institucionales.`;
+    return {
+      passportRole: 'owner',
+      defaultTab: 'admin',
+      defaultHash: '#/admin',
+      roleLabel: selectedLang === 'EN' ? 'Global Owner' : 'Propietario Global',
+      greetingSpeech,
+      contextDomain: 'ADMIN_BI',
+      systemContextPrompt:
+        selectedLang === 'EN'
+          ? `[SYSTEM INSTRUCTION — GLOBAL OWNER EXPERIENCE ACTIVE: The verified Owner is operating in the exclusive Global Owner view. Keep your Voyager voice and persona. Speak aloud clearly: "${greetingSpeech}"]`
+          : `[INSTRUCCIÓN DE SISTEMA — EXPERIENCIA DE PROPIETARIO GLOBAL ACTIVA: El Propietario verificado opera en la vista global exclusiva. Mantén tu voz y personalidad de Voyager. Di en voz alta con claridad: "${greetingSpeech}"]`,
+    };
+  }
+
   const greetingSpeech =
     selectedLang === 'EN'
       ? `Hello${namePrefixEn}! You are now in the Student experience. Here is your profile, learning progress, lessons, and practice tools. How would you like to practice today?`
@@ -201,7 +237,7 @@ function mapSimulatedRoleToServerContext(
 ): 'SUPER_ADMIN' | 'INSTITUTIONAL_ADMIN' | 'TEACHER' | 'STUDENT' {
   if (role === 'student') return 'STUDENT';
   if (role === 'teacher') return 'TEACHER';
-  if (role === 'institutional_admin') return 'INSTITUTIONAL_ADMIN';
+  if (role === 'admin' || role === 'institutional_admin') return 'INSTITUTIONAL_ADMIN';
   return 'SUPER_ADMIN';
 }
 
@@ -229,7 +265,8 @@ class AdminRoleSimManager {
           saved === 'student' ||
           saved === 'teacher' ||
           saved === 'admin' ||
-          saved === 'institutional_admin'
+          saved === 'institutional_admin' ||
+          saved === 'owner'
         ) {
           this.role = saved;
         }

@@ -37,6 +37,7 @@ import {
   VOYAGER_COMMERCIAL_AGREEMENTS_EVENT,
   VOYAGER_MEMBERSHIP_CALCULATOR_RESET_EVENT,
 } from '../services/commercialNegotiationService';
+import { buildConsultativeSalesTrainingPrompt } from '../domain/ConsultativeSalesPlaybook';
 
 interface CustomMembershipBuilderProps {
   selectedLang: 'EN' | 'ES';
@@ -203,6 +204,7 @@ COMMERCIAL & ACADEMIC ADVISOR PLAYBOOK (INTERNAL — NEVER SOUND SCRIPTED):
 - If you hit negotiation limits (budget, schedule conflict, trust, wanting to meet the teacher, or requests beyond limits), offer a FREE 15-minute introductory conversation with a human teacher and call \`schedule_intro_consultation_or_handoff\` (Assisted Sale — never treat as lost!).
 - NATURAL RESET: Understand any natural-language expression of wanting to start over or wipe the calculator clean without requiring specific commands. Call \`reset_membership_calculator(confirmedByUser: true)\` when intent is clear. If intent is ambiguous, or if you proactively suggest starting over, ask for confirmation FIRST before resetting. Never reintroduce discarded selections or negotiations after a reset.
 - When satisfied, summarize benefits, schedules, and price and warmly invite them to review the proposal in "Agreements". Pilot demo only—never confirm or charge automatically.
+${buildConsultativeSalesTrainingPrompt('EN')}
 MANDATORY: Speak aloud in your official Voyager voice only.`
     : `[AUTO_SYSTEM: CONSULTA COMERCIAL, PLANIFICACIÓN ACADÉMICA E INTERVENCIÓN HUMANA VOYAGER]
 [NON_BILLABLE_SUPPORT_SESSION: DO_NOT_DEDUCT_PRACTICE_ALLOWANCE]
@@ -224,6 +226,7 @@ GUÍA COMERCIAL Y ACADÉMICA (INTERNA — NUNCA SUENES COMO GUION):
 - Cuando alcances tus límites de negociación (presupuesto, conflicto de horario, dudas, deseo de conocer a la profesora o solicitudes fuera de límites), ofrece una conversación gratuita de 15 minutos con una docente humana mediante \`schedule_intro_consultation_or_handoff\` (Venta asistida, nunca venta perdida).
 - REINICIO NATURAL: Comprende cualquier expresión natural del usuario para comenzar de cero o reiniciar la calculadora sin exigir comandos exactos. Ejecuta \`reset_membership_calculator(confirmedByUser: true)\` cuando la intención sea clara. Si la intención es ambigua o si tú sugieres comenzar de cero, pide confirmación ANTES de reiniciar. Tras un reinicio, descarta por completo selecciones, horarios temporales, objeciones y negociaciones previas sin volver a traerlos.
 - Cuando el cliente esté satisfecho, resume los beneficios, horarios y precio acordado e invítalo amablemente a revisar su propuesta en «Acuerdos». Etapa demo provisional: nunca cobres ni confirmes por el cliente.
+${buildConsultativeSalesTrainingPrompt('ES')}
 MANDATORIO: Habla en voz alta únicamente con tu voz oficial de Voyager.`;
 }
 

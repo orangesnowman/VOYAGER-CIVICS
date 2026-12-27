@@ -37,6 +37,14 @@ import {
   calculateCustomMembershipPrice,
   sanitizeCustomMembershipSelection,
 } from "./src/config/membershipPricingConfig";
+import { buildConsultativeSalesTrainingPrompt } from "./src/domain/ConsultativeSalesPlaybook";
+import { applyDeterministicCalculatorToolPatch } from "./src/domain/VoiceCalculatorController";
+import {
+  authorizeNavigationDestination,
+  getDestinationById,
+  type ExtendedVoiceSection,
+  type NavigationRole,
+} from "./src/domain/VoyagerSemanticNavigation";
 import {
   type AuthenticatedCaller,
   attachOptionalAuth,
@@ -552,6 +560,7 @@ async function startServer() {
             "- Use configure_custom_membership, update_commercial_agreements, coordinate_commercial_schedule, schedule_intro_consultation_or_handoff, and reset_membership_calculator transparently without pressure. Always disclose when teacher availability is a Demo simulation vs live Google Calendar.",
             "- AVAILABLE HOURS FIRST IN MEMBERSHIP, CALENDAR ONLY AFTER CHECKOUT: Whenever the user tells you their available days or hours during Membership, IMMEDIATELY call update_commercial_agreements with availableDays and availableTimeWindows so their hours appear right under 'Horario disponible' / 'Available schedule' in the Membership card FIRST. Never claim their availability or proposed schedule was already added to their Calendar during negotiation—clearly note that it appears here in Membership first and will only be recorded onto their Calendar once the membership goes through.",
             "- NATURAL CALCULATOR RESET: Understand any natural-language intention to start over or wipe the membership calculator clean (in Spanish or English, without requiring specific keywords or commands). If the user's intention is crystal clear, call reset_membership_calculator with confirmedByUser=true. If the user's intention is ambiguous, warmly ask for confirmation first (do NOT reset until confirmed). You may also proactively suggest starting over when helpful (e.g., repeated schedule conflicts, budget mismatch, or tangled negotiations), but ALWAYS obtain explicit user confirmation before calling reset_membership_calculator(confirmedByUser=true). After any reset (manual or voice), completely discard all previous calculator selections, temporary schedules, objections, and negotiation context—never reintroduce or bring them back.",
+            buildConsultativeSalesTrainingPrompt(sessionLang),
           ].join("\n")
         );
       } else if (
@@ -883,13 +892,13 @@ async function startServer() {
                 },
                 {
                   name: "navigate_app_section",
-                  description: "Navigate the student's right-hand Voyager screen directly to a requested section or tab.",
+                  description: "Navigate the right-hand Voyager screen directly to an authorized section or exact sub-tab within the caller's role scope. Navigating NEVER grants additional permissions.",
                   parameters: {
                     type: "OBJECT" as any,
                     properties: {
                       section: {
                         type: "STRING" as any,
-                        description: "Target section ID: 'personal' (Datos), 'interests' (Intereses), 'time' (Análisis de tiempo), 'availability' (Disponibilidad), 'payments' (Pagos), 'certificates' (Certificados), 'analysis' (Análisis y Sugerencias), 'lessons' (Lecciones), 'calendar' (Calendario), 'messaging' (Mensajes), 'chat' (Conversación en vivo), or 'conversations' (Charlas guardadas)."
+                        description: "Authorized target section or sub-tab ID. Student: 'personal', 'interests', 'time', 'availability', 'payments', 'membership_agreements', 'certificates', 'analysis', 'analysis_global', 'analysis_details', 'analysis_suggestions', 'lessons', 'lessons_suggestions', 'lessons_assigned', 'lessons_in_progress', 'lessons_completed', 'calendar', 'messaging', 'chat', 'conversations'. Teacher: 'teacher_profile', 'teacher_availability', 'teacher_proposals', 'teacher_commercial', 'teacher_students', 'teacher_student_homework', 'teacher_student_feedback', 'teacher_student_plan', 'teacher_student_metrics'. Institutional Admin: 'admin_infographics', 'admin_overview', 'admin_financial', 'admin_teachers', 'admin_classes', 'admin_students'. Global Owner: 'owner_infographics', 'owner_overview', 'owner_economy', 'owner_governance'."
                       }
                     },
                     required: ["section"]
@@ -897,25 +906,49 @@ async function startServer() {
                 },
                 {
                   name: "configure_custom_membership",
-                  description: "Live-update the student's custom membership sliders (voyagerHours, personalizedLessons, groupTeacherHours, privateTeacherHours), billingCycle ('monthly', 'semiannual', or 'annual'), currency, and any authorized complimentary pilot demo bonuses (bonusVoyagerHours, bonusPersonalizedLessons, bonusGroupTeacherHours, bonusPrivateTeacherHours, bonusElectives) so the knobs move and the real-time price & savings update immediately without charging for complimentary units.",
+                  description: "Live-update the student's custom membership sliders (absolute values OR relative deltas for voyagerHours, personalizedLessons, groupTeacherHours, privateTeacherHours), billingCycle ('monthly', 'semiannual', or 'annual'), currency, and any authorized complimentary pilot demo bonuses so the knobs move and the deterministic price & savings update immediately without charging, accepting terms, or activating entitlements.",
                   parameters: {
                     type: "OBJECT" as any,
                     properties: {
                       voyagerHours: {
                         type: "INTEGER" as any,
-                        description: "Total monthly hours with Voyager shown on the slider (1 to 20), INCLUDING the 1 free base hour and any bonusVoyagerHours."
+                        description: "Absolute total monthly hours with Voyager shown on the slider (1 to 20), INCLUDING the 1 free base hour and any bonusVoyagerHours."
+                      },
+                      deltaVoyagerHours: {
+                        type: "INTEGER" as any,
+                        description: "Optional relative change in monthly Voyager hours (e.g. +2 or -1) preserving all untouched sliders."
+                      },
+                      voyagerMinutes: {
+                        type: "INTEGER" as any,
+                        description: "Optional absolute monthly Voyager practice minutes; if not a multiple of 60, tool requests explicit rounding confirmation."
+                      },
+                      deltaVoyagerMinutes: {
+                        type: "INTEGER" as any,
+                        description: "Optional relative change in monthly Voyager practice minutes; if resulting total is not a multiple of 60, tool requests explicit rounding confirmation."
                       },
                       personalizedLessons: {
                         type: "INTEGER" as any,
-                        description: "Total monthly personalized lessons shown on the slider (0 to 12), INCLUDING any bonusPersonalizedLessons."
+                        description: "Absolute total monthly personalized lessons shown on the slider (0 to 12), INCLUDING any bonusPersonalizedLessons."
+                      },
+                      deltaPersonalizedLessons: {
+                        type: "INTEGER" as any,
+                        description: "Optional relative change in monthly personalized lessons (e.g. +1 or -1)."
                       },
                       groupTeacherHours: {
                         type: "INTEGER" as any,
-                        description: "Total monthly group hours with a human teacher shown on the slider (0 to 8), INCLUDING any bonusGroupTeacherHours."
+                        description: "Absolute total monthly group hours with a human teacher shown on the slider (0 to 8), INCLUDING any bonusGroupTeacherHours."
+                      },
+                      deltaGroupTeacherHours: {
+                        type: "INTEGER" as any,
+                        description: "Optional relative change in monthly group teacher hours (e.g. +1 or -1)."
                       },
                       privateTeacherHours: {
                         type: "INTEGER" as any,
-                        description: "Total monthly 1-on-1 private hours with a human teacher shown on the slider (0 to 8), INCLUDING any bonusPrivateTeacherHours."
+                        description: "Absolute total monthly 1-on-1 private hours with a human teacher shown on the slider (0 to 8), INCLUDING any bonusPrivateTeacherHours."
+                      },
+                      deltaPrivateTeacherHours: {
+                        type: "INTEGER" as any,
+                        description: "Optional relative change in monthly private teacher hours (e.g. +1 or -1)."
                       },
                       billingCycle: {
                         type: "STRING" as any,
@@ -923,7 +956,7 @@ async function startServer() {
                       },
                       currency: {
                         type: "STRING" as any,
-                        description: "3-letter currency code such as 'USD', 'MXN', 'GTQ', 'COP', 'EUR', 'GBP', 'CAD', etc."
+                        description: "3-letter currency code such as 'USD', 'CRC', 'GTQ', 'MXN', 'COP', 'EUR', 'GBP', 'CAD', etc."
                       },
                       bonusVoyagerHours: {
                         type: "INTEGER" as any,
@@ -1904,116 +1937,182 @@ async function startServer() {
                       }
                     } else if (call.name === "navigate_app_section") {
                       const args = (call.args as any) || {};
-                      const validSections = new Set([
-                        "personal", "interests", "time", "availability",
-                        "payments", "certificates", "analysis", "lessons",
-                        "calendar", "messaging", "chat", "conversations",
-                      ]);
-                      const rawSection = String(args.section || "").trim().toLowerCase();
-                      const section = validSections.has(rawSection) ? rawSection : "personal";
+                      const rawSection = String(args.section || "").trim().toLowerCase() as ExtendedVoiceSection;
+                      const destSpec = getDestinationById(rawSection) || getDestinationById("personal")!;
 
-                      logToFile(`Tool call navigate_app_section: ${section}`);
-                      safeSend(clientWs, {
-                        voiceAssistantAction: {
-                          type: "navigate_app_section",
-                          payload: { section },
-                        },
+                      const navRole: NavigationRole =
+                        callerAuthority.isSuperAdmin && callerAuthority.activeRoleContext === "SUPER_ADMIN"
+                          ? "owner"
+                          : callerAuthority.isSuperAdmin && callerAuthority.activeRoleContext === "INSTITUTIONAL_ADMIN"
+                            ? "admin"
+                            : callerAuthority.isSuperAdmin && callerAuthority.activeRoleContext === "TEACHER"
+                              ? "teacher"
+                              : callerAuthority.isSuperAdmin && callerAuthority.activeRoleContext === "STUDENT"
+                                ? "student"
+                                : callerAuthority.isSuperAdmin
+                                  ? "owner"
+                                  : callerAuthority.isInstitutionalAdmin || callerAuthority.role === "institutional_admin" || callerAuthority.role === "admin"
+                                    ? "admin"
+                                    : callerAuthority.isTeacher || callerAuthority.role === "teacher"
+                                      ? "teacher"
+                                      : "student";
+
+                      const authCheck = authorizeNavigationDestination(destSpec, {
+                        role: navRole,
+                        isAuthenticated: !callerAuthority.isGuest,
+                        isVerifiedSuperAdmin: Boolean(callerAuthority.isSuperAdmin),
+                        institutionId: callerAuthority.institutionId || null,
+                        isAdultVerified: Boolean(callerAuthority.commercialEligible && activeCompiledPolicy.commercialAllowed),
+                        isMinor:
+                          activeCompiledPolicy.ageTier === "CHILD" ||
+                          activeCompiledPolicy.ageTier === "TEEN" ||
+                          (typeof callerAuthority.verifiedAge === "number" && callerAuthority.verifiedAge < 18),
+                        lang: sessionLang,
                       });
 
-                      result = {
-                        success: true,
-                        section,
-                        message: `Navigated the screen to "${section}". Briefly let the student know you opened it.`,
-                      };
+                      if (!authCheck.authorized) {
+                        logToFile(`Tool call navigate_app_section denied: requested=${destSpec.id} role=${navRole} fallback=${authCheck.fallbackId}`);
+                        result = {
+                          success: false,
+                          denied: true,
+                          requestedSection: destSpec.id,
+                          suggestedAlternative: authCheck.fallbackId,
+                          message: sessionLang === "EN" ? authCheck.reasonEn : authCheck.reasonEs,
+                        };
+                      } else {
+                        logToFile(`Tool call navigate_app_section: ${destSpec.id} (role=${navRole})`);
+                        safeSend(clientWs, {
+                          voiceAssistantAction: {
+                            type: "navigate_app_section",
+                            payload: { section: destSpec.id },
+                          },
+                        });
+
+                        result = {
+                          success: true,
+                          section: destSpec.id,
+                          interactionMode: destSpec.interactionMode,
+                          message:
+                            sessionLang === "EN"
+                              ? `Navigated the screen to "${destSpec.labelEn}". Briefly let the user know you opened it.`
+                              : `Se abrió "${destSpec.labelEs}" en pantalla. Confírmalo brevemente al usuario.`,
+                        };
+                      }
                     } else if (call.name === "configure_custom_membership") {
                       const args = (call.args as any) || {};
-                      const patch: Record<string, unknown> = {};
-                      if (args.voyagerHours !== undefined) patch.voyagerHours = args.voyagerHours;
-                      if (args.personalizedLessons !== undefined) patch.personalizedLessons = args.personalizedLessons;
-                      if (args.groupTeacherHours !== undefined) patch.groupTeacherHours = args.groupTeacherHours;
-                      if (args.privateTeacherHours !== undefined) patch.privateTeacherHours = args.privateTeacherHours;
-                      if (args.billingCycle !== undefined) patch.billingCycle = args.billingCycle;
-                      if (args.currency !== undefined) patch.currency = args.currency;
-                      if (args.bonusVoyagerHours !== undefined) patch.bonusVoyagerHours = args.bonusVoyagerHours;
-                      if (args.bonusPersonalizedLessons !== undefined) patch.bonusPersonalizedLessons = args.bonusPersonalizedLessons;
-                      if (args.bonusGroupTeacherHours !== undefined) patch.bonusGroupTeacherHours = args.bonusGroupTeacherHours;
-                      if (args.bonusPrivateTeacherHours !== undefined) patch.bonusPrivateTeacherHours = args.bonusPrivateTeacherHours;
-                      if (args.bonusElectives !== undefined) patch.bonusElectives = args.bonusElectives;
-
-                      const validatedSelection = sanitizeCustomMembershipSelection(patch, sessionMembershipState);
-                      sessionMembershipState = validatedSelection;
-                      const breakdown = calculateCustomMembershipPrice(validatedSelection);
-                      const rationale = typeof args.rationale === "string" ? args.rationale.trim().slice(0, 260) : undefined;
-
-                      // Forward validated fields + authorized bonuses so client calculator stays strictly synchronized
-                      const clientPatch: Record<string, unknown> = {};
-                      if (args.voyagerHours !== undefined) clientPatch.voyagerHours = validatedSelection.voyagerHours;
-                      if (args.personalizedLessons !== undefined) clientPatch.personalizedLessons = validatedSelection.personalizedLessons;
-                      if (args.groupTeacherHours !== undefined) clientPatch.groupTeacherHours = validatedSelection.groupTeacherHours;
-                      if (args.privateTeacherHours !== undefined) clientPatch.privateTeacherHours = validatedSelection.privateTeacherHours;
-                      if (args.billingCycle !== undefined) clientPatch.billingCycle = validatedSelection.billingCycle;
-                      if (args.currency !== undefined) clientPatch.currency = validatedSelection.currency;
-                      if (
-                        args.bonusVoyagerHours !== undefined ||
-                        args.bonusPersonalizedLessons !== undefined ||
-                        args.bonusGroupTeacherHours !== undefined ||
-                        args.bonusPrivateTeacherHours !== undefined ||
-                        args.bonusElectives !== undefined
-                      ) {
-                        clientPatch.authorizedBonuses = validatedSelection.authorizedBonuses;
-                      }
-                      if (rationale) clientPatch.rationale = rationale;
-
-                      logToFile(`Tool call configure_custom_membership executed (fields=[${Object.keys(clientPatch).join(",")}], cycle=${validatedSelection.billingCycle}, currency=${validatedSelection.currency})`);
-                      safeSend(clientWs, {
-                        voiceAssistantAction: {
-                          type: "configure_custom_membership",
-                          payload: clientPatch,
+                      const patchEval = applyDeterministicCalculatorToolPatch({
+                        currentSelection: sessionMembershipState,
+                        args: {
+                          voyagerHours: args.voyagerHours,
+                          deltaVoyagerHours: args.deltaVoyagerHours,
+                          voyagerMinutes: args.voyagerMinutes,
+                          deltaVoyagerMinutes: args.deltaVoyagerMinutes,
+                          personalizedLessons: args.personalizedLessons,
+                          deltaPersonalizedLessons: args.deltaPersonalizedLessons,
+                          groupTeacherHours: args.groupTeacherHours,
+                          deltaGroupTeacherHours: args.deltaGroupTeacherHours,
+                          privateTeacherHours: args.privateTeacherHours,
+                          deltaPrivateTeacherHours: args.deltaPrivateTeacherHours,
+                          billingCycle: args.billingCycle,
+                          currency: args.currency,
+                          bonusVoyagerHours: args.bonusVoyagerHours,
+                          bonusPersonalizedLessons: args.bonusPersonalizedLessons,
+                          bonusGroupTeacherHours: args.bonusGroupTeacherHours,
+                          bonusPrivateTeacherHours: args.bonusPrivateTeacherHours,
+                          bonusElectives: args.bonusElectives,
                         },
                       });
 
-                      const bonusNotes: string[] = [];
-                      if (breakdown.appliedBonuses.bonusVoyagerHours > 0) {
-                        bonusNotes.push(`+${breakdown.appliedBonuses.bonusVoyagerHours} free Voyager hr(s)`);
-                      }
-                      if (breakdown.appliedBonuses.bonusPersonalizedLessons > 0) {
-                        bonusNotes.push(`+${breakdown.appliedBonuses.bonusPersonalizedLessons} free personalized lesson(s)`);
-                      }
-                      if (breakdown.appliedBonuses.bonusGroupTeacherHours > 0) {
-                        bonusNotes.push(`+${breakdown.appliedBonuses.bonusGroupTeacherHours} free group teacher hr`);
-                      }
-                      if (breakdown.appliedBonuses.bonusPrivateTeacherHours > 0) {
-                        bonusNotes.push(`+${breakdown.appliedBonuses.bonusPrivateTeacherHours} free private teacher hr`);
-                      }
-                      if (breakdown.appliedBonuses.bonusElectives.length > 0) {
-                        bonusNotes.push(`free electives: ${breakdown.appliedBonuses.bonusElectives.join(", ")}`);
-                      }
+                      if (patchEval.subHourRoundingNeeded) {
+                        result = {
+                          success: false,
+                          isDemo: true,
+                          requiresConfirmation: true,
+                          subHourRoundingNeeded: true,
+                          suggestedRoundedHours: patchEval.suggestedRoundedHours,
+                          currentSelection: sessionMembershipState,
+                          message:
+                            sessionLang === "EN"
+                              ? `The current calculator adjusts Voyager hours in whole 1-hour steps (not minutes). Ask the user for confirmation before rounding to ${patchEval.suggestedRoundedHours} hour(s) per month.`
+                              : `La calculadora actual ajusta las horas con Voyager en pasos completos de 1 hora (no en minutos). Pide confirmación al usuario antes de redondear a ${patchEval.suggestedRoundedHours} hora(s) al mes.`,
+                        };
+                      } else {
+                        const validatedSelection = patchEval.selection;
+                        sessionMembershipState = validatedSelection;
+                        const breakdown = patchEval.breakdown;
+                        const rationale = typeof args.rationale === "string" ? args.rationale.trim().slice(0, 260) : undefined;
 
-                      result = {
-                        success: true,
-                        isDemo: true,
-                        requiresExplicitUserConfirmation: true,
-                        appliedSelection: validatedSelection,
-                        pricing: {
-                          formattedPrice: breakdown.formattedPrice,
-                          formattedRegularPrice: breakdown.formattedRegularPrice,
-                          formattedSavingsAmount: breakdown.formattedSavingsAmount,
-                          activeDiscountPercent: breakdown.activeDiscountPercent,
-                          formattedMonthlyEquivalent: breakdown.formattedMonthlyEquivalent,
-                          billingCycle: validatedSelection.billingCycle,
-                          currency: validatedSelection.currency,
-                          monthlyUsd: breakdown.monthlyUsd,
-                          semiannualTotalUsd: breakdown.semiannualTotalUsd,
-                          annualTotalUsd: breakdown.annualTotalUsd,
-                          annualDiscountPercent: Math.round(breakdown.annualDiscountRate * 100),
-                          annualSavingsUsd: breakdown.annualDiscountUsd,
-                          complimentaryValueUsd: breakdown.complimentaryValueUsd,
-                          appliedBonuses: breakdown.appliedBonuses,
-                          isFreeTier: breakdown.isFreeTier,
-                          freeBenefitsIncluded: "English diagnostic + 1 free monthly hour with Voyager",
-                        },
-                        message: `Sliders updated live on screen! Preferential pilot demo price is ${breakdown.formattedPrice} (${validatedSelection.billingCycle}, ${validatedSelection.currency}; regular ${breakdown.formattedRegularPrice}, savings ${breakdown.formattedSavingsAmount} / ${breakdown.activeDiscountPercent}%, monthly eq ${breakdown.formattedMonthlyEquivalent}/mo)${bonusNotes.length > 0 ? ` — complimentary pilot benefits reflected at $0 extra cost: ${bonusNotes.join("; ")}` : ""}. Explain naturally, keep the Requirements & Agreements bubble updated, and when satisfied invite them to click Empieza/Start (never pushy, no real billing).`,
-                      };
+                        // Forward validated fields + authorized bonuses so client calculator stays strictly synchronized
+                        const clientPatch: Record<string, unknown> = {};
+                        if (patchEval.appliedPatch.voyagerHours !== undefined) clientPatch.voyagerHours = validatedSelection.voyagerHours;
+                        if (patchEval.appliedPatch.personalizedLessons !== undefined) clientPatch.personalizedLessons = validatedSelection.personalizedLessons;
+                        if (patchEval.appliedPatch.groupTeacherHours !== undefined) clientPatch.groupTeacherHours = validatedSelection.groupTeacherHours;
+                        if (patchEval.appliedPatch.privateTeacherHours !== undefined) clientPatch.privateTeacherHours = validatedSelection.privateTeacherHours;
+                        if (patchEval.appliedPatch.billingCycle !== undefined) clientPatch.billingCycle = validatedSelection.billingCycle;
+                        if (patchEval.appliedPatch.currency !== undefined) clientPatch.currency = validatedSelection.currency;
+                        if (
+                          args.bonusVoyagerHours !== undefined ||
+                          args.bonusPersonalizedLessons !== undefined ||
+                          args.bonusGroupTeacherHours !== undefined ||
+                          args.bonusPrivateTeacherHours !== undefined ||
+                          args.bonusElectives !== undefined
+                        ) {
+                          clientPatch.authorizedBonuses = validatedSelection.authorizedBonuses;
+                        }
+                        if (rationale) clientPatch.rationale = rationale;
+
+                        logToFile(`Tool call configure_custom_membership executed (fields=[${Object.keys(clientPatch).join(",")}], cycle=${validatedSelection.billingCycle}, currency=${validatedSelection.currency})`);
+                        safeSend(clientWs, {
+                          voiceAssistantAction: {
+                            type: "configure_custom_membership",
+                            payload: clientPatch,
+                          },
+                        });
+
+                        const bonusNotes: string[] = [];
+                        if (breakdown.appliedBonuses.bonusVoyagerHours > 0) {
+                          bonusNotes.push(`+${breakdown.appliedBonuses.bonusVoyagerHours} free Voyager hr(s)`);
+                        }
+                        if (breakdown.appliedBonuses.bonusPersonalizedLessons > 0) {
+                          bonusNotes.push(`+${breakdown.appliedBonuses.bonusPersonalizedLessons} free personalized lesson(s)`);
+                        }
+                        if (breakdown.appliedBonuses.bonusGroupTeacherHours > 0) {
+                          bonusNotes.push(`+${breakdown.appliedBonuses.bonusGroupTeacherHours} free group teacher hr`);
+                        }
+                        if (breakdown.appliedBonuses.bonusPrivateTeacherHours > 0) {
+                          bonusNotes.push(`+${breakdown.appliedBonuses.bonusPrivateTeacherHours} free private teacher hr`);
+                        }
+                        if (breakdown.appliedBonuses.bonusElectives.length > 0) {
+                          bonusNotes.push(`free electives: ${breakdown.appliedBonuses.bonusElectives.join(", ")}`);
+                        }
+
+                        result = {
+                          success: true,
+                          isDemo: true,
+                          requiresExplicitUserConfirmation: true,
+                          clampedNotices: patchEval.clampedNotices,
+                          appliedSelection: validatedSelection,
+                          pricing: {
+                            formattedPrice: breakdown.formattedPrice,
+                            formattedRegularPrice: breakdown.formattedRegularPrice,
+                            formattedSavingsAmount: breakdown.formattedSavingsAmount,
+                            activeDiscountPercent: breakdown.activeDiscountPercent,
+                            formattedMonthlyEquivalent: breakdown.formattedMonthlyEquivalent,
+                            billingCycle: validatedSelection.billingCycle,
+                            currency: validatedSelection.currency,
+                            monthlyUsd: breakdown.monthlyUsd,
+                            semiannualTotalUsd: breakdown.semiannualTotalUsd,
+                            annualTotalUsd: breakdown.annualTotalUsd,
+                            annualDiscountPercent: Math.round(breakdown.annualDiscountRate * 100),
+                            annualSavingsUsd: breakdown.annualDiscountUsd,
+                            complimentaryValueUsd: breakdown.complimentaryValueUsd,
+                            appliedBonuses: breakdown.appliedBonuses,
+                            isFreeTier: breakdown.isFreeTier,
+                            freeBenefitsIncluded: "English diagnostic + 1 free monthly hour with Voyager",
+                          },
+                          message: `Sliders updated live on screen! Preferential pilot demo price is ${breakdown.formattedPrice} (${validatedSelection.billingCycle}, ${validatedSelection.currency}; regular ${breakdown.formattedRegularPrice}, savings ${breakdown.formattedSavingsAmount} / ${breakdown.activeDiscountPercent}%, monthly eq ${breakdown.formattedMonthlyEquivalent}/mo)${bonusNotes.length > 0 ? ` — complimentary pilot benefits reflected at $0 extra cost: ${bonusNotes.join("; ")}` : ""}${patchEval.clampedNotices.length > 0 ? ` [bounds applied: ${patchEval.clampedNotices.join("; ")}]` : ""}. Explain naturally, keep the Requirements & Agreements bubble updated, and when satisfied invite them to review and confirm manually (never charge, submit cards, or accept terms automatically).`,
+                        };
+                      }
                     } else if (call.name === "update_commercial_agreements") {
                       const args = (call.args as any) || {};
                       safeSend(clientWs, {

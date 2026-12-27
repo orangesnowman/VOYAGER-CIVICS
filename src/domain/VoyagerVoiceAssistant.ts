@@ -33,25 +33,18 @@ import {
   scheduleIntroConsultationOrHandoff,
   syncSelectionIntoCommercialAgreements,
 } from '../services/commercialNegotiationService';
+import {
+  type ExtendedVoiceSection,
+  focusAccessibleSectionTarget,
+  getDestinationById,
+} from './VoyagerSemanticNavigation';
 
 export const VOYAGER_ASSISTANT_NAVIGATE_EVENT = 'voyager:assistant-navigate';
 export const VOYAGER_ASSISTANT_START_LESSON_EVENT = 'voyager:assistant-start-lesson';
 export const VOYAGER_PERSONAL_TASKS_UPDATED_EVENT = 'voyager_personal_tasks_updated';
 export const VOYAGER_QUESTIONNAIRE_ANSWER_EVENT = 'voyager:questionnaire-answer';
 
-export type VoiceAssistantSection =
-  | 'personal'
-  | 'interests'
-  | 'time'
-  | 'availability'
-  | 'payments'
-  | 'certificates'
-  | 'analysis'
-  | 'lessons'
-  | 'calendar'
-  | 'messaging'
-  | 'chat'
-  | 'conversations';
+export type VoiceAssistantSection = ExtendedVoiceSection;
 
 export interface VoiceProfileUpdatePayload {
   firstName?: string;
@@ -761,6 +754,12 @@ export function dispatchVoiceNavigation(payload: VoiceNavigationPayload): void {
       detail: { section: payload.section },
     })
   );
+  const spec = getDestinationById(payload.section);
+  if (spec?.domAnchorId && typeof document !== 'undefined') {
+    window.setTimeout(() => {
+      focusAccessibleSectionTarget(spec.domAnchorId);
+    }, 160);
+  }
 }
 
 export function applyVoiceConfigureCustomMembership(

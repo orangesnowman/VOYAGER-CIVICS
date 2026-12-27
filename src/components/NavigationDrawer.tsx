@@ -375,8 +375,8 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                 </>
               )}
 
-              {/* ADMINISTRATOR ROLE NAVIGATION */}
-              {activePassportRole === 'admin' && (
+              {/* ADMINISTRATOR & GLOBAL OWNER ROLE NAVIGATION */}
+              {(activePassportRole === 'admin' || activePassportRole === 'owner') && (
                 <>
                   {Boolean(isAuthenticatedUser && serverAuth?.authenticated && serverAuth.isAdmin) && (
                     <button
@@ -388,7 +388,11 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <ShieldCheck className="w-4 h-4 text-slate-500 shrink-0" />
-                        <span className="text-xs">{selectedLang === 'EN' ? 'Administration' : 'Administración'}</span>
+                        <span className="text-xs">
+                          {activePassportRole === 'owner'
+                            ? (selectedLang === 'EN' ? 'Global Owner Panel' : 'Panel Propietario Global')
+                            : (selectedLang === 'EN' ? 'Institutional Admin' : 'Admin. Institucional')}
+                        </span>
                       </div>
                     </button>
                   )}
@@ -565,7 +569,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                     {selectedLang === 'EN' ? 'Role' : 'Rol'}
                   </div>
                   <div className="space-y-0.5">
-                    {(['student', 'teacher', 'admin'] as PassportRole[]).map((roleId) => {
+                    {(['student', 'teacher', 'admin', 'owner'] as PassportRole[]).map((roleId) => {
                       const meta = SIMULATED_ROLES[roleId];
                       const isActive = activePassportRole === roleId;
                       return (
@@ -589,7 +593,9 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span
                               aria-hidden="true"
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                roleId === 'owner' ? 'ring-1 ring-[#E8B931] ring-offset-1' : ''
+                              }`}
                               style={{ backgroundColor: APPROVED_PASSPORT_ROLE_HEX[roleId] }}
                             />
                             <span className="text-xs">

@@ -35,6 +35,10 @@ import { VoyagerFundamentalsModal } from './VoyagerFundamentalsModal';
 import { LessonClassIcon, getLessonIllustrationUrl, resolveUniqueLessonIllustrationUrls } from './LessonClassIcon';
 import { VOYAGER_FUNDAMENTALS_LESSONS, FundamentalsLesson } from '../data/voyagerFundamentalsData';
 import { getMasterLessons } from '../data/masterLessonsData';
+import {
+  VOYAGER_ASSISTANT_NAVIGATE_EVENT,
+  type VoiceAssistantSection,
+} from '../domain/VoyagerVoiceAssistant';
 import { 
   UnifiedAssignment, 
   fetchUnifiedStudentAssignments, 
@@ -164,9 +168,53 @@ export const RecommendedProLessonsCarousel: React.FC<RecommendedProLessonsCarous
   // Catalog Tab State & Pagination (Sugerencias first when provided, followed by Asignadas, En proceso, Completadas)
   type CatalogTabType = 'suggestions' | 'assigned' | 'to_complete' | 'completed';
   type LessonOrigin = 'teacher' | 'voyager' | 'student';
-  const [activeTab, setActiveTab] = useState<CatalogTabType>(
-    suggestionsTabContent !== undefined ? 'suggestions' : 'assigned'
-  );
+  const [activeTab, setActiveTab] = useState<CatalogTabType>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const pending = sessionStorage.getItem('voyager_pending_lessons_tab');
+        if (
+          pending === 'suggestions' ||
+          pending === 'assigned' ||
+          pending === 'to_complete' ||
+          pending === 'completed'
+        ) {
+          sessionStorage.removeItem('voyager_pending_lessons_tab');
+          if (pending === 'suggestions' && suggestionsTabContent === undefined) {
+            return 'assigned';
+          }
+          return pending;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return suggestionsTabContent !== undefined ? 'suggestions' : 'assigned';
+  });
+
+  useEffect(() => {
+    const handleVoiceNavigate = (event: Event) => {
+      const section = (event as CustomEvent<{ section?: VoiceAssistantSection }>).detail?.section;
+      if (section === 'lessons_suggestions') {
+        setActiveTab(suggestionsTabContent !== undefined ? 'suggestions' : 'assigned');
+      } else if (section === 'lessons_assigned') {
+        setActiveTab('assigned');
+      } else if (section === 'lessons_in_progress') {
+        setActiveTab('to_complete');
+      } else if (section === 'lessons_completed') {
+        setActiveTab('completed');
+      } else {
+        return;
+      }
+      setCatalogPage(1);
+      try {
+        sessionStorage.removeItem('voyager_pending_lessons_tab');
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener(VOYAGER_ASSISTANT_NAVIGATE_EVENT, handleVoiceNavigate);
+    return () => window.removeEventListener(VOYAGER_ASSISTANT_NAVIGATE_EVENT, handleVoiceNavigate);
+  }, [suggestionsTabContent]);
   const [originFilter, setOriginFilter] = useState<'all' | LessonOrigin>('all');
   const [catalogPage, setCatalogPage] = useState<number>(1);
   const [detailedItemIndex, setDetailedItemIndex] = useState<number | null>(null);

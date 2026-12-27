@@ -1,48 +1,24 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  ShieldCheck, 
-  RotateCcw, 
-  Users, 
-  GraduationCap, 
-  Apple, 
-  Settings, 
-  Activity, 
-  Trash2, 
-  CheckCircle2, 
-  AlertCircle,
-  Key,
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import {
+  VOYAGER_ASSISTANT_NAVIGATE_EVENT,
+  type VoiceAssistantSection,
+} from '../domain/VoyagerVoiceAssistant';
+import {
+  ShieldCheck,
+  RotateCcw,
+  CheckCircle2,
   RefreshCw,
-  Clock,
-  BookOpen,
-  DollarSign,
-  Sparkles,
-  Lock,
-  UserCheck,
-  ChevronRight,
-  LogOut,
-  Mail,
-  User,
-  Sliders,
-  Award,
-  Briefcase,
-  Plane,
-  BarChart3,
-  School,
-  Laptop,
-  MapPin,
   Building2,
-  Compass,
-  Plus,
-  Globe,
-  Search,
-  X,
-  ChevronDown,
-  Layers,
-  Filter,
-  Database
+  ArrowRight,
+  Lock,
 } from 'lucide-react';
-import { useDataSourceMode, DataSourceProvider, DataSourceMode } from '../services/dataSourceProvider';
-import { useAdminRoleSim, SIMULATED_ROLES } from '../services/adminRoleSimProvider';
+import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import { DataSourceProvider, StudentStatsResult } from '../services/dataSourceProvider';
+import {
+  useAdminRoleSim,
+  resolvePassportRole,
+  PassportRole,
+} from '../services/adminRoleSimProvider';
 import { AdminRoleSwitcherBar } from './AdminRoleSwitcherBar';
 import {
   auth,
@@ -51,7 +27,21 @@ import {
   subscribeServerAuthContext,
   ServerAuthContext,
 } from '../services/firebaseAuth';
-import { onAuthStateChanged } from 'firebase/auth';
+import {
+  TeacherProfileConfig,
+  PrivateLessonRequest,
+  syncTeacherProfilesFromFirestore,
+  syncPrivateLessonRequestsFromFirestore,
+  PRIVATE_REQUEST_STATUS_LABELS,
+} from '../services/privateLessonsService';
+import {
+  VoyagerFolderCard,
+  VoyagerCompactDonut,
+  VoyagerHumanBriefCard,
+  VoyagerRoleStateCard,
+  CompactDonutSegment,
+} from './VoyagerRolePrimitives';
+import { AdminInfographicsSection } from './AdminInfographicsSection';
 
 export interface StatSectionDef {
   id: string;
@@ -65,273 +55,21 @@ export interface StatSectionDef {
   icon: React.ComponentType<{ className?: string }>;
 }
 
-const STAT_SECTIONS: StatSectionDef[] = [
-  {
-    id: 'stats-revenue-country',
-    categoryEn: 'Financial & Regional',
-    categoryEs: 'Finanzas y Regiones',
-    titleEn: 'Revenue by Country',
-    titleEs: 'Ingresos por País',
-    keywords: ['revenue', 'ingresos', 'country', 'país', 'regional', 'usa', 'estados unidos', 'méxico', 'colombia', 'costa rica', 'latam', 'money', 'dinero', 'dollar', '18450'],
-    badgeEn: '$18,450 Total',
-    badgeEs: '$18,450 Total',
-    icon: Globe
-  },
-  {
-    id: 'stats-enrolled-students',
-    categoryEn: 'Student Demographics',
-    categoryEs: 'Demografía Estudiantil',
-    titleEn: 'Enrolled Students',
-    titleEs: 'Estudiantes Inscritos',
-    keywords: ['enrolled', 'estudiantes', 'inscritos', 'categories', 'categorías', 'negocios', 'turistas', 'docentes', 'students', '160'],
-    badgeEn: '160 Total',
-    badgeEs: '160 Total',
-    icon: Users
-  },
-  {
-    id: 'stats-students-organization',
-    categoryEn: 'Student Demographics',
-    categoryEs: 'Demografía Estudiantil',
-    titleEn: 'Students per Org',
-    titleEs: 'Estudiantes por Org',
-    keywords: ['organization', 'organización', 'escuela', 'academia', 'empresa', 'independiente', 'school', 'academy', 'company', 'independent', '60.5%'],
-    badgeEn: '60.5% Dominant',
-    badgeEs: '60.5% Dominante',
-    icon: Building2
-  },
-  {
-    id: 'stats-teaching-modality',
-    categoryEn: 'Student Demographics',
-    categoryEs: 'Demografía Estudiantil',
-    titleEn: 'Teaching Modality',
-    titleEs: 'Modalidad de Enseñanza',
-    keywords: ['modality', 'modalidad', 'online', 'en línea', 'híbrido', 'hybrid', 'in-person', 'personalmente', 'docentes', 'clases', 'teach', '58.3%'],
-    badgeEn: '58.3% Online',
-    badgeEs: '58.3% En Línea',
-    icon: Laptop
-  },
-  {
-    id: 'stats-gender',
-    categoryEn: 'Student Demographics',
-    categoryEs: 'Demografía Estudiantil',
-    titleEn: 'Gender Distribution',
-    titleEs: 'Distribución de Género',
-    keywords: ['gender', 'género', 'femenino', 'masculino', 'female', 'male', 'unspecified', '148', '60.8%'],
-    badgeEn: '60.8% Female',
-    badgeEs: '60.8% Femenino',
-    icon: UserCheck
-  },
-  {
-    id: 'stats-age',
-    categoryEn: 'Student Demographics',
-    categoryEs: 'Demografía Estudiantil',
-    titleEn: 'Age Distribution',
-    titleEs: 'Distribución de Edad',
-    keywords: ['age', 'edad', 'range', 'rango', '18-25', '26-40', '41-60', '60+', 'años', 'years', '45.9%'],
-    badgeEn: '26 - 40 Yrs',
-    badgeEs: '26 - 40 Años',
-    icon: Clock
-  },
-  {
-    id: 'stats-la-profe',
-    categoryEn: 'Coaching & Management',
-    categoryEs: 'Gestión y Citas',
-    titleEn: 'La Profe Diagnostic',
-    titleEs: 'Diagnósticos La Profe',
-    keywords: ['profe', 'diagnostic', 'diagnóstico', 'coaching', 'bookings', 'citas', '29', '1-on-1', 'requests', 'maria', 'carlos'],
-    badgeEn: '2 Pending',
-    badgeEs: '2 Pendientes',
-    icon: Apple
-  },
-  {
-    id: 'stats-student-monitor',
-    categoryEn: 'Student Analytics',
-    categoryEs: 'Análisis de Estudiantes',
-    titleEn: 'Student Monitor & Civics',
-    titleEs: 'Monitor de Estudiantes y Cívica',
-    keywords: ['student', 'monitor', 'civics', 'cívica', '128', 'streak', 'racha', 'fluency', 'fluidez', 'scores', 'progress', 'analytics'],
-    badgeEn: '3 Registered',
-    badgeEs: '3 Registrados',
-    icon: GraduationCap
-  },
-  {
-    id: 'stats-system-engine',
-    categoryEn: 'System & AI Engine',
-    categoryEs: 'Sistema y Motor IA',
-    titleEn: 'Voyager Engine & AI Parameters',
-    titleEs: 'Motor Voyager y Parámetros IA',
-    keywords: ['system', 'motor', 'gemini', 'ai', 'live api', 'voice', 'persona', 'puck', 'parameters', 'engine', 'operational'],
-    badgeEn: 'Live API Active',
-    badgeEs: 'Live API Activo',
-    icon: Settings
-  }
-];
-
-const AdminStatsNavigator: React.FC<{ selectedLang: 'EN' | 'ES' }> = ({ selectedLang }) => {
-  const isEn = selectedLang === 'EN';
-  const [activeId, setActiveId] = useState<string>('stats-revenue-country');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [dataSourceMode, setDataSourceMode] = useDataSourceMode();
-
-  useEffect(() => {
-    const container = document.getElementById('admin-scroll-container');
-    if (!container) return;
-
-    const handleScroll = () => {
-      const containerTop = container.getBoundingClientRect().top;
-      let closestId = STAT_SECTIONS[0].id;
-      let minDistance = Infinity;
-
-      for (const item of STAT_SECTIONS) {
-        const el = document.getElementById(item.id);
-        if (el) {
-          const rect = el.getBoundingClientRect();
-          const dist = Math.abs(rect.top - containerTop - 80);
-          if (dist < minDistance && rect.top - containerTop < 350) {
-            minDistance = dist;
-            closestId = item.id;
-          }
-        }
-      }
-      setActiveId(closestId);
-    };
-
-    container.addEventListener('scroll', handleScroll, { passive: true });
-    return () => container.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  const handleJump = (id: string) => {
-    setActiveId(id);
-    setSearchQuery('');
-    const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  };
-
-  const filteredSections = useMemo(() => {
-    if (!searchQuery.trim()) return STAT_SECTIONS;
-    const q = searchQuery.toLowerCase().trim();
-    return STAT_SECTIONS.filter(s => {
-      const title = (isEn ? s.titleEn : s.titleEs).toLowerCase();
-      const cat = (isEn ? s.categoryEn : s.categoryEs).toLowerCase();
-      return title.includes(q) || cat.includes(q) || s.keywords.some(k => k.toLowerCase().includes(q));
-    });
-  }, [searchQuery, isEn]);
-
-  const categories = useMemo(() => {
-    return Array.from(new Set(STAT_SECTIONS.map(s => isEn ? s.categoryEn : s.categoryEs)));
-  }, [isEn]);
-
-  return (
-    <div className="pt-1 pb-4 mb-4 select-none border-b border-slate-100">
-      
-      {/* Header with Data Source Mode Switcher */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 mb-3">
-        <div>
-          <h3 className="text-xs font-black text-black uppercase tracking-wider flex items-center gap-2">
-            <span>{isEn ? 'STATISTICS INDEX' : 'ÍNDICE DE ESTADÍSTICAS'}</span>
-          </h3>
-        </div>
-
-        {/* DATA SOURCE SELECTOR (DEMO | LIVE | HYBRID) - CLEAN TEXT CONTROLS */}
-        <div className="flex items-center gap-3 text-xs font-extrabold uppercase tracking-wider">
-          <div className="flex items-center gap-1 text-slate-500 font-mono text-[10px] uppercase tracking-wider">
-            <Database className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-            <span className="hidden xs:inline">{isEn ? 'DATA SOURCE:' : 'FUENTE:'}</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setDataSourceMode('demo')}
-            className={`py-0.5 transition-all cursor-pointer bg-transparent border-none ${
-              dataSourceMode === 'demo'
-                ? 'text-amber-900 font-black border-b-2 border-amber-500'
-                : 'text-slate-600 hover:text-black font-bold border-b-2 border-transparent'
-            }`}
-            title={isEn ? 'Demo mode: uses static sample datasets' : 'Modo Demo: usa datos de ejemplo estáticos'}
-          >
-            {isEn ? 'Demo only' : 'Solo Demo'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDataSourceMode('live')}
-            className={`py-0.5 transition-all cursor-pointer bg-transparent border-none ${
-              dataSourceMode === 'live'
-                ? 'text-emerald-800 font-black border-b-2 border-emerald-600'
-                : 'text-slate-600 hover:text-black font-bold border-b-2 border-transparent'
-            }`}
-            title={isEn ? 'Live mode: pulls exclusively from Firestore' : 'Modo En Vivo: consulta exclusivamente Firestore'}
-          >
-            {isEn ? 'Live only' : 'Solo En Vivo'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDataSourceMode('hybrid')}
-            className={`py-0.5 transition-all cursor-pointer bg-transparent border-none ${
-              dataSourceMode === 'hybrid'
-                ? 'text-blue-900 font-black border-b-2 border-blue-600'
-                : 'text-slate-600 hover:text-black font-bold border-b-2 border-transparent'
-            }`}
-            title={isEn ? 'Hybrid mode: uses real data with demo fallback' : 'Modo Híbrido: datos reales con respaldo demo'}
-          >
-            {isEn ? 'Hybrid' : 'Híbrido'}
-          </button>
-        </div>
-      </div>
-
-      {/* Index Directory List */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-2">
-        {categories.map((cat) => {
-          const catSections = filteredSections.filter(s => (isEn ? s.categoryEn : s.categoryEs) === cat);
-          if (catSections.length === 0) return null;
-
-          return (
-            <div key={cat} className="space-y-1">
-              <div className="text-[10px] font-black text-slate-400 uppercase tracking-wider">
-                {cat}
-              </div>
-              <div className="space-y-0.5">
-                {catSections.map((sec) => {
-                  const globalIndex = STAT_SECTIONS.findIndex(s => s.id === sec.id) + 1;
-                  const formattedIndex = globalIndex < 10 ? `0${globalIndex}` : `${globalIndex}`;
-                  const isActive = sec.id === activeId;
-
-                  return (
-                    <button
-                      key={sec.id}
-                      type="button"
-                      onClick={() => handleJump(sec.id)}
-                      className={`w-full text-left py-0.5 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer group ${
-                        isActive ? 'text-[#0D224A] font-black' : 'text-slate-700 hover:text-black font-semibold'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                          {formattedIndex}.
-                        </span>
-                        <span className="truncate group-hover:underline">
-                          {isEn ? sec.titleEn : sec.titleEs}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-    </div>
-  );
-};
-
 interface AdminPanelProps {
   selectedLang: 'EN' | 'ES';
-  onNavigateTab?: (tab: 'home' | 'chat' | 'citizenship' | 'civics' | 'roadmap' | 'teachers' | 'progress' | 'settings' | 'shopping' | 'admin') => void;
+  onNavigateTab?: (
+    tab:
+      | 'home'
+      | 'chat'
+      | 'citizenship'
+      | 'civics'
+      | 'roadmap'
+      | 'teachers'
+      | 'progress'
+      | 'settings'
+      | 'shopping'
+      | 'admin'
+  ) => void;
   onOpenAuthModal?: () => void;
   hideTopStats?: boolean;
   isEmptyAdmin?: boolean;
@@ -344,537 +82,212 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onOpenAuthModal,
   hideTopStats = false,
   isEmptyAdmin = false,
-  onAskVoyager
+  onAskVoyager,
 }) => {
   const isEn = selectedLang === 'EN';
   const [simulatedRole] = useAdminRoleSim();
 
-  const triggerGraphAnalysis = (chartTitle: string, contextData: string) => {
-    if (onAskVoyager) {
-      onAskVoyager(
-        `[INSTRUCCIÓN DE SISTEMA - ANÁLISIS DE GRÁFICA CIRCULAR EN PANEL ADMINISTRATIVO]:
-El usuario hizo clic en la gráfica circular de "${chartTitle}".
-Datos actuales de la gráfica: ${contextData}.
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => auth.currentUser);
+  const [serverAuth, setServerAuth] = useState<ServerAuthContext | null>(() =>
+    getCachedServerAuthContext()
+  );
+  const [authResolved, setAuthResolved] = useState<boolean>(
+    () => !auth.currentUser || Boolean(getCachedServerAuthContext())
+  );
 
-Como Voyager, proporciona de inmediato un análisis ejecutivo de administración y negocio claro en exactamente 4 puntos dinámicos:
-1) Qué muestra exactamente esta gráfica circular.
-2) Qué significan los datos reales actuales en su contexto administrativo y de negocio.
-3) Por qué importa estratégicamente para la toma de decisiones y crecimiento de la plataforma.
-4) Qué conclusión práctica y recomendación ejecutable se extrae.
+  // Folder card tab states
+  const [ownerSummaryTab, setOwnerSummaryTab] = useState<'overview' | 'economy'>('overview');
+  const [ownerOpsTab, setOwnerOpsTab] = useState<'governance' | 'system'>('governance');
+  const [instSummaryTab, setInstSummaryTab] = useState<'overview' | 'financial'>('overview');
+  const [instDirectoryTab, setInstDirectoryTab] = useState<'teachers' | 'classes' | 'students'>(
+    'teachers'
+  );
 
-IMPORTANTE: Responde de forma fluida y natural en ${isEn ? 'English' : 'Español'}. No uses plantillas rígidas ni te limites a repetir porcentajes.`
-      );
-    }
-  };
-
-  if (isEmptyAdmin) {
-    return (
-      <div className="w-full max-w-5xl mx-auto p-6 md:p-8 animate-fade-in">
-        <div className="bg-white rounded-2xl border-2 border-dashed border-slate-200/90 p-12 text-center flex flex-col items-center justify-center min-h-[360px] shadow-2xs">
-          <div className="w-14 h-14 rounded-full bg-slate-100 flex items-center justify-center text-black mb-3.5">
-            <Plus className="w-7 h-7 text-black" />
-          </div>
-          <h3 className="text-sm font-black text-black uppercase tracking-wider">
-            {isEn ? 'ADMIN PANEL (EMPTY)' : 'PANEL DE ADMINISTRACIÓN (VACÍO)'}
-          </h3>
-          <p className="text-xs text-black mt-1 max-w-sm font-semibold">
-            {isEn ? 'Content deleted. Ready for new admin content.' : 'Contenido eliminado. Listo para agregar nuevo contenido.'}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  // State
-  const [activeAdminSubTab, setActiveAdminSubTab] = useState<'scratch' | 'profe' | 'students' | 'system'>('scratch');
-  const [currentUser, setCurrentUser] = useState<{
-    name: string;
-    email: string;
-    role: string;
-    isAdmin: boolean;
-    adminId?: string;
-  } | null>(null);
+  // Scoped real data states (strictly cleared synchronously on identity/role switches)
+  const [studentStats, setStudentStats] = useState<StudentStatsResult | null>(null);
+  const [globalTeachers, setGlobalTeachers] = useState<TeacherProfileConfig[]>([]);
+  const [globalRequests, setGlobalRequests] = useState<PrivateLessonRequest[]>([]);
+  const [loadingData, setLoadingData] = useState<boolean>(false);
+  const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string | null>(null);
 
   const [notification, setNotification] = useState<string | null>(null);
-  const [isResetting, setIsResetting] = useState(false);
+  const [isResetting, setIsResetting] = useState<boolean>(false);
 
-  // Dynamic Regional Revenue CircleGraph state
-  const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
-  const [selectedRegion, setSelectedRegion] = useState<string | null>(null);
+  const requestEpochRef = useRef<number>(0);
 
-  const regionRevenues = [
-    { 
-      country: isEn ? 'USA' : 'EEUU', 
-      flag: '🇺🇸', 
-      code: 'US', 
-      revenue: '$7,749', 
-      share: 42, 
-      users: 173,
-      color: '#3b82f6',
-      hoverColor: '#60a5fa',
-      accentColor: 'text-blue-700',
-      dotBg: 'bg-blue-500',
-      dashArray: '137.2 326.7',
-      dashOffset: '0'
-    },
-    { 
-      country: 'México', 
-      flag: '🇲🇽', 
-      code: 'MX', 
-      revenue: '$4,428', 
-      share: 24, 
-      users: 99,
-      color: '#10b981',
-      hoverColor: '#34d399',
-      accentColor: 'text-emerald-700',
-      dotBg: 'bg-emerald-500',
-      dashArray: '78.4 326.7',
-      dashOffset: '-137.2'
-    },
-    { 
-      country: 'Colombia', 
-      flag: '🇨🇴', 
-      code: 'CO', 
-      revenue: '$3,321', 
-      share: 18, 
-      users: 74,
-      color: '#f59e0b',
-      hoverColor: '#fbbf24',
-      accentColor: 'text-amber-700',
-      dotBg: 'bg-amber-500',
-      dashArray: '58.8 326.7',
-      dashOffset: '-215.6'
-    },
-    { 
-      country: 'Costa Rica', 
-      flag: '🇨🇷', 
-      code: 'CR', 
-      revenue: '$1,660', 
-      share: 9, 
-      users: 37,
-      color: '#ef4444',
-      hoverColor: '#f87171',
-      accentColor: 'text-red-700',
-      dotBg: 'bg-red-500',
-      dashArray: '29.4 326.7',
-      dashOffset: '-274.4'
-    },
-    { 
-      country: isEn ? 'Other' : 'Otros', 
-      flag: '🌐', 
-      code: 'LA', 
-      revenue: '$1,292', 
-      share: 7, 
-      users: 29,
-      color: '#8b5cf6',
-      hoverColor: '#a78bfa',
-      accentColor: 'text-purple-700',
-      dotBg: 'bg-purple-500',
-      dashArray: '22.9 326.7',
-      dashOffset: '-303.8'
-    },
-  ];
-
-  const activeRegionCode = hoveredRegion || selectedRegion;
-  const activeRegion = regionRevenues.find(r => r.code === activeRegionCode);
-
-  // Dynamic Student Categories CircleGraph state
-  const [hoveredStudentCategory, setHoveredStudentCategory] = useState<string | null>(null);
-  const [selectedStudentCategory, setSelectedStudentCategory] = useState<string | null>(null);
-
-  const studentCategories = [
-    {
-      id: 'estudiantes',
-      label: isEn ? 'Academics' : 'Estudiantes',
-      shortLabel: isEn ? 'Academics' : 'Estudiantes',
-      count: 62,
-      percentage: '38.8%',
-      color: '#059669',
-      hoverColor: '#10b981',
-      accentColor: 'text-emerald-700',
-      dotBg: 'bg-emerald-600',
-      dashArray: '126.6 326.7',
-      dashOffset: '0'
-    },
-    {
-      id: 'negocios',
-      label: isEn ? 'Business' : 'Negocios',
-      shortLabel: isEn ? 'Business' : 'Negocios',
-      count: 54,
-      percentage: '33.8%',
-      color: '#4f46e5',
-      hoverColor: '#6366f1',
-      accentColor: 'text-indigo-700',
-      dotBg: 'bg-indigo-600',
-      dashArray: '110.3 326.7',
-      dashOffset: '-126.6'
-    },
-    {
-      id: 'turistas',
-      label: isEn ? 'Tourists' : 'Turistas',
-      shortLabel: isEn ? 'Tourists' : 'Turistas',
-      count: 32,
-      percentage: '20.0%',
-      color: '#0284c7',
-      hoverColor: '#38bdf8',
-      accentColor: 'text-sky-700',
-      dotBg: 'bg-sky-600',
-      dashArray: '65.3 326.7',
-      dashOffset: '-236.9'
-    },
-    {
-      id: 'docentes',
-      label: isEn ? 'Teachers' : 'Docentes',
-      shortLabel: isEn ? 'Teachers' : 'Docentes',
-      count: 12,
-      percentage: '7.5%',
-      color: '#8b5cf6',
-      hoverColor: '#a78bfa',
-      accentColor: 'text-purple-700',
-      dotBg: 'bg-purple-600',
-      dashArray: '24.5 326.7',
-      dashOffset: '-302.2'
-    }
-  ];
-
-  const activeStudentCatId = hoveredStudentCategory || selectedStudentCategory;
-  const activeStudentCat = studentCategories.find(c => c.id === activeStudentCatId);
-
-  // Dynamic Demographic Info CircleGraph state for each individual chart
-  const [hoveredGenderItem, setHoveredGenderItem] = useState<string | null>(null);
-  const [selectedGenderItem, setSelectedGenderItem] = useState<string | null>(null);
-
-  const [hoveredAgeItem, setHoveredAgeItem] = useState<string | null>(null);
-  const [selectedAgeItem, setSelectedAgeItem] = useState<string | null>(null);
-
-  // 1. Gender Demographic Items
-  const genderItems = [
-    {
-      id: 'hombres',
-      label: isEn ? 'Men' : 'Hombres',
-      shortLabel: isEn ? 'Men' : 'Hombres',
-      count: 84,
-      percentage: '52.5%',
-      subtitle: isEn ? '84 enrolled' : '84 inscritos',
-      color: '#0284c7',
-      hoverColor: '#38bdf8',
-      accentColor: 'text-sky-700',
-      dotBg: 'bg-sky-600',
-      dashArray: '171.5 326.7',
-      dashOffset: '0'
-    },
-    {
-      id: 'mujeres',
-      label: isEn ? 'Women' : 'Mujeres',
-      shortLabel: isEn ? 'Women' : 'Mujeres',
-      count: 60,
-      percentage: '37.5%',
-      subtitle: isEn ? '60 enrolled' : '60 inscritos',
-      color: '#ec4899',
-      hoverColor: '#f472b6',
-      accentColor: 'text-pink-700',
-      dotBg: 'bg-pink-500',
-      dashArray: '122.5 326.7',
-      dashOffset: '-171.5'
-    },
-    {
-      id: 'lgtb',
-      label: 'LGTB+',
-      shortLabel: 'LGTB+',
-      count: 16,
-      percentage: '10.0%',
-      subtitle: isEn ? '16 enrolled' : '16 inscritos',
-      color: '#8b5cf6',
-      hoverColor: '#a78bfa',
-      accentColor: 'text-purple-700',
-      dotBg: 'bg-purple-600',
-      dashArray: '32.7 326.7',
-      dashOffset: '-294.0'
-    }
-  ];
-
-  // 2. Age Demographic Items
-  const ageItems = [
-    {
-      id: 'age_18_25',
-      label: '18 - 25 ' + (isEn ? 'years' : 'años'),
-      shortLabel: '18 - 25',
-      count: 45,
-      percentage: '28.1%',
-      subtitle: isEn ? '45 enrolled' : '45 inscritos',
-      color: '#f59e0b',
-      hoverColor: '#fbbf24',
-      accentColor: 'text-amber-700',
-      dotBg: 'bg-amber-500',
-      dashArray: '91.8 326.7',
-      dashOffset: '0'
-    },
-    {
-      id: 'age_26_40',
-      label: '26 - 40 ' + (isEn ? 'years' : 'años'),
-      shortLabel: '26 - 40',
-      count: 65,
-      percentage: '40.6%',
-      subtitle: isEn ? '65 enrolled' : '65 inscritos',
-      color: '#10b981',
-      hoverColor: '#34d399',
-      accentColor: 'text-emerald-700',
-      dotBg: 'bg-emerald-500',
-      dashArray: '132.6 326.7',
-      dashOffset: '-91.8'
-    },
-    {
-      id: 'age_41_60',
-      label: '41 - 60 ' + (isEn ? 'years' : 'años'),
-      shortLabel: '41 - 60',
-      count: 36,
-      percentage: '22.5%',
-      subtitle: isEn ? '36 enrolled' : '36 inscritos',
-      color: '#6366f1',
-      hoverColor: '#818cf8',
-      accentColor: 'text-indigo-700',
-      dotBg: 'bg-indigo-500',
-      dashArray: '73.5 326.7',
-      dashOffset: '-224.4'
-    },
-    {
-      id: 'age_60_plus',
-      label: '60+ ' + (isEn ? 'years' : 'años'),
-      shortLabel: '60+',
-      count: 14,
-      percentage: '8.8%',
-      subtitle: isEn ? '14 enrolled' : '14 inscritos',
-      color: '#ec4899',
-      hoverColor: '#f472b6',
-      accentColor: 'text-pink-700',
-      dotBg: 'bg-pink-500',
-      dashArray: '28.8 326.7',
-      dashOffset: '-297.9'
-    }
-  ];
-
-  // Dynamic Interactive Organization Donut Chart State
-  const [hoveredOrgCategory, setHoveredOrgCategory] = useState<string | null>(null);
-  const [selectedOrgCategory, setSelectedOrgCategory] = useState<string | null>(null);
-
-  // Dynamic Interactive Modality Donut Chart State
-  const [hoveredModalityCategory, setHoveredModalityCategory] = useState<string | null>(null);
-  const [selectedModalityCategory, setSelectedModalityCategory] = useState<string | null>(null);
-
-  const orgCategories = [
-    {
-      id: 'escuela',
-      label: isEn ? 'School' : 'Escuela',
-      shortLabel: isEn ? 'School' : 'Escuela',
-      orgCount: 3,
-      count: 72,
-      percentage: '60.5%',
-      color: '#0f766e',
-      hoverColor: '#14b8a6',
-      accentColor: 'text-teal-700',
-      badgeColor: 'bg-teal-100 text-teal-800 border-teal-200',
-      dotBg: 'bg-teal-600',
-      activeBg: 'bg-teal-50/80 border-teal-300 shadow-xs',
-      dashArray: '197.7 326.7',
-      dashOffset: '0'
-    },
-    {
-      id: 'academia',
-      label: isEn ? 'Academy' : 'Academia',
-      shortLabel: isEn ? 'Academy' : 'Academia',
-      orgCount: 3,
-      count: 36,
-      percentage: '30.3%',
-      color: '#7e22ce',
-      hoverColor: '#a855f7',
-      accentColor: 'text-purple-700',
-      badgeColor: 'bg-purple-100 text-purple-800 border-purple-200',
-      dotBg: 'bg-purple-600',
-      activeBg: 'bg-purple-50/80 border-purple-300 shadow-xs',
-      dashArray: '98.8 326.7',
-      dashOffset: '-197.7'
-    },
-    {
-      id: 'empresa',
-      label: isEn ? 'Company' : 'Empresa',
-      shortLabel: isEn ? 'Company' : 'Empresa',
-      orgCount: 1,
-      count: 6,
-      percentage: '5.0%',
-      color: '#be123c',
-      hoverColor: '#f43f5e',
-      accentColor: 'text-rose-700',
-      badgeColor: 'bg-rose-100 text-rose-800 border-rose-200',
-      dotBg: 'bg-rose-600',
-      activeBg: 'bg-rose-50/80 border-rose-300 shadow-xs',
-      dashArray: '16.5 326.7',
-      dashOffset: '-296.5'
-    },
-    {
-      id: 'independiente',
-      label: isEn ? 'Independent' : 'Independiente',
-      shortLabel: isEn ? 'Independent' : 'Independiente',
-      orgCount: 5,
-      count: 5,
-      percentage: '4.2%',
-      color: '#d97706',
-      hoverColor: '#f59e0b',
-      accentColor: 'text-amber-700',
-      badgeColor: 'bg-amber-100 text-amber-800 border-amber-200',
-      dotBg: 'bg-amber-600',
-      activeBg: 'bg-amber-50/80 border-amber-300 shadow-xs',
-      dashArray: '13.7 326.7',
-      dashOffset: '-313.0'
-    }
-  ];
-
-  const modalityCategories = [
-    {
-      id: 'en_linea',
-      label: isEn ? 'Online' : 'En línea',
-      shortLabel: isEn ? 'Online' : 'En línea',
-      count: 7,
-      percentage: '58.3%',
-      color: '#2563eb',
-      hoverColor: '#3b82f6',
-      accentColor: 'text-blue-700',
-      dotBg: 'bg-blue-600',
-      dashArray: '190.6 326.7',
-      dashOffset: '0'
-    },
-    {
-      id: 'hibrido',
-      label: isEn ? 'Hybrid System' : 'Sistema híbrido',
-      shortLabel: isEn ? 'Hybrid' : 'Híbrido',
-      count: 3,
-      percentage: '25.0%',
-      color: '#7c3aed',
-      hoverColor: '#8b5cf6',
-      accentColor: 'text-violet-700',
-      dotBg: 'bg-violet-600',
-      dashArray: '81.7 326.7',
-      dashOffset: '-190.6'
-    },
-    {
-      id: 'personalmente',
-      label: isEn ? 'In-Person' : 'Personalmente',
-      shortLabel: isEn ? 'In-Person' : 'Personalmente',
-      count: 2,
-      percentage: '16.7%',
-      color: '#d97706',
-      hoverColor: '#f59e0b',
-      accentColor: 'text-amber-700',
-      dotBg: 'bg-amber-600',
-      dashArray: '54.5 326.7',
-      dashOffset: '-272.3'
-    }
-  ];
-
-  const activeOrgId = hoveredOrgCategory || selectedOrgCategory;
-  const activeOrg = orgCategories.find(c => c.id === activeOrgId);
-
-  const activeModalityId = hoveredModalityCategory || selectedModalityCategory;
-  const activeModality = modalityCategories.find(c => c.id === activeModalityId);
-
-  const activeGenderId = hoveredGenderItem || selectedGenderItem;
-  const activeGenderItem = genderItems.find(d => d.id === activeGenderId);
-
-  const activeAgeId = hoveredAgeItem || selectedAgeItem;
-  const activeAgeItem = ageItems.find(d => d.id === activeAgeId);
-
-  // Mock student stats & diagnostics state for demonstration
-  const [studentsList, setStudentsList] = useState([
-    { id: 'STU-001', name: 'Federico Sandoval (Student View)', email: 'theorangesnowman@gmail.com', civicsScore: '94/128', streak: 14, fluency: '88% (B2)', status: 'Active' },
-    { id: 'STU-002', name: 'Maria Rodriguez', email: 'maria.rodriguez@example.com', civicsScore: '112/128', streak: 21, fluency: '92% (C1)', status: 'Active' },
-    { id: 'STU-003', name: 'Carlos Mendez', email: 'carlos.m@example.com', civicsScore: '45/128', streak: 3, fluency: '64% (A2)', status: 'Pending Review' }
-  ]);
-
-  const [diagnosticBookings, setDiagnosticBookings] = useState([
-    { id: 'DIAG-101', studentName: 'Maria Rodriguez', date: '2026-08-30 15:00', type: '1-on-1 Diagnostic ($29)', status: 'Confirmed', paid: true },
-    { id: 'DIAG-102', studentName: 'Carlos Mendez', date: '2026-09-02 11:00', type: 'Monthly Intensive ($199)', status: 'Pending Slot', paid: true }
-  ]);
-
-  const [adminPhotoUrl, setAdminPhotoUrl] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('voyager_user_account');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.photoURL || parsed.avatarUrl) return parsed.photoURL || parsed.avatarUrl;
-      }
-      return localStorage.getItem('voyager_admin_photo_url') || '';
-    } catch (e) {
-      return '';
-    }
-  });
-
-  const [serverAuth, setServerAuth] = useState<ServerAuthContext | null>(() => getCachedServerAuthContext());
-
-  // Derive authenticated user strictly from live Firebase Auth + server-verified /api/auth/me role
-  const syncVerifiedUser = (ctx: ServerAuthContext | null) => {
-    const fbUser = auth.currentUser;
-    if (!fbUser || !ctx?.authenticated) {
-      setCurrentUser(null);
-      return;
-    }
-    if (fbUser.photoURL) {
-      setAdminPhotoUrl(fbUser.photoURL);
-    }
-    setCurrentUser({
-      name: fbUser.displayName || (ctx.isAdmin ? 'Administrator' : 'User'),
-      email: ctx.email || fbUser.email || '',
-      role: ctx.role,
-      isAdmin: ctx.isAdmin,
-      adminId: ctx.isAdmin ? 'ADMIN-VOYAGER-001' : undefined,
-    });
-  };
-
+  // Keep Firebase Auth & server-verified role context synchronized
   useEffect(() => {
-    let active = true;
-    const initialCtx = getCachedServerAuthContext();
-    setServerAuth(initialCtx);
-    syncVerifiedUser(initialCtx);
-
-    if (auth.currentUser && !initialCtx) {
-      void fetchServerAuthContext(auth.currentUser).then((ctx) => {
-        if (!active) return;
-        setServerAuth(ctx);
-        syncVerifiedUser(ctx);
-      });
-    }
-
-    const unsubServerAuth = subscribeServerAuthContext((ctx) => {
-      if (!active) return;
+    const unsubServer = subscribeServerAuthContext((ctx) => {
       setServerAuth(ctx);
-      syncVerifiedUser(ctx);
+      setAuthResolved(true);
     });
 
-    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
-      if (!active) return;
-      if (!fbUser) {
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      if (!user || user.isAnonymous) {
         setServerAuth(null);
-        setCurrentUser(null);
-      } else {
-        void fetchServerAuthContext(fbUser).then((ctx) => {
-          if (!active) return;
-          setServerAuth(ctx);
-          syncVerifiedUser(ctx);
-        });
+        setAuthResolved(true);
+        return;
       }
+      setAuthResolved(false);
+      fetchServerAuthContext(user)
+        .then((ctx) => {
+          setServerAuth(ctx);
+          setAuthResolved(true);
+        })
+        .catch(() => {
+          setAuthResolved(true);
+        });
     });
 
     return () => {
-      active = false;
-      unsubServerAuth();
+      unsubServer();
       unsubAuth();
     };
   }, []);
 
+  const isAdminAuthenticated = Boolean(
+    firebaseUser &&
+      !firebaseUser.isAnonymous &&
+      serverAuth?.authenticated &&
+      serverAuth.uid === firebaseUser.uid &&
+      serverAuth.isAdmin
+  );
+
+  const isVerifiedGlobalOwner = Boolean(
+    isAdminAuthenticated && serverAuth?.isSuperAdmin && serverAuth?.role === 'SUPER_ADMIN'
+  );
+
+  const activePassportRole: PassportRole = useMemo(() => {
+    if (!isAdminAuthenticated) return 'student';
+    return resolvePassportRole(simulatedRole);
+  }, [isAdminAuthenticated, simulatedRole]);
+
+  const identityScopeKey = `${firebaseUser?.uid || 'anon'}|${serverAuth?.role || 'NONE'}|${
+    serverAuth?.institutionId || 'none'
+  }|${activePassportRole}`;
+
+  useEffect(() => {
+    const handleVoiceNavigate = (event: Event) => {
+      if (!isAdminAuthenticated) return;
+      const section = (event as CustomEvent<{ section?: VoiceAssistantSection }>).detail?.section;
+      if (!section) return;
+      if (section.startsWith('owner_')) {
+        if (!isVerifiedGlobalOwner || activePassportRole !== 'owner') return;
+        if (section === 'owner_overview' || section === 'owner_infographics') setOwnerSummaryTab('overview');
+        else if (section === 'owner_economy') setOwnerSummaryTab('economy');
+        else if (section === 'owner_governance') setOwnerOpsTab('governance');
+        return;
+      }
+      if (section.startsWith('admin_')) {
+        if (activePassportRole !== 'admin' && activePassportRole !== 'owner') return;
+        if (section === 'admin_overview' || section === 'admin_infographics') setInstSummaryTab('overview');
+        else if (section === 'admin_financial') setInstSummaryTab('financial');
+        else if (section === 'admin_teachers') setInstDirectoryTab('teachers');
+        else if (section === 'admin_classes') setInstDirectoryTab('classes');
+        else if (section === 'admin_students') setInstDirectoryTab('students');
+      }
+    };
+    window.addEventListener(VOYAGER_ASSISTANT_NAVIGATE_EVENT, handleVoiceNavigate);
+    return () => window.removeEventListener(VOYAGER_ASSISTANT_NAVIGATE_EVENT, handleVoiceNavigate);
+  }, [isAdminAuthenticated, isVerifiedGlobalOwner, activePassportRole]);
+
+  const clearTransientAdminState = useCallback(() => {
+    requestEpochRef.current += 1;
+    setStudentStats(null);
+    setGlobalTeachers([]);
+    setGlobalRequests([]);
+    setLoadingData(false);
+    setLastUpdatedLabel(null);
+    setNotification(null);
+    setOwnerSummaryTab('overview');
+    setOwnerOpsTab('governance');
+    setInstSummaryTab('overview');
+    setInstDirectoryTab('teachers');
+  }, []);
+
+  const loadScopedAdminData = useCallback(async () => {
+    if (!isAdminAuthenticated) {
+      clearTransientAdminState();
+      return;
+    }
+
+    const epoch = ++requestEpochRef.current;
+
+    // Owner view (strictly verified SUPER_ADMIN in 'owner' context)
+    if (isVerifiedGlobalOwner && activePassportRole === 'owner') {
+      setLoadingData(true);
+      try {
+        const [statsRes, teachersRes, requestsRes] = await Promise.all([
+          DataSourceProvider.getStudentStats({ scope: 'global' }),
+          syncTeacherProfilesFromFirestore().catch(() => [] as TeacherProfileConfig[]),
+          syncPrivateLessonRequestsFromFirestore().catch(() => [] as PrivateLessonRequest[]),
+        ]);
+        if (requestEpochRef.current !== epoch) return;
+        setStudentStats(statsRes);
+        setGlobalTeachers(Array.isArray(teachersRes) ? teachersRes : []);
+        setGlobalRequests(Array.isArray(requestsRes) ? requestsRes : []);
+        setLastUpdatedLabel(
+          new Date().toLocaleTimeString(isEn ? 'en-US' : 'es-MX', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        );
+      } finally {
+        if (requestEpochRef.current === epoch) {
+          setLoadingData(false);
+        }
+      }
+      return;
+    }
+
+    // Institutional Administrator view (strictly single-institution scope; NEVER global /users scan)
+    if (activePassportRole === 'admin') {
+      setLoadingData(true);
+      try {
+        const statsRes = await DataSourceProvider.getStudentStats({ scope: 'institutional' });
+        if (requestEpochRef.current !== epoch) return;
+        setStudentStats(statsRes);
+        setGlobalTeachers([]);
+        setGlobalRequests([]);
+        setLastUpdatedLabel(
+          new Date().toLocaleTimeString(isEn ? 'en-US' : 'es-MX', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        );
+      } finally {
+        if (requestEpochRef.current === epoch) {
+          setLoadingData(false);
+        }
+      }
+      return;
+    }
+
+    // Verified Super Admin currently viewing student or teacher context
+    setLoadingData(false);
+  }, [
+    isAdminAuthenticated,
+    isVerifiedGlobalOwner,
+    activePassportRole,
+    clearTransientAdminState,
+    isEn,
+  ]);
+
+  // Synchronous cleanup + reload whenever identity, server role, institution, or passport context changes
+  useEffect(() => {
+    clearTransientAdminState();
+    if (isAdminAuthenticated && (activePassportRole === 'owner' || activePassportRole === 'admin')) {
+      loadScopedAdminData();
+    }
+  }, [identityScopeKey, isAdminAuthenticated, activePassportRole, clearTransientAdminState, loadScopedAdminData]);
+
   const showNotify = (msg: string) => {
     setNotification(msg);
-    setTimeout(() => setNotification(null), 4000);
+    setTimeout(() => setNotification(null), 4500);
   };
 
-  // Reset actions
+  // Preserved local workspace reset actions (does NOT touch Firestore or cloud accounts)
   const handleResetScratch = (type: 'all' | 'progress' | 'chat' | 'cache') => {
     setIsResetting(true);
     setTimeout(() => {
@@ -894,1319 +307,975 @@ IMPORTANTE: Responde de forma fluida y natural en ${isEn ? 'English' : 'Español
       setIsResetting(false);
       showNotify(
         type === 'all'
-          ? (isEn ? 'USA Voyager system reset to zero state successfully!' : '¡Sistema USA Voyager reiniciado desde cero con éxito!')
-          : (isEn ? `Reset completed for category: ${type.toUpperCase()}` : `Reinicio completado para la categoría: ${type.toUpperCase()}`)
+          ? isEn
+            ? 'Local browser workspace reset completed. Cloud accounts and database records remain intact.'
+            : 'Espacio local del navegador reiniciado. Las cuentas y registros en la nube permanecen intactos.'
+          : isEn
+          ? `Local browser cache cleared for: ${type}`
+          : `Memoria local reiniciada para: ${type}`
       );
-    }, 600);
+    }, 350);
   };
 
-  const isAdminAuthenticated = Boolean(
-    auth.currentUser && serverAuth?.authenticated && serverAuth.isAdmin
+  // Compact donut breakdown strictly from real global private lesson requests (Owner view only)
+  const ownerRequestSegments: CompactDonutSegment[] = useMemo(() => {
+    if (globalRequests.length === 0) return [];
+    const total = globalRequests.length;
+    const confirmed = globalRequests.filter(
+      (r) => r.status === 'CONFIRMED' || r.status === 'COMPLETED'
+    ).length;
+    const pending = globalRequests.filter(
+      (r) =>
+        r.status === 'REQUEST_RECEIVED' ||
+        r.status === 'IN_TEACHER_REVIEW' ||
+        r.status === 'PROPOSAL_AVAILABLE' ||
+        r.status === 'IN_NEGOTIATION' ||
+        r.status === 'PENDING_PAYMENT'
+    ).length;
+    const closed = Math.max(0, total - confirmed - pending);
+
+    const segs: CompactDonutSegment[] = [];
+    if (confirmed > 0) {
+      segs.push({
+        label: isEn ? 'Confirmed / Completed' : 'Confirmadas o completadas',
+        pct: (confirmed / total) * 100,
+        count: confirmed,
+        color: '#0D1E4A',
+      });
+    }
+    if (pending > 0) {
+      segs.push({
+        label: isEn ? 'In review / Proposal' : 'En revisión o propuesta',
+        pct: (pending / total) * 100,
+        count: pending,
+        color: '#C59A27',
+      });
+    }
+    if (closed > 0) {
+      segs.push({
+        label: isEn ? 'Declined / Cancelled' : 'Rechazadas o canceladas',
+        pct: (closed / total) * 100,
+        count: closed,
+        color: '#94A3B8',
+      });
+    }
+    return segs;
+  }, [globalRequests, isEn]);
+
+  // Financial explanation rows in plain human Spanish / English (zero fabricated metrics)
+  const financialIndicators = useMemo(
+    () => [
+      {
+        labelEs: 'Ingresos mensuales recurrentes (IMR)',
+        labelEn: 'Monthly recurring revenue (MRR)',
+        helpEs: 'Suma mensual de membresías y clases recurrentes efectivamente cobradas y verificadas en servidor.',
+        helpEn: 'Monthly sum of memberships and recurring classes verified on the server.',
+      },
+      {
+        labelEs: 'Ingreso promedio por estudiante',
+        labelEn: 'Average revenue per student',
+        helpEs: 'Ingreso mensual promedio aportado por cada estudiante activo con servicio pagado.',
+        helpEn: 'Average monthly revenue contributed per active paying student.',
+      },
+      {
+        labelEs: 'Costo de conseguir un cliente',
+        labelEn: 'Customer acquisition cost',
+        helpEs: 'Inversión comercial promedio necesaria para incorporar a un nuevo estudiante o institución.',
+        helpEn: 'Average outreach cost required to enroll a new student or institution.',
+      },
+      {
+        labelEs: 'Valor aportado por un cliente durante su permanencia',
+        labelEn: 'Lifetime value during enrollment',
+        helpEs: 'Ingreso acumulado estimado a lo largo del tiempo real que permanece activo cada cliente.',
+        helpEn: 'Cumulative value contributed across the actual active retention period.',
+      },
+    ],
+    []
   );
 
+  if (isEmptyAdmin) {
+    return (
+      <div className="w-full max-w-4xl mx-auto p-6 md:p-8 animate-fade-in">
+        <VoyagerRoleStateCard
+          variant="empty"
+          eyebrow={isEn ? 'ADMINISTRATION' : 'ADMINISTRACIÓN'}
+          heading={isEn ? 'Empty workspace' : 'Panel vacío'}
+          body={
+            isEn
+              ? 'No administrative cards are active in this view.'
+              : 'No hay tarjetas administrativas activas en esta vista.'
+          }
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="flex-1 flex flex-col bg-white h-full overflow-hidden animate-fade-in font-sans text-[#231d17] text-left">
-      
-      {/* Toast Notification */}
+    <div
+      data-testid="admin-panel-root"
+      data-admin-scope={
+        !isAdminAuthenticated
+          ? 'unauthorized'
+          : isVerifiedGlobalOwner && activePassportRole === 'owner'
+          ? 'global-owner'
+          : activePassportRole === 'admin'
+          ? 'institutional-admin'
+          : activePassportRole
+      }
+      className="flex-1 flex flex-col bg-white h-full overflow-hidden animate-fade-in font-sans text-[#1F1A14] text-left"
+    >
+      {/* Inline notification bar */}
       {notification && (
-        <div className="bg-[#0D224A] text-amber-300 px-4 py-2.5 text-xs font-bold border-b-2 border-amber-400 flex items-center justify-between shadow-lg animate-bounce">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-amber-400" />
-            <span>{notification}</span>
+        <div className="bg-[var(--role-accent,#0D1E4A)] text-white px-4 py-2.5 text-xs font-medium flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-[#E8B931] shrink-0" />
+            <span className="truncate">{notification}</span>
           </div>
-          <button onClick={() => setNotification(null)} className="text-white/70 hover:text-white font-black text-xs">✕</button>
+          <button
+            type="button"
+            onClick={() => setNotification(null)}
+            className="text-white/80 hover:text-white text-xs font-semibold cursor-pointer"
+            aria-label={isEn ? 'Close notification' : 'Cerrar aviso'}
+          >
+            ✕
+          </button>
         </div>
       )}
 
-      {/* Main Container */}
-      <div id="admin-scroll-container" className="flex-1 overflow-y-auto px-3.5 pt-3 pb-6 flex flex-col gap-4 min-h-0 relative scroll-smooth">
-
-        {/* IF NOT AUTHENTICATED AS ADMIN, SHOW GATED GATEWAY */}
-        {!isAdminAuthenticated ? (
-          <div
-            data-testid="admin-restricted-portal"
-            className="my-auto py-8 px-4 text-center flex flex-col items-center justify-center gap-4"
-          >
-            <svg
-              data-testid="admin-restricted-warning-lock-icon"
-              viewBox="0 0 64 64"
-              fill="none"
-              className="w-32 h-32 shrink-0"
-              aria-hidden="true"
-            >
-              <path
-                d="M27.44 10.29 4.85 48a5.33 5.33 0 0 0 4.56 8h45.18a5.33 5.33 0 0 0 4.56-8L36.56 10.29a5.33 5.33 0 0 0-9.12 0Z"
-                fill="#2563EB"
-              />
-              <path
-                d="M26 35v-4.2a6 6 0 0 1 12 0V35"
-                stroke="#FFFFFF"
-                strokeWidth="3.2"
-                strokeLinecap="round"
-                fill="none"
-              />
-              <rect
-                x="22.5"
-                y="34.5"
-                width="19"
-                height="14.5"
-                rx="3"
-                fill="#FFFFFF"
-              />
-              <circle cx="32" cy="40.5" r="1.9" fill="#2563EB" />
-              <rect x="30.9" y="41.2" width="2.2" height="4.2" rx="1" fill="#2563EB" />
-            </svg>
-            <h3 className="text-base font-semibold text-black uppercase tracking-wide">
-              {isEn ? 'RESTRICTED PORTAL' : 'PORTAL RESTRINGIDO'}
-            </h3>
+      <div
+        id="admin-scroll-container"
+        className="flex-1 overflow-y-auto px-4 sm:px-5 pt-2 pb-6 flex flex-col gap-3 min-h-0 scroll-smooth"
+      >
+        {/* 1. STRICT SERVER-VERIFIED AUTHORIZATION GATE */}
+        {!authResolved ? (
+          <div className="my-auto py-12 flex flex-col items-center justify-center gap-3 text-center">
+            <RefreshCw className="w-6 h-6 text-slate-400 animate-spin" />
+            <p className="text-sm font-normal text-slate-600">
+              {isEn ? 'Verifying administrative permissions...' : 'Verificando permisos administrativos...'}
+            </p>
           </div>
-        ) : (
-          /* AUTHENTICATED SUPER ADMIN CONTENT */
-          <>
-            {/* MODULAR ADMIN ROLE SWITCHER BAR */}
-            <AdminRoleSwitcherBar selectedLang={selectedLang} onNavigateTab={onNavigateTab} className="mb-3" />
+        ) : !isAdminAuthenticated ? (
+          <div className="my-auto py-4 max-w-2xl mx-auto w-full">
+            <VoyagerRoleStateCard
+              variant="unauthorized"
+              testId="admin-restricted-portal"
+              eyebrow={isEn ? 'RESTRICTED ACCESS' : 'ACCESO RESTRINGIDO'}
+              heading={
+                isEn
+                  ? 'Administrative authorization required'
+                  : 'Se requiere autorización administrativa verificada'
+              }
+              body={
+                firebaseUser && !firebaseUser.isAnonymous
+                  ? isEn
+                    ? 'Your current account does not hold Institutional Administrator or Global Owner authorization on the server. No institutional or global records were loaded.'
+                    : 'Tu cuenta actual no tiene autorización de Administrador Institucional ni de Propietario Global verificada en el servidor. No se cargó ningún dato institucional ni global.'
+                  : isEn
+                  ? 'Sign in with a verified administrator account to access institutional management or global governance.'
+                  : 'Inicia sesión con una cuenta administrativa verificada para acceder a la gestión institucional o a la vista global.'
+              }
+              detail={
+                isEn
+                  ? 'Privacy protection: Voyager verifies roles on the server before displaying any institutional or global records.'
+                  : 'Protección de privacidad: Voyager verifica los roles en el servidor antes de mostrar cualquier registro institucional o global.'
+              }
+              actionLabel={
+                firebaseUser && !firebaseUser.isAnonymous
+                  ? isEn
+                    ? 'Return to My Profile'
+                    : 'Volver a Mi Perfil'
+                  : isEn
+                  ? 'Sign in with authorized account'
+                  : 'Iniciar sesión con cuenta autorizada'
+              }
+              onAction={() => {
+                if (firebaseUser && !firebaseUser.isAnonymous) {
+                  onNavigateTab?.('roadmap');
+                } else {
+                  onOpenAuthModal?.();
+                }
+              }}
+            />
+          </div>
+        ) : isVerifiedGlobalOwner && activePassportRole === 'owner' ? (
+          /* 2. EXCLUSIVE GLOBAL OWNER VIEW (SEPARATE FROM STUDENT & INSTITUTIONAL ADMIN) */
+          <div className="max-w-4xl mx-auto w-full flex flex-col gap-3" data-testid="global-owner-view">
+            {/* Verified Super Admin Role Switcher */}
+            <AdminRoleSwitcherBar selectedLang={selectedLang} />
 
-            {/* SIMULATED ROLE: STUDENT PERSPECTIVE */}
-            {simulatedRole === 'student' && (
-              <div className="space-y-4 animate-fade-in">
-                <div className="bg-blue-50/90 border-2 border-blue-300 p-5 rounded-3xl shadow-xs text-left">
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-xl font-bold shadow-xs">
-                        🎓
+            {/* Restored Original Interactive Circular Infographics (Global Authorized Scope) */}
+            {!hideTopStats && (
+              <AdminInfographicsSection
+                key={`infographics-global-${identityScopeKey}`}
+                selectedLang={selectedLang}
+                scope="global"
+                studentStats={studentStats}
+                loadingData={loadingData}
+                onRefresh={loadScopedAdminData}
+                onAskVoyager={onAskVoyager}
+              />
+            )}
+
+            {/* Folder Card 1: Visión general | Economía global */}
+            {!hideTopStats && (
+              <VoyagerFolderCard
+                ariaLabel={isEn ? 'Global summary tabs' : 'Pestañas de panorama global'}
+                activeTab={ownerSummaryTab}
+                onSelectTab={(id) => setOwnerSummaryTab(id as 'overview' | 'economy')}
+                tabs={[
+                  {
+                    id: 'overview',
+                    label: isEn ? 'Global Overview' : 'Visión general',
+                    sub: lastUpdatedLabel
+                      ? `${isEn ? 'Live' : 'Actualizado'} ${lastUpdatedLabel}`
+                      : undefined,
+                  },
+                  {
+                    id: 'economy',
+                    label: isEn ? 'Global Economy' : 'Economía global',
+                    sub: isEn ? 'On demand' : 'Detalle a demanda',
+                  },
+                ]}
+              >
+                {ownerSummaryTab === 'overview' ? (
+                  <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-5">
+                    <VoyagerHumanBriefCard
+                      whatLabel={isEn ? 'What is happening?' : '¿Qué está pasando?'}
+                      whatText={
+                        loadingData
+                          ? isEn
+                            ? 'Loading verified global platform counts...'
+                            : 'Consultando los registros globales verificados de la plataforma...'
+                          : studentStats?.source === 'firestore'
+                          ? isEn
+                            ? `There are ${studentStats.totalEnrolled} registered user accounts in Firestore, ${globalTeachers.length} configured teacher profiles, and ${globalRequests.length} private lesson requests recorded.`
+                            : `Actualmente existen ${studentStats.totalEnrolled} cuentas registradas en Firestore, ${globalTeachers.length} perfiles docentes configurados y ${globalRequests.length} solicitudes de clases privadas registradas.`
+                          : isEn
+                          ? 'Global user count could not be read from Firestore right now; no estimated or fictional figures are displayed.'
+                          : 'No se pudo consultar el conteo global en Firestore en este momento; no se muestran cifras estimadas ni ficticias.'
+                      }
+                      whyLabel={isEn ? 'Why does this matter?' : '¿Por qué importa?'}
+                      whyText={
+                        isEn
+                          ? 'This global view consolidates only verified server records so strategic decisions rely on real activity rather than sample numbers.'
+                          : 'Esta vista global muestra únicamente registros reales verificados para que tus decisiones estratégicas se basen en actividad real y no en cifras de demostración.'
+                      }
+                      actionLabel={isEn ? 'What can you do now?' : '¿Qué puedes hacer ahora?'}
+                      actionHint={
+                        onAskVoyager
+                          ? isEn
+                            ? 'Ask Voyager for a plain-language operational summary based on these verified totals, or inspect governance below.'
+                            : 'Puedes pedir a Voyager un resumen operativo claro con base en estos registros reales o revisar la gobernanza abajo.'
+                          : isEn
+                          ? 'Review governance and access boundaries in the second card below.'
+                          : 'Revisa los accesos y el estado del sistema en la segunda tarjeta.'
+                      }
+                      primaryButtonLabel={
+                        onAskVoyager
+                          ? isEn
+                            ? 'Ask Voyager for summary'
+                            : 'Pedir resumen a Voyager'
+                          : undefined
+                      }
+                      onPrimaryAction={
+                        onAskVoyager
+                          ? () =>
+                              onAskVoyager(
+                                isEn
+                                  ? `Give me a concise, plain-language executive summary for the Global Owner based strictly on these verified counts: ${studentStats?.totalEnrolled ?? 0} registered accounts, ${globalTeachers.length} teacher profiles, and ${globalRequests.length} private lesson requests. Do not invent revenue or missing metrics.`
+                                  : `Dame un resumen claro en español sencillo para el Propietario Global usando únicamente estos datos reales verificados: ${studentStats?.totalEnrolled ?? 0} cuentas registradas, ${globalTeachers.length} perfiles docentes y ${globalRequests.length} solicitudes de clases privadas. No inventes ingresos ni métricas no conectadas.`
+                              )
+                          : undefined
+                      }
+                    />
+
+                    {/* Essential Measured Counters */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          {isEn ? 'Registered accounts' : 'Cuentas registradas'}
+                        </div>
+                        <div className="text-2xl font-bold text-[#0D1E4A] mt-1 tabular-nums">
+                          {studentStats?.source === 'firestore' ? studentStats.totalEnrolled : '—'}
+                        </div>
+                        <div className="text-xs font-normal text-slate-600 mt-1">
+                          {studentStats?.source === 'firestore'
+                            ? isEn
+                              ? 'Measured in Firestore'
+                              : 'Dato real en Firestore'
+                            : isEn
+                            ? 'Unavailable right now'
+                            : 'No disponible ahora'}
+                        </div>
                       </div>
-                      <div>
-                        <h3 className="text-sm font-black text-blue-950 uppercase tracking-wide">
-                          {isEn ? 'SIMULATED STUDENT PERSPECTIVE' : 'PERSPECTIVA SIMULADA DE ESTUDIANTE'}
-                        </h3>
-                        <p className="text-xs text-blue-900 font-medium">
-                          {isEn 
-                            ? 'Previewing student learning dashboard, Civics 128 mastery, and active progress.' 
-                            : 'Previsualizando panel de aprendizaje, dominio de Cívica 128 y progreso activo del estudiante.'}
-                        </p>
+
+                      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          {isEn ? 'Teacher profiles' : 'Perfiles docentes'}
+                        </div>
+                        <div className="text-2xl font-bold text-[#0D1E4A] mt-1 tabular-nums">
+                          {globalTeachers.length}
+                        </div>
+                        <div className="text-xs font-normal text-slate-600 mt-1">
+                          {isEn ? 'Configured in directory' : 'Configurados en el sistema'}
+                        </div>
+                      </div>
+
+                      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          {isEn ? 'Private class requests' : 'Solicitudes de clases'}
+                        </div>
+                        <div className="text-2xl font-bold text-[#0D1E4A] mt-1 tabular-nums">
+                          {globalRequests.length}
+                        </div>
+                        <div className="text-xs font-normal text-slate-600 mt-1">
+                          {isEn ? 'Recorded in Firestore' : 'Registradas en el sistema'}
+                        </div>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onNavigateTab && onNavigateTab('roadmap')}
-                      className="bg-[#0D224A] hover:bg-[#1A365D] text-amber-300 px-4 py-2 rounded-full font-black text-xs uppercase flex items-center gap-2 transition-all shadow-2xs cursor-pointer"
-                    >
-                      <span>{isEn ? 'Launch Student Roadmap' : 'Lanzar Ruta de Estudiante'}</span>
-                      <ChevronRight className="w-4 h-4 text-amber-400" />
-                    </button>
+                    {/* Compact Left-Aligned Donut ONLY when real requests exist */}
+                    {ownerRequestSegments.length > 0 && (
+                      <VoyagerCompactDonut
+                        title={
+                          isEn
+                            ? 'Private class requests by current status'
+                            : 'Estado actual de las solicitudes de clases privadas'
+                        }
+                        centerValue={globalRequests.length}
+                        centerLabel={isEn ? 'requests' : 'solicitudes'}
+                        segments={ownerRequestSegments}
+                      />
+                    )}
                   </div>
-
-                  {/* STUDENT HIGHLIGHT METRICS */}
-                  <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4">
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">{isEn ? 'Student ID' : 'ID Estudiante'}</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug font-mono">STU-001</span>
-                      <span className="block text-[10px] font-medium text-emerald-600 mt-0.5">✓ {isEn ? 'Verified Account' : 'Cuenta Verificada'}</span>
+                ) : (
+                  /* Economía global (details on demand — plain Spanish first, zero invented figures) */
+                  <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-4">
+                    <div>
+                      <h3 className="text-base font-bold text-[#0D1E4A]">
+                        {isEn
+                          ? 'Financial indicators (details on demand)'
+                          : 'Indicadores financieros (detalle a demanda)'}
+                      </h3>
+                      <p className="text-sm font-normal text-slate-600 mt-1 leading-relaxed">
+                        {isEn
+                          ? 'No verified server-side billing aggregation is connected to this view yet. Rather than showing estimates or demo amounts, each indicator displays its real availability status.'
+                          : 'Aún no hay un resumen contable verificado conectado en servidor para esta vista. En lugar de mostrar estimaciones o cifras de demostración, cada indicador refleja su disponibilidad real.'}
+                      </p>
                     </div>
 
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">{isEn ? 'Civics 128 Score' : 'Puntaje Cívica 128'}</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug">94 / 128</span>
-                      <span className="block text-[10px] font-medium text-emerald-600 mt-0.5">73.4% {isEn ? 'Mastery' : 'Dominio'}</span>
+                    <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+                      {financialIndicators.map((item) => (
+                        <div
+                          key={item.labelEn}
+                          className="p-4 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-[#111827]">
+                              {isEn ? item.labelEn : item.labelEs}
+                            </div>
+                            <div className="text-xs font-normal text-slate-600 mt-0.5 leading-relaxed">
+                              {isEn ? item.helpEn : item.helpEs}
+                            </div>
+                          </div>
+                          <div className="text-left sm:text-right shrink-0">
+                            <div className="text-sm font-semibold text-slate-700 tabular-nums">—</div>
+                            <div className="text-[11px] font-normal text-slate-500">
+                              {isEn
+                                ? 'Pending server billing feed'
+                                : 'Pendiente de fuente verificada en servidor'}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
 
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">{isEn ? 'Daily Streak' : 'Racha Diaria'}</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug">🔥 14 {isEn ? 'Days' : 'Días'}</span>
-                      <span className="block text-[10px] font-medium text-slate-500 mt-0.5">{isEn ? 'Active Learner' : 'Estudiante Activo'}</span>
-                    </div>
-
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">{isEn ? 'Fluency Assessment' : 'Diagnóstico Fluidez'}</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug">88% (B2)</span>
-                      <span className="block text-[10px] font-medium text-emerald-600 mt-0.5">{isEn ? 'Intermediate' : 'Intermedio'}</span>
-                    </div>
-
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">{isEn ? 'Primary Goal' : 'Meta Principal'}</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug truncate">🇺🇸 Naturalization</span>
-                      <span className="block text-[10px] font-medium text-blue-700 mt-0.5">{isEn ? 'Interview Prep' : 'Prep Entrevista'}</span>
-                    </div>
-                  </div>
-
-                  {/* REGISTERED STUDENTS LIST PREVIEW */}
-                  <div className="bg-white rounded-2xl border border-blue-200 overflow-hidden shadow-2xs">
-                    <div className="bg-[#0D224A] text-white px-3.5 py-2.5 text-xs font-black uppercase tracking-wider flex items-center justify-between">
-                      <span className="text-amber-300">{isEn ? 'STUDENT DATABASE MONITOR' : 'MONITOR BASE DE DATOS DE ESTUDIANTES'}</span>
-                      <span className="text-[10px] bg-amber-400/20 text-amber-300 px-2 py-0.5 rounded-full border border-amber-400/30 font-bold">
-                        {isEn ? 'ADMIN ACCESS' : 'ACCESO ADMIN'}
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-normal text-slate-700 leading-relaxed flex items-start gap-2.5">
+                      <Lock className="w-4 h-4 text-[#0D1E4A] shrink-0 mt-0.5" />
+                      <span>
+                        {isEn
+                          ? 'Human authorization rule: Voyager never modifies prices, applies unauthorized discounts, or executes financial changes autonomously.'
+                          : 'Regla de autorización humana: Voyager nunca modifica precios, otorga descuentos no autorizados ni ejecuta cambios financieros de forma autónoma.'}
                       </span>
                     </div>
-
-                    <div className="divide-y divide-slate-100 text-xs">
-                      {studentsList.map((s) => (
-                        <div key={s.id} className="p-3 flex items-center justify-between hover:bg-slate-50">
-                          <div>
-                            <div className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                              <span>{s.name}</span>
-                              <span className="text-[10px] font-mono font-black bg-blue-100 text-blue-950 px-2 py-0.5 rounded-md border border-blue-300 shadow-2xs">
-                                ID: {s.id}
-                              </span>
-                              <span className="text-[10px] text-slate-500 font-normal">({s.email})</span>
-                            </div>
-                            <div className="text-[11px] text-slate-700 flex flex-wrap items-center gap-3 mt-1">
-                              <span className="font-bold text-blue-900">🏛️ Civics: {s.civicsScore}</span>
-                              <span className="font-bold text-amber-700">🔥 Streak: {s.streak} Days</span>
-                              <span className="font-bold text-emerald-800">🗣️ Fluency: {s.fluency}</span>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => showNotify(isEn ? `Inspecting details for ${s.name}` : `Inspeccionando detalles de ${s.name}`)}
-                            className="bg-slate-100 hover:bg-slate-200 text-slate-900 font-bold text-xs px-3 py-1 rounded-full cursor-pointer transition-all"
-                          >
-                            {isEn ? 'Details' : 'Detalles'}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
                   </div>
-                </div>
-              </div>
+                )}
+              </VoyagerFolderCard>
             )}
 
-            {/* SIMULATED ROLE: TEACHER PERSPECTIVE */}
-            {simulatedRole === 'teacher' && (
-              <div className="space-y-4 animate-fade-in">
-                <div className="bg-amber-50/90 border-2 border-amber-300 p-5 rounded-3xl shadow-xs text-left">
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-10 h-10 rounded-2xl bg-amber-600 text-white flex items-center justify-center text-xl font-bold shadow-xs">
-                        👩‍🏫
+            {/* Folder Card 2: Gobernanza y accesos | Sistema y reinicio */}
+            <VoyagerFolderCard
+              ariaLabel={isEn ? 'Global governance tabs' : 'Pestañas de gobernanza y sistema'}
+              activeTab={ownerOpsTab}
+              onSelectTab={(id) => setOwnerOpsTab(id as 'governance' | 'system')}
+              tabs={[
+                {
+                  id: 'governance',
+                  label: isEn ? 'Governance & Access' : 'Gobernanza y accesos',
+                },
+                {
+                  id: 'system',
+                  label: isEn ? 'Local Workspace Reset' : 'Sistema y reinicio',
+                },
+              ]}
+            >
+              {ownerOpsTab === 'governance' ? (
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-5">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#0D1E4A]">
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>{isEn ? 'Role Boundaries' : 'Separación de roles'}</span>
                       </div>
-                      <div>
-                        <h3 className="text-sm font-black text-amber-950 uppercase tracking-wide">
-                          {isEn ? 'SIMULATED TEACHER / LA PROFE PERSPECTIVE' : 'PERSPECTIVA SIMULADA DE PROFESOR / LA PROFE'}
-                        </h3>
-                        <p className="text-xs text-amber-900 font-medium">
-                          {isEn 
-                            ? 'Managing 1-on-1 diagnostic sessions ($29), student phonetics logs, and monthly packages.' 
-                            : 'Gestionando citas diagnósticas 1-a-1 ($29), bitácoras fonéticas y planes mensuales.'}
-                        </p>
+                      <p className="text-sm font-normal text-slate-700 leading-relaxed">
+                        {isEn
+                          ? 'Each role sees only its authorized scope: students see their own profile, teachers see assigned students, institutional admins see only their institution, and only the verified Global Owner can switch contexts.'
+                          : 'Cada rol accede únicamente a su ámbito autorizado: el estudiante ve solo su perfil, el docente a sus alumnos asignados, el administrador institucional solo a su institución y únicamente el Propietario Global verificado puede cambiar de contexto.'}
+                      </p>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#0D1E4A]">
+                        <Building2 className="w-4 h-4" />
+                        <span>{isEn ? 'Multi-institution Directory' : 'Directorio multi-institución'}</span>
+                      </div>
+                      <p className="text-sm font-normal text-slate-700 leading-relaxed">
+                        {isEn
+                          ? 'Institutional summary collections are not yet enabled in Firestore rules. Global overview stays strictly scoped to verified existing collections.'
+                          : 'La colección consolidada de instituciones aún no está habilitada en las reglas actuales. La vista global se mantiene estrictamente dentro de las colecciones reales ya autorizadas.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Real Teachers List (if any) */}
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                      {isEn ? 'Configured Teacher Directory' : 'Docentes configurados en el sistema'}
+                    </div>
+                    {globalTeachers.length === 0 ? (
+                      <VoyagerRoleStateCard
+                        variant="empty"
+                        eyebrow={isEn ? 'TEACHERS' : 'DOCENTES'}
+                        heading={
+                          isEn ? 'No teacher profiles loaded' : 'Sin perfiles docentes cargados'
+                        }
+                        body={
+                          isEn
+                            ? 'No teacher records were returned from Firestore for this view.'
+                            : 'No se encontraron registros docentes sincronizados en Firestore.'
+                        }
+                      />
+                    ) : (
+                      <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+                        {globalTeachers.map((t) => (
+                          <div
+                            key={t.id}
+                            className="p-3.5 bg-white flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div>
+                              <div className="text-sm font-semibold text-[#111827]">{t.name}</div>
+                              <div className="text-xs font-normal text-slate-600">
+                                {isEn ? t.roleTitleEn : t.roleTitleEs} · {t.email}
+                              </div>
+                            </div>
+                            <div className="text-xs font-normal text-slate-600 tabular-nums">
+                              ${t.hourlyRateUsd} USD/{isEn ? 'hr' : 'h'} ·{' '}
+                              {t.googleCalendarConnected
+                                ? isEn
+                                  ? 'Calendar connected'
+                                  : 'Calendario conectado'
+                                : isEn
+                                ? 'Manual schedule'
+                                : 'Horario manual'}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Real Private Lesson Requests Summary (if any) */}
+                  {globalRequests.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                        {isEn ? 'Recent Private Lesson Requests' : 'Solicitudes recientes de clases privadas'}
+                      </div>
+                      <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+                        {globalRequests.slice(0, 6).map((req) => (
+                          <div
+                            key={req.id}
+                            className="p-3.5 bg-white flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div>
+                              <div className="text-sm font-semibold text-[#111827]">
+                                {req.studentName} → {req.teacherName}
+                              </div>
+                              <div className="text-xs font-normal text-slate-600">
+                                {req.questionnaire?.mission || (isEn ? 'Private English coaching' : 'Clases privadas de inglés')}
+                              </div>
+                            </div>
+                            <div className="text-xs font-medium text-[#0D1E4A]">
+                              {PRIVATE_REQUEST_STATUS_LABELS[req.status]?.[isEn ? 'EN' : 'ES'] ||
+                                req.status}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
+                  )}
+
+                  {/* Quick navigation to existing workspaces */}
+                  {onNavigateTab && (
+                    <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('teachers')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#111827] cursor-pointer"
+                      >
+                        <span>{isEn ? 'Open Teacher Workspace' : 'Abrir vista Docente'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('roadmap')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#111827] cursor-pointer"
+                      >
+                        <span>{isEn ? 'Open Student Profile' : 'Abrir Perfil Estudiante'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* Sistema y reinicio (preserved real local reset tools) */
+                <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-4">
+                  <div>
+                    <h3 className="text-base font-bold text-[#0D1E4A]">
+                      {isEn ? 'Local Browser Workspace Maintenance' : 'Mantenimiento local del navegador'}
+                    </h3>
+                    <p className="text-sm font-normal text-slate-600 mt-1 leading-relaxed">
+                      {isEn
+                        ? 'Clears only local browser storage on this device. Cloud accounts, Firestore records, and authentication credentials are never modified.'
+                        : 'Limpia únicamente la memoria local de este navegador. Nunca modifica cuentas reales, registros en Firestore ni credenciales.'}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      disabled={isResetting}
+                      onClick={() => handleResetScratch('progress')}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-left transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <div className="text-sm font-semibold text-[#111827] flex items-center gap-2">
+                        <RotateCcw className="w-4 h-4 text-[#0D1E4A]" />
+                        <span>{isEn ? 'Reset local study progress' : 'Reiniciar progreso local'}</span>
+                      </div>
+                      <p className="text-xs font-normal text-slate-600 mt-1">
+                        {isEn
+                          ? 'Clears local civics, streak, and assessment cache.'
+                          : 'Borra caché local de cívica, racha y diagnóstico.'}
+                      </p>
+                    </button>
 
                     <button
                       type="button"
-                      onClick={() => onNavigateTab && onNavigateTab('teachers')}
-                      className="bg-[#0D224A] hover:bg-[#1A365D] text-amber-300 px-4 py-2 rounded-full font-black text-xs uppercase flex items-center gap-2 transition-all shadow-2xs cursor-pointer"
+                      disabled={isResetting}
+                      onClick={() => handleResetScratch('chat')}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-left transition-colors cursor-pointer disabled:opacity-50"
                     >
-                      <span>{isEn ? 'Launch Teacher Module' : 'Lanzar Módulo Docente'}</span>
-                      <ChevronRight className="w-4 h-4 text-amber-400" />
+                      <div className="text-sm font-semibold text-[#111827] flex items-center gap-2">
+                        <RotateCcw className="w-4 h-4 text-[#0D1E4A]" />
+                        <span>{isEn ? 'Clear local chat history' : 'Limpiar historial local de chat'}</span>
+                      </div>
+                      <p className="text-xs font-normal text-slate-600 mt-1">
+                        {isEn
+                          ? 'Clears local transcript cache on this browser.'
+                          : 'Borra transcripciones locales guardadas en este navegador.'}
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isResetting}
+                      onClick={() => handleResetScratch('cache')}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-left transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <div className="text-sm font-semibold text-[#111827] flex items-center gap-2">
+                        <RotateCcw className="w-4 h-4 text-[#0D1E4A]" />
+                        <span>{isEn ? 'Reset local preferences' : 'Restablecer preferencias locales'}</span>
+                      </div>
+                      <p className="text-xs font-normal text-slate-600 mt-1">
+                        {isEn
+                          ? 'Clears saved local presets and device preferences.'
+                          : 'Limpia ajustes y preferencias guardadas en este dispositivo.'}
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isResetting}
+                      onClick={() => handleResetScratch('all')}
+                      className="p-3.5 rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-50 text-left transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <div className="text-sm font-semibold text-red-900 flex items-center gap-2">
+                        <RotateCcw className="w-4 h-4 text-red-800" />
+                        <span>{isEn ? 'Reset all local browser caches' : 'Reiniciar toda la caché local'}</span>
+                      </div>
+                      <p className="text-xs font-normal text-red-800/80 mt-1">
+                        {isEn
+                          ? 'Resets progress, chat, and local preferences together.'
+                          : 'Reinicia progreso, chat y preferencias locales a la vez.'}
+                      </p>
                     </button>
                   </div>
-
-                  {/* TEACHER METRICS */}
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">{isEn ? 'Active Bookings' : 'Citas Activas'}</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug">2 {isEn ? 'Pending' : 'Pendientes'}</span>
-                      <span className="block text-[10px] font-medium text-emerald-600 mt-0.5">PAID $29 {isEn ? 'Each' : 'c/u'}</span>
-                    </div>
-
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">{isEn ? 'Diagnostic Price' : 'Tarifa Cita'}</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug">$29 USD</span>
-                      <span className="block text-[10px] font-medium text-slate-500 mt-0.5">1-on-1 Session</span>
-                    </div>
-
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">{isEn ? 'Monthly Subscriptions' : 'Suscripciones Mensuales'}</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug">$199 / mo</span>
-                      <span className="block text-[10px] font-medium text-emerald-600 mt-0.5">{isEn ? 'Active Package' : 'Paquete Activo'}</span>
-                    </div>
-
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">{isEn ? 'Primary Voice Persona' : 'Voz Docente'}</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug truncate">🎙️ Puck (Gemini Live)</span>
-                      <span className="block text-[10px] font-medium text-slate-500 mt-0.5">{isEn ? 'USA Voyager Accent' : 'Acento Voyager'}</span>
-                    </div>
-                  </div>
-
-                  {/* DIAGNOSTIC BOOKINGS TABLE */}
-                  <div className="bg-white rounded-2xl border border-amber-200 overflow-hidden shadow-2xs">
-                    <div className="bg-[#0D224A] text-amber-300 px-3.5 py-2.5 text-xs font-black uppercase tracking-wider flex items-center justify-between">
-                      <span>{isEn ? 'ACTIVE DIAGNOSTIC BOOKINGS' : 'CITAS DIAGNÓSTICAS SOLICITADAS'}</span>
-                      <span className="text-[10px] bg-amber-400/20 text-amber-300 px-2 py-0.5 rounded-full font-bold">2 Slots</span>
-                    </div>
-
-                    <div className="divide-y divide-slate-100 text-xs">
-                      {diagnosticBookings.map((b) => (
-                        <div key={b.id} className="p-3 flex items-center justify-between hover:bg-slate-50">
-                          <div>
-                            <div className="font-bold text-slate-900 flex items-center gap-2">
-                              <span>{b.studentName}</span>
-                              <span className="text-[9.5px] font-black bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-full uppercase">PAID $29</span>
-                            </div>
-                            <div className="text-[11px] text-slate-600 flex items-center gap-3 mt-0.5">
-                              <span>📅 {b.date}</span>
-                              <span>📋 {b.type}</span>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => showNotify(isEn ? `Session confirmed with ${b.studentName}` : `Sesión confirmada con ${b.studentName}`)}
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10.5px] px-3 py-1 rounded-full cursor-pointer transition-all"
-                          >
-                            {isEn ? 'Confirm' : 'Confirmar'}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
                 </div>
-              </div>
+              )}
+            </VoyagerFolderCard>
+          </div>
+        ) : activePassportRole === 'admin' ? (
+          /* 3. INSTITUTIONAL ADMINISTRATOR VIEW (FOREST GREEN #03291B, STRICT SINGLE-INSTITUTION SCOPE) */
+          <div
+            className="max-w-4xl mx-auto w-full flex flex-col gap-3"
+            data-testid="institutional-admin-view"
+          >
+            {/* Role switcher ONLY when verified Super Admin */}
+            {isVerifiedGlobalOwner && <AdminRoleSwitcherBar selectedLang={selectedLang} />}
+
+            {/* Restored Original Interactive Circular Infographics (Strictly Scoped to Assigned Institution) */}
+            {!hideTopStats && (
+              <AdminInfographicsSection
+                key={`infographics-inst-${identityScopeKey}`}
+                selectedLang={selectedLang}
+                scope="institutional"
+                institutionId={serverAuth?.institutionId ?? null}
+                studentStats={studentStats}
+                loadingData={loadingData}
+                onRefresh={loadScopedAdminData}
+                onAskVoyager={onAskVoyager}
+              />
             )}
 
-            {/* SIMULATED ROLE: FULL ADMIN DASHBOARD */}
-            {simulatedRole === 'admin' && (
-              <>
-                {/* MULTI-TAB NAVIGATION BAR FOR ADMIN PANEL (NO BUBBLES, NO BORDER, NO PILL, NO FILL) */}
-                <div className="py-2 mb-4 border-b border-slate-200 flex flex-wrap items-center gap-4 sm:gap-7 overflow-x-auto scrollbar-none select-none">
-                  <button
-                    type="button"
-                    onClick={() => setActiveAdminSubTab('scratch')}
-                    className={`py-1 text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap bg-transparent border-none ${
-                      activeAdminSubTab === 'scratch'
-                        ? 'text-amber-900 font-black border-b-2 border-amber-500'
-                        : 'text-slate-600 hover:text-slate-900 font-bold border-b-2 border-transparent'
-                    }`}
-                  >
-                    <span>📊</span>
-                    <span>{isEn ? 'Stats & Revenue' : 'Estadísticas y Ventas'}</span>
-                  </button>
+            {/* Folder Card 1: Panorama claro | Detalle financiero */}
+            {!hideTopStats && (
+              <VoyagerFolderCard
+                ariaLabel={isEn ? 'Institutional overview tabs' : 'Pestañas de panorama institucional'}
+                activeTab={instSummaryTab}
+                onSelectTab={(id) => setInstSummaryTab(id as 'overview' | 'financial')}
+                tabs={[
+                  {
+                    id: 'overview',
+                    label: isEn ? 'Clear Overview' : 'Panorama claro',
+                    sub: lastUpdatedLabel
+                      ? `${isEn ? 'Checked' : 'Verificado'} ${lastUpdatedLabel}`
+                      : undefined,
+                  },
+                  {
+                    id: 'financial',
+                    label: isEn ? 'Financial Details' : 'Detalle financiero',
+                    sub: isEn ? 'On demand' : 'A demanda',
+                  },
+                ]}
+              >
+                {instSummaryTab === 'overview' ? (
+                  <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-5">
+                    <VoyagerHumanBriefCard
+                      whatLabel={isEn ? 'What is happening?' : '¿Qué está pasando?'}
+                      whatText={
+                        loadingData
+                          ? isEn
+                            ? 'Checking scoped institutional records...'
+                            : 'Consultando los registros asignados a tu institución...'
+                          : studentStats?.source === 'firestore-institutional'
+                          ? isEn
+                            ? `Your institution currently has ${studentStats.totalEnrolled} verified student account(s) linked under institution ID "${studentStats.institutionId}".`
+                            : `Tu institución cuenta actualmente con ${studentStats.totalEnrolled} cuenta(s) de estudiantes vinculadas bajo el identificador "${studentStats.institutionId}".`
+                          : !serverAuth?.institutionId
+                          ? isEn
+                            ? 'This administrator session does not have an institution assigned yet, so no institutional roster or metrics are displayed.'
+                            : 'Esta sesión administrativa aún no tiene una institución asignada en servidor, por lo que no se muestran listas ni indicadores institucionales.'
+                          : isEn
+                          ? `Scoped records for institution "${serverAuth.institutionId}" are currently unavailable under the active Firestore permissions. No global or estimated data is shown.`
+                          : `Los registros exclusivos de la institución "${serverAuth.institutionId}" aún no están disponibles bajo las reglas actuales de Firestore. No se muestran datos globales ni estimaciones.`
+                      }
+                      whyLabel={isEn ? 'Why?' : '¿Por qué?'}
+                      whyText={
+                        studentStats?.source === 'firestore-institutional'
+                          ? isEn
+                            ? 'Every number displayed here comes solely from records tagged with your institution ID to guarantee strict privacy.'
+                            : 'Cada dato que ves aquí proviene exclusivamente de registros asociados a tu institución para garantizar privacidad total.'
+                          : isEn
+                          ? 'Voyager enforces fail-closed institutional isolation: if a scoped institutional source is missing or restricted, the view stays clean instead of pulling global or sample data.'
+                          : 'Voyager aplica aislamiento estricto por institución: si la fuente exclusiva de la institución no está asignada o habilitada aún, la vista permanece limpia en lugar de mostrar datos globales o ficticios.'
+                      }
+                      actionLabel={isEn ? 'What can I do now?' : '¿Qué puedo hacer ahora?'}
+                      actionHint={
+                        studentStats?.source === 'firestore-institutional'
+                          ? isEn
+                            ? 'Review your institutional directory tabs below or ask Voyager for a plain-language institutional checklist.'
+                            : 'Revisa las pestañas operativas de tu institución abajo o consulta una guía práctica con Voyager.'
+                          : isEn
+                          ? 'Verify that your account has an assigned institution ID and that institutional collections are configured by the platform owner.'
+                          : 'Confirma con el Propietario Global que tu cuenta tenga un identificador de institución asignado y colecciones institucionales habilitadas.'
+                      }
+                      primaryButtonLabel={
+                        onAskVoyager
+                          ? isEn
+                            ? 'Ask Voyager for guidance'
+                            : 'Consultar orientación con Voyager'
+                          : undefined
+                      }
+                      onPrimaryAction={
+                        onAskVoyager
+                          ? () =>
+                              onAskVoyager(
+                                isEn
+                                  ? `Provide practical, plain-language guidance for an Institutional Administrator managing an English learning program in USA Voyager. Verified institutional student count: ${
+                                      studentStats?.source === 'firestore-institutional'
+                                        ? studentStats.totalEnrolled
+                                        : 'not yet linked'
+                                    }. Do not fabricate financial or student data.`
+                                  : `Dame orientación práctica en español claro para un Administrador Institucional que coordina un programa de inglés en USA Voyager. Estudiantes verificados en su institución: ${
+                                      studentStats?.source === 'firestore-institutional'
+                                        ? studentStats.totalEnrolled
+                                        : 'aún pendiente de vinculación'
+                                    }. No inventes datos financieros ni de estudiantes.`
+                              )
+                          : undefined
+                      }
+                    />
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveAdminSubTab('profe')}
-                    className={`py-1 text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap bg-transparent border-none ${
-                      activeAdminSubTab === 'profe'
-                        ? 'text-amber-900 font-black border-b-2 border-amber-500'
-                        : 'text-slate-600 hover:text-slate-900 font-bold border-b-2 border-transparent'
-                    }`}
-                  >
-                    <span>👩‍🏫</span>
-                    <span>{isEn ? 'La Profe & Diagnostics' : 'La Profe y Diagnósticos'}</span>
-                  </button>
+                    {/* Essential Institutional Summary Row */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          {isEn ? 'Institutional students' : 'Alumnos de tu institución'}
+                        </div>
+                        <div className="text-2xl font-bold text-[#03291B] mt-1 tabular-nums">
+                          {studentStats?.source === 'firestore-institutional'
+                            ? studentStats.totalEnrolled
+                            : '—'}
+                        </div>
+                        <div className="text-xs font-normal text-slate-600 mt-1">
+                          {studentStats?.source === 'firestore-institutional'
+                            ? isEn
+                              ? 'Verified scoped count'
+                              : 'Dato verificado de tu institución'
+                            : isEn
+                            ? 'Pending institutional source'
+                            : 'Pendiente de fuente institucional'}
+                        </div>
+                      </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveAdminSubTab('students')}
-                    className={`py-1 text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap bg-transparent border-none ${
-                      activeAdminSubTab === 'students'
-                        ? 'text-amber-900 font-black border-b-2 border-amber-500'
-                        : 'text-slate-600 hover:text-slate-900 font-bold border-b-2 border-transparent'
-                    }`}
-                  >
-                    <span>🎓</span>
-                    <span>{isEn ? 'Student Monitor' : 'Monitor Estudiantes'}</span>
-                  </button>
+                      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          {isEn ? 'Institutional teachers' : 'Docentes de tu institución'}
+                        </div>
+                        <div className="text-2xl font-bold text-[#03291B] mt-1 tabular-nums">—</div>
+                        <div className="text-xs font-normal text-slate-600 mt-1">
+                          {isEn ? 'Pending scoped directory' : 'Pendiente de directorio por institución'}
+                        </div>
+                      </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveAdminSubTab('system')}
-                    className={`py-1 text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap bg-transparent border-none ${
-                      activeAdminSubTab === 'system'
-                        ? 'text-amber-900 font-black border-b-2 border-amber-500'
-                        : 'text-slate-600 hover:text-slate-900 font-bold border-b-2 border-transparent'
-                    }`}
-                  >
-                    <span>⚙️</span>
-                    <span>{isEn ? 'Engine & AI' : 'Motor y Parámetros IA'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveAdminSubTab('overview')}
-                    className={`py-1 text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap bg-transparent border-none ${
-                      activeAdminSubTab === 'overview'
-                        ? 'text-amber-900 font-black border-b-2 border-amber-500'
-                        : 'text-slate-600 hover:text-slate-900 font-bold border-b-2 border-transparent'
-                    }`}
-                  >
-                    <span>👁️</span>
-                    <span>{isEn ? 'Full View (All Tabs)' : 'Vista Completa (Todas)'}</span>
-                  </button>
-                </div>
-
-                {/* TAB 1: STATS & REVENUE OVERVIEW */}
-                {(activeAdminSubTab === 'scratch' || activeAdminSubTab === 'overview') && (
-                  <>
-                    {/* STICKY STATISTICS NAVIGATOR BAR */}
-                    <AdminStatsNavigator selectedLang={selectedLang} />
-
-                    {/* ADMIN SYSTEM STATS & ENROLLMENT OVERVIEW */}
-                    <div className="animate-fade-in space-y-4">
-              
-              {/* CIRCLEGRAPH 1 - REGIONAL REVENUE BREAKDOWN */}
-              <div id="stats-revenue-country" className="py-2 space-y-4 scroll-mt-24">
-                <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-6">
-                  {/* CircleGraph (Multi-segment Dynamic Donut Wheel) - 2/3 col */}
-                  <div 
-                    className="md:col-span-2 flex flex-col items-center justify-center p-2 select-none group"
-                    onMouseLeave={() => setHoveredRegion(null)}
-                  >
-                    <div className="relative flex items-center justify-center">
-                      <svg width="200" height="200" viewBox="0 0 140 140" className="transform -rotate-90 transition-all duration-300 group-hover:scale-105 cursor-pointer">
-                        <circle cx="70" cy="70" r="52" stroke="#f1f5f9" strokeWidth="14" fill="transparent" />
-
-                        {regionRevenues.map((reg) => {
-                          const isActive = activeRegionCode === reg.code;
-                          const isDimmed = activeRegionCode && !isActive;
-
-                          return (
-                            <circle
-                              key={reg.code}
-                              cx="70"
-                              cy="70"
-                              r="52"
-                              stroke={isActive ? reg.hoverColor : reg.color}
-                              strokeWidth={isActive ? 18 : 14}
-                              strokeDasharray={reg.dashArray}
-                              strokeDashoffset={reg.dashOffset}
-                              strokeLinecap="round"
-                              fill="transparent"
-                              opacity={isDimmed ? 0.35 : 1}
-                              className="transition-all duration-300 cursor-pointer hover:stroke-[18] hover:brightness-115"
-                              onMouseEnter={() => setHoveredRegion(reg.code)}
-                              onClick={() => {
-                                setSelectedRegion(selectedRegion === reg.code ? null : reg.code);
-                                triggerGraphAnalysis(
-                                  isEn ? 'Revenue by Country' : 'Ingresos por País',
-                                  `${reg.country}: ${reg.share}% share (${reg.revenue}, ${reg.users} ${isEn ? 'active accounts' : 'cuentas activas'}) out of $18,450 total platform revenue`
-                                );
-                              }}
-                            />
-                          );
-                        })}
-                      </svg>
-
-                      {/* INNER DONUT CENTER DISPLAY */}
-                      <div 
-                        className="absolute inset-0 flex flex-col items-center justify-center text-center cursor-pointer p-2 rounded-full border border-transparent transition-all duration-300 hover:scale-105 group/center"
-                        onClick={() => {
-                          setSelectedRegion(null);
-                          setHoveredRegion(null);
-                          triggerGraphAnalysis(
-                            isEn ? 'Revenue by Country Overview' : 'Resumen de Ingresos por País',
-                            'Total Revenue: $18,450 USD distributed as USA 42% ($7,749), Mexico 24% ($4,428), Colombia 18% ($3,321), Costa Rica 9% ($1,660), Other LATAM 7% ($1,292)'
-                          );
-                        }}
-                        title={isEn ? 'Click to analyze overall graph' : 'Clic para analizar gráfica general'}
-                      >
-                        <span 
-                          className={`text-3xl font-black leading-none transition-all duration-300 group-hover:text-amber-600 ${
-                            activeRegion ? activeRegion.accentColor : 'text-blue-700'
-                          }`}
-                        >
-                          {activeRegion ? `${activeRegion.share}%` : '42%'}
-                        </span>
-                        <span className="text-[10px] font-black uppercase tracking-wider mt-1 text-black flex items-center justify-center gap-1">
-                          <span>{activeRegion ? activeRegion.flag : '🇺🇸'}</span>
-                          <span>{activeRegion ? activeRegion.country : (isEn ? 'USA' : 'EEUU')}</span>
-                        </span>
-                        <span className="text-[9px] font-bold text-black mt-0.5">
-                          {activeRegion ? `${activeRegion.revenue} (${activeRegion.users} ${isEn ? 'accounts' : 'cuentas'})` : (isEn ? '42% Dominant ($7,749)' : '42% Dominante ($7,749)')}
-                        </span>
+                      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          {isEn ? 'Active classes' : 'Clases activas'}
+                        </div>
+                        <div className="text-2xl font-bold text-[#03291B] mt-1 tabular-nums">—</div>
+                        <div className="text-xs font-normal text-slate-600 mt-1">
+                          {isEn ? 'Pending scoped schedule' : 'Pendiente de agenda institucional'}
+                        </div>
                       </div>
                     </div>
-
-                    <h4 className="text-xs font-black text-black uppercase tracking-wider text-center mt-3">
-                      <span>{isEn ? 'REVENUE BY COUNTRY' : 'INGRESOS POR PAIS'}</span>
-                    </h4>
                   </div>
+                ) : (
+                  /* Detalle financiero institucional (plain Spanish first, zero invented numbers) */
+                  <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-4">
+                    <div>
+                      <h3 className="text-base font-bold text-[#03291B]">
+                        {isEn
+                          ? 'Institutional financial details (on demand)'
+                          : 'Detalle financiero institucional (a demanda)'}
+                      </h3>
+                      <p className="text-sm font-normal text-slate-600 mt-1 leading-relaxed">
+                        {isEn
+                          ? 'Plain-language financial indicators for your institution. Actual measured values will appear here once institutional billing feeds are connected on the server.'
+                          : 'Indicadores financieros explicados en lenguaje claro para tu institución. Los valores medidos aparecerán aquí cuando la fuente contable institucional esté conectada en el servidor.'}
+                      </p>
+                    </div>
 
-                  {/* REGIONAL INTERACTIVE LEGEND LIST - 1/3 col */}
-                  <div className="md:col-span-1 flex flex-col gap-2.5 w-full">
-                    {regionRevenues.map((reg) => {
-                      const isActive = activeRegionCode === reg.code;
-                      const isDimmed = activeRegionCode && !isActive;
-
-                      return (
+                    <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+                      {financialIndicators.map((item) => (
                         <div
-                          key={reg.code}
-                          onMouseEnter={() => setHoveredRegion(reg.code)}
-                          onMouseLeave={() => setHoveredRegion(null)}
-                          onClick={() => {
-                            setSelectedRegion(selectedRegion === reg.code ? null : reg.code);
-                            triggerGraphAnalysis(
-                              isEn ? 'Revenue by Country' : 'Ingresos por País',
-                              `${reg.country}: ${reg.share}% share (${reg.revenue}, ${reg.users} ${isEn ? 'active accounts' : 'cuentas activas'}) out of $18,450 total revenue`
-                            );
-                          }}
-                          className={`p-1 transition-all duration-200 cursor-pointer flex items-center justify-start gap-4 ${
-                            isActive 
-                              ? 'opacity-100 scale-[1.02]' 
-                              : isDimmed 
-                              ? 'opacity-40 hover:opacity-100' 
-                              : 'opacity-100'
-                          }`}
+                          key={item.labelEn}
+                          className="p-4 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                         >
-                          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-                            <span className="text-xl shrink-0">{reg.flag}</span>
-                            <div className="text-xs font-black text-black truncate">
-                              {reg.country}
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-[#111827]">
+                              {isEn ? item.labelEn : item.labelEs}
+                            </div>
+                            <div className="text-xs font-normal text-slate-600 mt-0.5 leading-relaxed">
+                              {isEn ? item.helpEn : item.helpEs}
                             </div>
                           </div>
-
-                          <div className="shrink-0 flex items-center gap-2">
-                            <span className={`text-xs font-black ${reg.accentColor}`}>
-                              {reg.share}%
-                            </span>
-                            <span className="text-[11px] font-bold text-black">
-                              ({reg.revenue})
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-6">
-                
-                {/* CIRCLEGRAPH - DYNAMIC INFORMATION CIRCLE FOR STUDENT CATEGORIES */}
-                <div id="stats-enrolled-students" className="scroll-mt-24 py-2">
-                  <div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-6">
-                      
-                      {/* CircleGraph (Multi-segment Dynamic Donut Wheel) - 2/3 col */}
-                      <div 
-                        className="md:col-span-2 flex flex-col items-center justify-center p-2 group select-none"
-                        onMouseLeave={() => setHoveredStudentCategory(null)}
-                      >
-                        <div className="relative flex items-center justify-center">
-                          <svg width="200" height="200" viewBox="0 0 140 140" className="transform -rotate-90 transition-all duration-300 group-hover:scale-105 cursor-pointer">
-                            {/* Background track circle */}
-                            <circle cx="70" cy="70" r="52" stroke="#f1f5f9" strokeWidth="14" fill="transparent" />
-
-                            {/* Render Segments Dynamically */}
-                            {studentCategories.map((cat) => {
-                              const isActive = activeStudentCatId === cat.id;
-                              const isDimmed = activeStudentCatId && !isActive;
-
-                              return (
-                                <circle
-                                  key={cat.id}
-                                  cx="70"
-                                  cy="70"
-                                  r="52"
-                                  stroke={isActive ? cat.hoverColor : cat.color}
-                                  strokeWidth={isActive ? 18 : 14}
-                                  strokeDasharray={cat.dashArray}
-                                  strokeDashoffset={cat.dashOffset}
-                                  strokeLinecap="round"
-                                  fill="transparent"
-                                  opacity={isDimmed ? 0.35 : 1}
-                                  className="transition-all duration-300 cursor-pointer hover:stroke-[18] hover:brightness-115"
-                                  onMouseEnter={() => setHoveredStudentCategory(cat.id)}
-                                  onClick={() => {
-                                    setSelectedStudentCategory(selectedStudentCategory === cat.id ? null : cat.id);
-                                    triggerGraphAnalysis(
-                                      isEn ? 'Enrolled Students Demographics' : 'Demografía de Estudiantes Inscritos',
-                                      `${cat.label}: ${cat.percentage} (${cat.count} ${isEn ? 'students' : 'estudiantes'}) out of 160 total platform students`
-                                    );
-                                  }}
-                                />
-                              );
-                            })}
-                          </svg>
-
-                          {/* Inner Dynamic Content of the Circle */}
-                          <div 
-                            className="absolute inset-0 flex flex-col items-center justify-center text-center cursor-pointer p-2 rounded-full border border-transparent transition-all duration-300 hover:scale-105 group/center"
-                            onClick={() => {
-                              setSelectedStudentCategory(null);
-                              setHoveredStudentCategory(null);
-                              triggerGraphAnalysis(
-                                isEn ? 'Enrolled Students Categories Overview' : 'Resumen de Categorías de Estudiantes Inscritos',
-                                'Total: 160 Enrolled Students (Business: 38.8%/62, Tourists/Travelers: 28.1%/45, Professionals: 22.5%/36, Teachers/Others: 10.6%/17)'
-                              );
-                            }}
-                            title={isEn ? 'Click to analyze overall graph' : 'Clic para analizar gráfica general'}
-                          >
-                            <span 
-                              className={`text-3xl font-black leading-none transition-all duration-300 group-hover:text-amber-600 ${
-                                activeStudentCat ? activeStudentCat.accentColor : 'text-emerald-700'
-                              }`}
-                            >
-                              {activeStudentCat ? activeStudentCat.percentage : '38.8%'}
-                            </span>
-                            <span 
-                              className={`text-[10px] font-black uppercase tracking-wider mt-1 transition-all duration-300 ${
-                                activeStudentCat ? activeStudentCat.accentColor : 'text-black'
-                              }`}
-                            >
-                              {activeStudentCat ? activeStudentCat.shortLabel : (isEn ? 'STUDENTS' : 'ESTUDIANTES')}
-                            </span>
-                            <span className="text-[9px] font-bold text-black mt-0.5 transition-all duration-300">
-                              {activeStudentCat ? (isEn ? 'Share of Total' : 'Porcentaje del Total') : (isEn ? '38.8% Dominant' : '38.8% Dominante')}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Title centered under the circle */}
-                        <h4 className="text-xs font-black text-black uppercase tracking-wider text-center mt-3">
-                          <span>{isEn ? 'ENROLLED STUDENTS' : 'ESTUDIANTES INSCRITOS'}</span>
-                        </h4>
-                      </div>
-
-                      {/* Student Category Legend & Details Grid - 1/3 col */}
-                      <div className="md:col-span-1 flex flex-col gap-2.5 w-full">
-                        {studentCategories.map((cat) => {
-                          const isActive = activeStudentCatId === cat.id;
-                          const isDimmed = activeStudentCatId && !isActive;
-
-                          return (
-                            <div
-                              key={cat.id}
-                              onMouseEnter={() => setHoveredStudentCategory(cat.id)}
-                              onMouseLeave={() => setHoveredStudentCategory(null)}
-                              onClick={() => {
-                                setSelectedStudentCategory(selectedStudentCategory === cat.id ? null : cat.id);
-                                triggerGraphAnalysis(
-                                  isEn ? 'Enrolled Students Demographics' : 'Demografía de Estudiantes Inscritos',
-                                  `${cat.label}: ${cat.percentage} (${cat.count} ${isEn ? 'students' : 'estudiantes'}) out of 160 total platform students`
-                                );
-                              }}
-                              className={`p-1 transition-all duration-200 cursor-pointer flex items-center justify-start gap-4 ${
-                                isActive 
-                                  ? 'opacity-100 scale-[1.02]' 
-                                  : isDimmed 
-                                  ? 'opacity-40 hover:opacity-100' 
-                                  : 'opacity-100'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-                                <div className={`w-3.5 h-3.5 rounded-full ${cat.dotBg} shrink-0 shadow-2xs transition-transform duration-200 ${isActive ? 'scale-125 ring-2 ring-white' : ''}`} />
-                                <div className={`text-xs font-black truncate transition-colors duration-200 ${isActive ? cat.accentColor : 'text-black'}`}>
-                                  {cat.label}
-                                </div>
-                              </div>
-
-                              <div className="shrink-0">
-                                <span className={`text-xs font-black ${cat.accentColor}`}>
-                                  {cat.percentage}
-                                </span>
-                              </div>
+                          <div className="text-left sm:text-right shrink-0">
+                            <div className="text-sm font-semibold text-slate-700 tabular-nums">—</div>
+                            <div className="text-[11px] font-normal text-slate-500">
+                              {isEn ? 'Not available yet' : 'No disponible aún'}
                             </div>
-                          );
-                        })}
-                      </div>
-
-                    </div>
-                  </div>
-                </div>
-
-                {/* CIRCLEGRAPH - ESTUDIANTES POR ORGANIZACIÓN (COPIED FROM TEACHERS) */}
-                <div id="stats-students-organization" className="scroll-mt-24 py-2">
-                  <div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-6">
-                      
-                      {/* CircleGraph (Multi-segment Dynamic Donut Wheel) - 2/3 col */}
-                      <div 
-                        className="md:col-span-2 flex flex-col items-center justify-center p-2 group select-none"
-                        onMouseLeave={() => setHoveredOrgCategory(null)}
-                      >
-                        <div className="relative flex items-center justify-center">
-                          <svg width="200" height="200" viewBox="0 0 140 140" className="transform -rotate-90 transition-all duration-300 group-hover:scale-105 cursor-pointer">
-                            {/* Background track circle */}
-                            <circle cx="70" cy="70" r="52" stroke="#f1f5f9" strokeWidth="14" fill="transparent" />
-
-                            {/* Render Segments Dynamically */}
-                            {orgCategories.map((cat) => {
-                              const isActive = activeOrgId === cat.id;
-                              const isDimmed = activeOrgId && !isActive;
-
-                              return (
-                                <circle
-                                  key={cat.id}
-                                  cx="70"
-                                  cy="70"
-                                  r="52"
-                                  stroke={isActive ? cat.hoverColor : cat.color}
-                                  strokeWidth={isActive ? 18 : 14}
-                                  strokeDasharray={cat.dashArray}
-                                  strokeDashoffset={cat.dashOffset}
-                                  strokeLinecap="round"
-                                  fill="transparent"
-                                  opacity={isDimmed ? 0.35 : 1}
-                                  className="transition-all duration-300 cursor-pointer hover:stroke-[18] hover:brightness-115"
-                                  onMouseEnter={() => setHoveredOrgCategory(cat.id)}
-                                  onClick={() => {
-                                    setSelectedOrgCategory(selectedOrgCategory === cat.id ? null : cat.id);
-                                    triggerGraphAnalysis(
-                                      isEn ? 'Students per Organization' : 'Estudiantes por Organización',
-                                      `${cat.label}: ${cat.percentage} (${cat.count} ${isEn ? 'students across' : 'estudiantes en'} ${cat.orgCount} ${isEn ? 'institutions' : 'instituciones'})`
-                                    );
-                                  }}
-                                />
-                              );
-                            })}
-                          </svg>
-
-                          {/* Inner Dynamic Content of the Circle */}
-                          <div 
-                            className="absolute inset-0 flex flex-col items-center justify-center text-center cursor-pointer p-2 rounded-full border border-transparent transition-all duration-300 hover:scale-105 group/center"
-                            onClick={() => {
-                              setSelectedOrgCategory(null);
-                              setHoveredOrgCategory(null);
-                              triggerGraphAnalysis(
-                                isEn ? 'Students per Organization Overview' : 'Resumen de Estudiantes por Organización',
-                                'Distribution across institutional entities: Schools 60.5% (72 students / 3 orgs), Academies 30.3% (36 students / 3 orgs), Companies 9.2% (11 students / 2 orgs)'
-                              );
-                            }}
-                            title={isEn ? 'Click to analyze overall graph' : 'Clic para analizar gráfica general'}
-                          >
-                            <span 
-                              className={`text-3xl font-black leading-none transition-all duration-300 group-hover:text-amber-600 ${
-                                activeOrg ? activeOrg.accentColor : 'text-teal-700'
-                              }`}
-                            >
-                              {activeOrg ? activeOrg.percentage : '60.5%'}
-                            </span>
-                            <span 
-                              className={`text-[10px] font-black uppercase tracking-wider mt-1 transition-all duration-300 ${
-                                activeOrg ? activeOrg.accentColor : 'text-black'
-                              }`}
-                            >
-                              {activeOrg ? activeOrg.shortLabel : (isEn ? 'SCHOOL' : 'ESCUELA')}
-                            </span>
-                            <span className="text-[9px] font-bold text-black mt-0.5 transition-all duration-300">
-                              {activeOrg ? (isEn ? 'Share of Total' : 'Porcentaje del Total') : (isEn ? '60.5% Dominant' : '60.5% Dominante')}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Title centered under the circle */}
-                        <h4 className="text-xs font-black text-black uppercase tracking-wider text-center mt-3">
-                          <span>{isEn ? 'ESTIMATED STUDENTS PER ORGANIZATION' : 'ESTUDIANTES POR ORGANIZACIÓN'}</span>
-                        </h4>
-                      </div>
-
-                      {/* Institution Legend & Details Grid - 1/3 col */}
-                      <div className="md:col-span-1 flex flex-col gap-2.5 w-full">
-                        {orgCategories.map((cat) => {
-                          const isActive = activeOrgId === cat.id;
-                          const isDimmed = activeOrgId && !isActive;
-
-                          return (
-                            <div
-                              key={cat.id}
-                              onMouseEnter={() => setHoveredOrgCategory(cat.id)}
-                              onMouseLeave={() => setHoveredOrgCategory(null)}
-                              onClick={() => {
-                                setSelectedOrgCategory(selectedOrgCategory === cat.id ? null : cat.id);
-                                triggerGraphAnalysis(
-                                  isEn ? 'Students per Organization' : 'Estudiantes por Organización',
-                                  `${cat.label}: ${cat.percentage} (${cat.count} ${isEn ? 'students across' : 'estudiantes en'} ${cat.orgCount} ${isEn ? 'institutions' : 'instituciones'})`
-                                );
-                              }}
-                              className={`p-1 transition-all duration-200 cursor-pointer flex items-center justify-start gap-4 ${
-                                isActive 
-                                  ? 'opacity-100 scale-[1.02]' 
-                                  : isDimmed 
-                                  ? 'opacity-40 hover:opacity-100' 
-                                  : 'opacity-100'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-                                <div className={`w-3.5 h-3.5 rounded-full ${cat.dotBg} shrink-0 shadow-2xs transition-transform duration-200 ${isActive ? 'scale-125 ring-2 ring-white' : ''}`} />
-                                <div className={`text-xs font-black truncate transition-colors duration-200 ${isActive ? cat.accentColor : 'text-black'}`}>
-                                  {cat.label} <span className="text-black font-bold">({cat.orgCount})</span>
-                                </div>
-                              </div>
-
-                              <div className="shrink-0">
-                                <span className={`text-xs font-black ${cat.accentColor}`}>
-                                  {cat.percentage}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                    </div>
-                  </div>
-                </div>
-
-                {/* CIRCLEGRAPH - ¿CÓMO Y DE DÓNDE DAS TUS CLASES? (COPIED FROM TEACHERS) */}
-                <div id="stats-teaching-modality" className="scroll-mt-24 py-2">
-                  <div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-6">
-                      
-                      {/* CircleGraph (Multi-segment Dynamic Donut Wheel) - 2/3 col */}
-                      <div 
-                        className="md:col-span-2 flex flex-col items-center justify-center p-2 group select-none"
-                        onMouseLeave={() => setHoveredModalityCategory(null)}
-                      >
-                        <div className="relative flex items-center justify-center">
-                          <svg width="200" height="200" viewBox="0 0 140 140" className="transform -rotate-90 transition-all duration-300 group-hover:scale-105 cursor-pointer">
-                            {/* Background track circle */}
-                            <circle cx="70" cy="70" r="52" stroke="#f1f5f9" strokeWidth="14" fill="transparent" />
-
-                            {/* Render Segments Dynamically */}
-                            {modalityCategories.map((cat) => {
-                              const isActive = activeModalityId === cat.id;
-                              const isDimmed = activeModalityId && !isActive;
-
-                              return (
-                                <circle
-                                  key={cat.id}
-                                  cx="70"
-                                  cy="70"
-                                  r="52"
-                                  stroke={isActive ? cat.hoverColor : cat.color}
-                                  strokeWidth={isActive ? 18 : 14}
-                                  strokeDasharray={cat.dashArray}
-                                  strokeDashoffset={cat.dashOffset}
-                                  strokeLinecap="round"
-                                  fill="transparent"
-                                  opacity={isDimmed ? 0.35 : 1}
-                                  className="transition-all duration-300 cursor-pointer hover:stroke-[18] hover:brightness-115"
-                                  onMouseEnter={() => setHoveredModalityCategory(cat.id)}
-                                  onClick={() => {
-                                    setSelectedModalityCategory(selectedModalityCategory === cat.id ? null : cat.id);
-                                    triggerGraphAnalysis(
-                                      isEn ? 'Teaching Modality' : 'Modalidad de Enseñanza de Docentes',
-                                      `${cat.label}: ${cat.percentage} (${cat.count} ${isEn ? 'teachers' : 'docentes'})`
-                                    );
-                                  }}
-                                />
-                              );
-                            })}
-                          </svg>
-
-                          {/* Inner Dynamic Content of the Circle */}
-                          <div 
-                            className="absolute inset-0 flex flex-col items-center justify-center text-center cursor-pointer p-2 rounded-full border border-transparent transition-all duration-300 hover:scale-105 group/center"
-                            onClick={() => {
-                              setSelectedModalityCategory(null);
-                              setHoveredModalityCategory(null);
-                              triggerGraphAnalysis(
-                                isEn ? 'Teaching Modality Overview' : 'Resumen de Modalidad de Enseñanza',
-                                'Teacher modality breakdown: Online 58.3% (14 teachers), Hybrid 25.0% (6 teachers), In-Person 16.7% (4 teachers)'
-                              );
-                            }}
-                            title={isEn ? 'Click to analyze overall graph' : 'Clic para analizar gráfica general'}
-                          >
-                            <span 
-                              className={`text-3xl font-black leading-none transition-all duration-300 group-hover:text-amber-600 ${
-                                activeModality ? activeModality.accentColor : 'text-blue-700'
-                              }`}
-                            >
-                              {activeModality ? activeModality.percentage : '58.3%'}
-                            </span>
-                            <span 
-                              className={`text-[10px] font-black uppercase tracking-wider mt-1 transition-all duration-300 ${
-                                activeModality ? activeModality.accentColor : 'text-black'
-                              }`}
-                            >
-                              {activeModality ? activeModality.shortLabel : (isEn ? 'ONLINE' : 'EN LÍNEA')}
-                            </span>
-                            <span className="text-[9px] font-bold text-black mt-0.5 transition-all duration-300">
-                              {activeModality ? (isEn ? 'Share of Total' : 'Porcentaje del Total') : (isEn ? '58.3% Dominant' : '58.3% Dominante')}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Title centered under the circle */}
-                        <h4 className="text-xs font-black text-black uppercase tracking-wider text-center mt-3">
-                          <span>{isEn ? 'HOW AND FROM WHERE DO YOU TEACH?' : '¿CÓMO Y DE DÓNDE DAS TUS CLASES?'}</span>
-                        </h4>
-                      </div>
-
-                      {/* Modality Legend & Details Grid - 1/3 col */}
-                      <div className="md:col-span-1 flex flex-col gap-2.5 w-full">
-                        {modalityCategories.map((cat) => {
-                          const isActive = activeModalityId === cat.id;
-                          const isDimmed = activeModalityId && !isActive;
-
-                          return (
-                            <div
-                              key={cat.id}
-                              onMouseEnter={() => setHoveredModalityCategory(cat.id)}
-                              onMouseLeave={() => setHoveredModalityCategory(null)}
-                              onClick={() => {
-                                setSelectedModalityCategory(selectedModalityCategory === cat.id ? null : cat.id);
-                                triggerGraphAnalysis(
-                                  isEn ? 'Teaching Modality' : 'Modalidad de Enseñanza de Docentes',
-                                  `${cat.label}: ${cat.percentage} (${cat.count} ${isEn ? 'teachers' : 'docentes'})`
-                                );
-                              }}
-                              className={`p-1 transition-all duration-200 cursor-pointer flex items-center justify-start gap-4 ${
-                                isActive 
-                                  ? 'opacity-100 scale-[1.02]' 
-                                  : isDimmed 
-                                  ? 'opacity-40 hover:opacity-100' 
-                                  : 'opacity-100'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-                                <div className={`w-3.5 h-3.5 rounded-full ${cat.dotBg} shrink-0 shadow-2xs transition-transform duration-200 ${isActive ? 'scale-125 ring-2 ring-white' : ''}`} />
-                                <div className={`text-xs font-black truncate transition-colors duration-200 ${isActive ? cat.accentColor : 'text-black'}`}>
-                                  {cat.label}
-                                </div>
-                              </div>
-
-                              <div className="shrink-0">
-                                <span className={`text-xs font-black ${cat.accentColor}`}>
-                                  {cat.percentage}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                    </div>
-                  </div>
-                </div>
-
-                {/* CIRCLEGRAPH 2 - GÉNERO (GENDER) */}
-                <div id="stats-gender" className="scroll-mt-24 py-2">
-                  <div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-6">
-                      
-                      {/* CircleGraph Donut Wheel (Género) - 2/3 col */}
-                      <div 
-                        className="md:col-span-2 flex flex-col items-center justify-center p-2 group select-none"
-                        onMouseLeave={() => setHoveredGenderItem(null)}
-                      >
-                        <div className="relative flex items-center justify-center">
-                          <svg width="200" height="200" viewBox="0 0 140 140" className="transform -rotate-90 transition-all duration-300 group-hover:scale-105 cursor-pointer">
-                            {/* Background track circle */}
-                            <circle cx="70" cy="70" r="52" stroke="#f1f5f9" strokeWidth="14" fill="transparent" />
-
-                            {/* Render Gender Segments */}
-                            {genderItems.map((item) => {
-                              const isActive = activeGenderId === item.id;
-                              const isDimmed = activeGenderId && !isActive;
-
-                              return (
-                                <circle
-                                  key={item.id}
-                                  cx="70"
-                                  cy="70"
-                                  r="52"
-                                  stroke={isActive ? item.hoverColor : item.color}
-                                  strokeWidth={isActive ? 18 : 14}
-                                  strokeDasharray={item.dashArray}
-                                  strokeDashoffset={item.dashOffset}
-                                  strokeLinecap="round"
-                                  fill="transparent"
-                                  opacity={isDimmed ? 0.35 : 1}
-                                  className="transition-all duration-300 cursor-pointer hover:stroke-[18] hover:brightness-115"
-                                  onMouseEnter={() => setHoveredGenderItem(item.id)}
-                                  onClick={() => {
-                                    setSelectedGenderItem(selectedGenderItem === item.id ? null : item.id);
-                                    triggerGraphAnalysis(
-                                      isEn ? 'Gender Distribution' : 'Distribución de Género',
-                                      `${item.label}: ${item.percentage} (${item.count} ${isEn ? 'students' : 'estudiantes'})`
-                                    );
-                                  }}
-                                />
-                              );
-                            })}
-                          </svg>
-
-                          {/* Inner Dynamic Content of the Gender Circle */}
-                          <div 
-                            className="absolute inset-0 flex flex-col items-center justify-center text-center cursor-pointer p-2 rounded-full border border-transparent transition-all duration-300 hover:scale-105 group/center"
-                            onClick={() => {
-                              setSelectedGenderItem(null);
-                              setHoveredGenderItem(null);
-                              triggerGraphAnalysis(
-                                isEn ? 'Gender Distribution Overview' : 'Resumen de Distribución de Género',
-                                'Student gender breakdown: Female 60.8% (90 students), Male 32.4% (48 students), Unspecified 6.8% (10 students)'
-                              );
-                            }}
-                            title={isEn ? 'Click to analyze overall graph' : 'Clic para analizar gráfica general'}
-                          >
-                            <span 
-                              className={`text-3xl font-black leading-none transition-all duration-300 group-hover:text-amber-600 ${
-                                activeGenderItem ? activeGenderItem.accentColor : 'text-sky-700'
-                              }`}
-                            >
-                              {activeGenderItem ? activeGenderItem.percentage : '52.5%'}
-                            </span>
-                            <span 
-                              className={`text-[10px] font-black uppercase tracking-wider mt-1 transition-all duration-300 ${
-                                activeGenderItem ? activeGenderItem.accentColor : 'text-black'
-                              }`}
-                            >
-                              {activeGenderItem ? activeGenderItem.shortLabel : (isEn ? 'DOMINANT' : 'DOMINANTE')}
-                            </span>
-                            <span className="text-[9px] font-bold text-black mt-0.5 transition-all duration-300">
-                              {activeGenderItem ? (isEn ? 'Share of Total' : 'Porcentaje del Total') : (isEn ? '52.5% Men' : '52.5% Hombres')}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Title centered under the circle */}
-                        <h4 className="text-xs font-black text-black uppercase tracking-wider text-center mt-3">
-                          <span>{isEn ? 'GENDER' : 'GÉNERO'}</span>
-                        </h4>
-                      </div>
-
-                      {/* Gender Legend & Details Grid - 1/3 col */}
-                      <div className="md:col-span-1 flex flex-col gap-2.5 w-full">
-                        {genderItems.map((item) => {
-                          const isActive = activeGenderId === item.id;
-                          const isDimmed = activeGenderId && !isActive;
-
-                          return (
-                            <div
-                              key={item.id}
-                              onMouseEnter={() => setHoveredGenderItem(item.id)}
-                              onMouseLeave={() => setHoveredGenderItem(null)}
-                              onClick={() => {
-                                setSelectedGenderItem(selectedGenderItem === item.id ? null : item.id);
-                                triggerGraphAnalysis(
-                                  isEn ? 'Gender Distribution' : 'Distribución de Género',
-                                  `${item.label}: ${item.percentage} (${item.count} ${isEn ? 'students' : 'estudiantes'})`
-                                );
-                              }}
-                              className={`p-1 transition-all duration-200 cursor-pointer flex items-center justify-start gap-4 ${
-                                isActive 
-                                  ? 'opacity-100 scale-[1.02]' 
-                                  : isDimmed 
-                                  ? 'opacity-40 hover:opacity-100' 
-                                  : 'opacity-100'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-                                <div className={`w-3.5 h-3.5 rounded-full ${item.dotBg} shrink-0 shadow-2xs transition-transform duration-200 ${isActive ? 'scale-125 ring-2 ring-white' : ''}`} />
-                                <div className={`text-xs font-black truncate transition-colors duration-200 ${isActive ? item.accentColor : 'text-black'}`}>
-                                  {item.label}
-                                </div>
-                              </div>
-
-                              <div className="shrink-0">
-                                <span className={`text-xs font-black ${item.accentColor}`}>
-                                  {item.percentage}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                    </div>
-                  </div>
-                </div>
-
-                {/* CIRCLEGRAPH 3 - EDAD (AGE) */}
-                <div id="stats-age" className="scroll-mt-24 py-2">
-                  <div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-6">
-                      
-                      {/* CircleGraph Donut Wheel (Edad) - 2/3 col */}
-                      <div 
-                        className="md:col-span-2 flex flex-col items-center justify-center p-2 group select-none"
-                        onMouseLeave={() => setHoveredAgeItem(null)}
-                      >
-                        <div className="relative flex items-center justify-center">
-                          <svg width="200" height="200" viewBox="0 0 140 140" className="transform -rotate-90 transition-all duration-300 group-hover:scale-105 cursor-pointer">
-                            {/* Background track circle */}
-                            <circle cx="70" cy="70" r="52" stroke="#f1f5f9" strokeWidth="14" fill="transparent" />
-
-                            {/* Render Age Segments */}
-                            {ageItems.map((item) => {
-                              const isActive = activeAgeId === item.id;
-                              const isDimmed = activeAgeId && !isActive;
-
-                              return (
-                                <circle
-                                  key={item.id}
-                                  cx="70"
-                                  cy="70"
-                                  r="52"
-                                  stroke={isActive ? item.hoverColor : item.color}
-                                  strokeWidth={isActive ? 18 : 14}
-                                  strokeDasharray={item.dashArray}
-                                  strokeDashoffset={item.dashOffset}
-                                  strokeLinecap="round"
-                                  fill="transparent"
-                                  opacity={isDimmed ? 0.35 : 1}
-                                  className="transition-all duration-300 cursor-pointer hover:stroke-[18] hover:brightness-115"
-                                  onMouseEnter={() => setHoveredAgeItem(item.id)}
-                                  onClick={() => {
-                                    setSelectedAgeItem(selectedAgeItem === item.id ? null : item.id);
-                                    triggerGraphAnalysis(
-                                      isEn ? 'Age Distribution' : 'Distribución de Edad de Estudiantes',
-                                      `${item.label}: ${item.percentage} (${item.count} ${isEn ? 'students' : 'estudiantes'})`
-                                    );
-                                  }}
-                                />
-                              );
-                            })}
-                          </svg>
-
-                          {/* Inner Dynamic Content of the Age Circle */}
-                          <div 
-                            className="absolute inset-0 flex flex-col items-center justify-center text-center cursor-pointer p-2 rounded-full border border-transparent transition-all duration-300 hover:scale-105 group/center"
-                            onClick={() => {
-                              setSelectedAgeItem(null);
-                              setHoveredAgeItem(null);
-                              triggerGraphAnalysis(
-                                isEn ? 'Age Distribution Overview' : 'Resumen de Distribución de Edad',
-                                'Student age breakdown: 26-40 Yrs 45.9% (68 students), 18-25 Yrs 27.0% (40 students), 41-60 Yrs 18.9% (28 students), 60+ Yrs 8.1% (12 students)'
-                              );
-                            }}
-                            title={isEn ? 'Click to analyze overall graph' : 'Clic para analizar gráfica general'}
-                          >
-                            <span 
-                              className={`text-3xl font-black leading-none transition-all duration-300 group-hover:text-amber-600 ${
-                                activeAgeItem ? activeAgeItem.accentColor : 'text-emerald-700'
-                              }`}
-                            >
-                              {activeAgeItem ? activeAgeItem.percentage : '45.9%'}
-                            </span>
-                            <span 
-                              className={`text-[10px] font-black uppercase tracking-wider mt-1 transition-all duration-300 ${
-                                activeAgeItem ? activeAgeItem.accentColor : 'text-black'
-                              }`}
-                            >
-                              {activeAgeItem ? activeAgeItem.shortLabel : (isEn ? '26 - 40 YRS' : '26 - 40 AÑOS')}
-                            </span>
-                            <span className="text-[9px] font-bold text-black mt-0.5 transition-all duration-300">
-                              {activeAgeItem ? (isEn ? 'Share of Total' : 'Porcentaje del Total') : (isEn ? '45.9% Dominant' : '45.9% Dominante')}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Title centered under the circle */}
-                        <h4 className="text-xs font-black text-black uppercase tracking-wider text-center mt-3">
-                          <span>{isEn ? 'AGE' : 'EDAD'}</span>
-                        </h4>
-                      </div>
-
-                      {/* Age Legend & Details Grid - 1/3 col */}
-                      <div className="md:col-span-1 flex flex-col gap-2.5 w-full">
-                        {ageItems.map((item) => {
-                          const isActive = activeAgeId === item.id;
-                          const isDimmed = activeAgeId && !isActive;
-
-                          return (
-                            <div
-                              key={item.id}
-                              onMouseEnter={() => setHoveredAgeItem(item.id)}
-                              onMouseLeave={() => setHoveredAgeItem(null)}
-                              onClick={() => {
-                                setSelectedAgeItem(selectedAgeItem === item.id ? null : item.id);
-                                triggerGraphAnalysis(
-                                  isEn ? 'Age Distribution' : 'Distribución de Edad de Estudiantes',
-                                  `${item.label}: ${item.percentage} (${item.count} ${isEn ? 'students' : 'estudiantes'})`
-                                );
-                              }}
-                              className={`p-1 transition-all duration-200 cursor-pointer flex items-center justify-start gap-4 ${
-                                isActive 
-                                  ? 'opacity-100 scale-[1.02]' 
-                                  : isDimmed 
-                                  ? 'opacity-40 hover:opacity-100' 
-                                  : 'opacity-100'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-                                <div className={`w-3.5 h-3.5 rounded-full ${item.dotBg} shrink-0 shadow-2xs transition-transform duration-200 ${isActive ? 'scale-125 ring-2 ring-white' : ''}`} />
-                                <div className={`text-xs font-black truncate transition-colors duration-200 ${isActive ? item.accentColor : 'text-black'}`}>
-                                  {item.label}
-                                </div>
-                              </div>
-
-                              <div className="shrink-0">
-                                <span className={`text-xs font-black ${item.accentColor}`}>
-                                  {item.percentage}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                    </div>
-                  </div>
-                </div>
-
-              </div>
-            </div>
-          </>
-        )}
-
-            {/* TAB 2: LA PROFE ADMIN */}
-            {(activeAdminSubTab === 'profe' || activeAdminSubTab === 'overview') && (
-              <div id="stats-la-profe" className="space-y-4 animate-fade-in scroll-mt-24">
-                <div className="bg-amber-50/80 border-2 border-amber-300 p-4 rounded-3xl">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <Apple className="w-5 h-5 text-amber-700" />
-                      <div>
-                        <h3 className="text-sm font-black text-black uppercase">
-                          {isEn ? 'LA PROFE: DIAGNOSTIC & COACHING MANAGEMENT' : 'LA PROFE: GESTIÓN DE DIAGNÓSTICOS Y ASESORÍAS'}
-                        </h3>
-                        <p className="text-xs text-black">
-                          {isEn ? 'Manage 1-on-1 diagnostic sessions ($29) and monthly student subscriptions.' : 'Gestione sesiones diagnósticas 1-a-1 ($29) y suscripciones mensuales.'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => onNavigateTab && onNavigateTab('teachers')}
-                      className="bg-[#0D224A] hover:bg-[#1A365D] text-amber-300 px-3 py-1.5 rounded-full font-black text-xs uppercase flex items-center gap-1.5 transition-all"
-                    >
-                      <span>{isEn ? 'Open La Profe View' : 'Abrir Vista La Profe'}</span>
-                      <ChevronRight className="w-3.5 h-3.5 text-amber-400" />
-                    </button>
-                  </div>
-
-                  {/* DIAGNOSTIC BOOKINGS TABLE */}
-                  <div className="bg-white rounded-2xl border border-amber-200 overflow-hidden shadow-xs">
-                    <div className="bg-[#0D224A] text-amber-300 px-3.5 py-2 text-xs font-black uppercase tracking-wider flex items-center justify-between">
-                      <span>{isEn ? 'ACTIVE BOOKING REQUESTS' : 'SOLICITUDES DE CITAS ACTIVAS'}</span>
-                      <span className="text-[10px] bg-amber-400/20 text-amber-300 px-2 py-0.5 rounded-full">2 Pending</span>
-                    </div>
-
-                    <div className="divide-y divide-slate-100 text-xs">
-                      {diagnosticBookings.map((b) => (
-                        <div key={b.id} className="p-3 flex items-center justify-between hover:bg-slate-50">
-                          <div>
-                            <div className="font-bold text-black flex items-center gap-2">
-                              <span>{b.studentName}</span>
-                              <span className="text-[9.5px] font-black bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-full uppercase">PAID $29</span>
-                            </div>
-                            <div className="text-[11px] text-black flex items-center gap-3 mt-0.5">
-                              <span>📅 {b.date}</span>
-                              <span>📋 {b.type}</span>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => showNotify(isEn ? `Session confirmed with ${b.studentName}` : `Sesión confirmada con ${b.studentName}`)}
-                              className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10.5px] px-3 py-1 rounded-full cursor-pointer"
-                            >
-                              {isEn ? 'Confirm' : 'Confirmar'}
-                            </button>
                           </div>
                         </div>
                       ))}
                     </div>
                   </div>
-                </div>
-              </div>
+                )}
+              </VoyagerFolderCard>
             )}
 
-            {/* TAB 3: STUDENTS ADMIN */}
-            {(activeAdminSubTab === 'students' || activeAdminSubTab === 'overview') && (
-              <div id="stats-student-monitor" className="space-y-4 animate-fade-in scroll-mt-24">
-                <div className="bg-blue-50/80 border-2 border-blue-200 p-4 rounded-3xl">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <GraduationCap className="w-5 h-5 text-blue-900" />
-                      <div>
-                        <h3 className="text-sm font-black text-black uppercase">
-                          {isEn ? 'STUDENT MONITOR & ANALYTICS' : 'MONITOR Y ANÁLISIS DE ESTUDIANTES'}
-                        </h3>
-                        <p className="text-xs text-black">
-                          {isEn ? 'Inspect student progress, Civics 128 mastery, and daily streak counts.' : 'Inspeccione el avance de estudiantes, Cívica 128 y racha diaria.'}
-                        </p>
-                      </div>
-                    </div>
+            {/* Folder Card 2: Docentes | Clases y propuestas | Alumnos */}
+            <VoyagerFolderCard
+              ariaLabel={isEn ? 'Institutional directory tabs' : 'Pestañas de operación institucional'}
+              activeTab={instDirectoryTab}
+              onSelectTab={(id) =>
+                setInstDirectoryTab(id as 'teachers' | 'classes' | 'students')
+              }
+              tabs={[
+                {
+                  id: 'teachers',
+                  label: isEn ? 'Teachers' : 'Docentes',
+                },
+                {
+                  id: 'classes',
+                  label: isEn ? 'Classes & Proposals' : 'Clases y propuestas',
+                },
+                {
+                  id: 'students',
+                  label: isEn ? 'Students' : 'Alumnos',
+                },
+              ]}
+            >
+              {instDirectoryTab === 'teachers' && (
+                <VoyagerRoleStateCard
+                  variant="empty"
+                  testId="inst-teachers-empty"
+                  eyebrow={isEn ? 'INSTITUTIONAL TEACHERS' : 'DOCENTES DE TU INSTITUCIÓN'}
+                  heading={
+                    isEn
+                      ? 'No institutional teacher directory linked yet'
+                      : 'Aún no hay docentes vinculados a tu institución'
+                  }
+                  body={
+                    isEn
+                      ? 'To protect privacy across institutions, Voyager does not display global or independent teachers inside an institutional workspace until teachers are explicitly assigned to your institution ID.'
+                      : 'Para proteger la privacidad entre instituciones, Voyager no muestra docentes globales ni independientes dentro del panel institucional hasta que existan docentes asignados explícitamente a tu institución.'
+                  }
+                  detail={
+                    serverAuth?.institutionId
+                      ? isEn
+                        ? `Current scope: ${serverAuth.institutionId}`
+                        : `Ámbito verificado actual: ${serverAuth.institutionId}`
+                      : isEn
+                      ? 'Pending institution assignment on your server profile.'
+                      : 'Pendiente de asignación de institución en tu perfil del servidor.'
+                  }
+                />
+              )}
 
-                    <button
-                      type="button"
-                      onClick={() => onNavigateTab && onNavigateTab('roadmap')}
-                      className="bg-[#0D224A] hover:bg-[#1A365D] text-amber-300 px-3 py-1.5 rounded-full font-black text-xs uppercase flex items-center gap-1.5 transition-all"
-                    >
-                      <span>{isEn ? 'Open Roadmap View' : 'Abrir Vista Ruta'}</span>
-                      <ChevronRight className="w-3.5 h-3.5 text-amber-400" />
-                    </button>
-                  </div>
+              {instDirectoryTab === 'classes' && (
+                <VoyagerRoleStateCard
+                  variant="empty"
+                  testId="inst-classes-empty"
+                  eyebrow={isEn ? 'CLASSES & PROPOSALS' : 'CLASES Y PROPUESTAS'}
+                  heading={
+                    isEn
+                      ? 'No institutional classes scheduled in this view yet'
+                      : 'Sin clases institucionales registradas en esta vista'
+                  }
+                  body={
+                    isEn
+                      ? 'Institutional class rosters and proposals will appear here once linked to your institution ID in Firestore, without exposing private classes from other organizations.'
+                      : 'Las clases y propuestas de tu institución aparecerán aquí en cuanto estén vinculadas por identificador institucional en Firestore, sin exponer sesiones privadas de otras organizaciones.'
+                  }
+                />
+              )}
 
-                  {/* STUDENTS LIST */}
-                  <div className="bg-white rounded-2xl border border-blue-200 overflow-hidden shadow-xs">
-                    <div className="bg-[#0D224A] text-white px-3.5 py-2 text-xs font-black uppercase tracking-wider flex items-center justify-between">
-                      <span className="text-amber-300">{isEn ? 'REGISTERED STUDENTS' : 'ESTUDIANTES REGISTRADOS'}</span>
-                      <span className="text-[10px] bg-white/10 text-white px-2 py-0.5 rounded-full">Total: 3</span>
-                    </div>
-
-                    <div className="divide-y divide-slate-100 text-xs">
-                      {studentsList.map((s) => (
-                        <div key={s.id} className="p-3 flex items-center justify-between hover:bg-slate-50">
-                          <div>
-                            <div className="font-bold text-black flex flex-wrap items-center gap-2">
-                              <span>{s.name}</span>
-                              <span className="text-[10px] font-mono font-black bg-blue-100 text-blue-950 px-2 py-0.5 rounded-md border border-blue-300 shadow-2xs">
-                                ID: {s.id}
-                              </span>
-                              <span className="text-[10px] text-black font-normal">({s.email})</span>
-                            </div>
-                            <div className="text-[11px] text-black flex items-center gap-3 mt-1">
-                              <span className="font-bold text-blue-900">🏛️ Civics: {s.civicsScore}</span>
-                              <span className="font-bold text-amber-700">🔥 Streak: {s.streak} Days</span>
-                              <span className="font-bold text-emerald-800">🗣️ Fluency: {s.fluency}</span>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => showNotify(isEn ? `Inspecting details for ${s.name}` : `Inspeccionando detalles de ${s.name}`)}
-                            className="bg-slate-100 hover:bg-slate-200 text-black font-bold text-xs px-3 py-1 rounded-full cursor-pointer"
-                          >
-                            {isEn ? 'Details' : 'Detalles'}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 4: SYSTEM ENGINE */}
-            {(activeAdminSubTab === 'system' || activeAdminSubTab === 'overview') && (
-              <div id="stats-system-engine" className="space-y-4 animate-fade-in scroll-mt-24">
-                <div className="bg-slate-50 border-2 border-slate-300 p-4 rounded-3xl">
-                  <h3 className="text-sm font-black text-black uppercase mb-3 flex items-center gap-2">
-                    <Settings className="w-4 h-4 text-black" />
-                    {isEn ? 'VOYAGER ENGINE & AI PARAMETERS' : 'MOTOR VOYAGER Y PARÁMETROS IA'}
-                  </h3>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">🤖 Gemini Live API Model</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug">antigravity-gemini-live-2.0-flash</span>
-                      <span className="block text-[10px] font-medium text-emerald-600 mt-0.5 uppercase">✓ OPERATIONAL</span>
-                    </div>
-
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500 mb-1 leading-tight break-words">🎙️ Primary Voice Persona</span>
-                      <span className="block font-semibold text-neutral-900 text-sm leading-snug">Puck (Male American Accent)</span>
-                      <span className="block text-[10px] font-medium text-blue-700 mt-0.5 uppercase">ENFORCED (VOYAGER ONLY)</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-              </>
-            )}
-
-          </>
+              {instDirectoryTab === 'students' && (
+                <VoyagerRoleStateCard
+                  variant="empty"
+                  testId="inst-students-empty"
+                  eyebrow={isEn ? 'INSTITUTIONAL STUDENTS' : 'ALUMNOS DE TU INSTITUCIÓN'}
+                  heading={
+                    studentStats?.source === 'firestore-institutional' &&
+                    studentStats.totalEnrolled > 0
+                      ? isEn
+                        ? `${studentStats.totalEnrolled} student(s) counted in your institution`
+                        : `${studentStats.totalEnrolled} alumno(s) contabilizados en tu institución`
+                      : isEn
+                      ? 'No institutional student list available yet'
+                      : 'Aún no hay una lista de alumnos disponible para tu institución'
+                  }
+                  body={
+                    studentStats?.source === 'firestore-institutional' &&
+                    studentStats.totalEnrolled > 0
+                      ? isEn
+                        ? 'Summary count is verified. Individual student rows remain hidden here until dedicated institutional roster views and server projections are authorized.'
+                        : 'El conteo agregado está verificado. El listado individual de expedientes se mantiene resguardado hasta contar con una vista nominal institucional autorizada.'
+                      : isEn
+                      ? 'No fictional or cross-institution student records are shown. Students assigned to your institution will appear once linked in Firestore.'
+                      : 'No se muestran alumnos ficticios ni de otras instituciones. Los estudiantes vinculados a tu institución aparecerán cuando existan registros asignados en Firestore.'
+                  }
+                />
+              )}
+            </VoyagerFolderCard>
+          </div>
+        ) : (
+          /* 4. VERIFIED SUPER ADMIN CURRENTLY IN STUDENT OR TEACHER CONTEXT */
+          <div className="max-w-3xl mx-auto w-full flex flex-col gap-5">
+            {isVerifiedGlobalOwner && <AdminRoleSwitcherBar selectedLang={selectedLang} />}
+            <VoyagerRoleStateCard
+              variant="empty"
+              eyebrow={
+                activePassportRole === 'teacher'
+                  ? isEn
+                    ? 'ACTIVE CONTEXT: TEACHER'
+                    : 'CONTEXTO ACTIVO: DOCENTE'
+                  : isEn
+                  ? 'ACTIVE CONTEXT: STUDENT'
+                  : 'CONTEXTO ACTIVO: ESTUDIANTE'
+              }
+              heading={
+                activePassportRole === 'teacher'
+                  ? isEn
+                    ? 'You are currently previewing the Teacher context'
+                    : 'Actualmente estás en el contexto de Docente'
+                  : isEn
+                  ? 'You are currently previewing the Student context'
+                  : 'Actualmente estás en el contexto de Estudiante'
+              }
+              body={
+                activePassportRole === 'teacher'
+                  ? isEn
+                    ? 'Open the Teacher workspace to review teacher tools, or switch back to Institutional Admin or Global Owner above.'
+                    : 'Abre la vista Docente para usar las herramientas del profesor, o cambia arriba a Admin. Institucional o Propietario Global.'
+                  : isEn
+                  ? 'Open your Student Profile to review lessons, certificates, and progress, or switch above to Institutional Admin or Global Owner.'
+                  : 'Abre el Perfil de Estudiante para revisar lecciones, certificados y progreso, o cambia arriba a Admin. Institucional o Propietario Global.'
+              }
+              actionLabel={
+                activePassportRole === 'teacher'
+                  ? isEn
+                    ? 'Go to Teacher Workspace'
+                    : 'Ir a la vista Docente'
+                  : isEn
+                  ? 'Go to Student Profile'
+                  : 'Ir al Perfil Estudiante'
+              }
+              onAction={() =>
+                onNavigateTab?.(activePassportRole === 'teacher' ? 'teachers' : 'roadmap')
+              }
+            />
+          </div>
         )}
-
       </div>
     </div>
   );

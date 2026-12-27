@@ -1,4 +1,4 @@
-import { db, auth } from './firebaseAuth';
+import { db, auth, getCachedServerAuthContext } from './firebaseAuth';
 import { collection, query, where, getDocs, addDoc, doc, updateDoc, deleteDoc, serverTimestamp, getDoc } from 'firebase/firestore';
 import { isFirestoreQuotaExceeded, handleFirestoreWriteError } from './userProfileService';
 import type {
@@ -134,39 +134,95 @@ const DEFAULT_DEMO_STUDENTS: StudentSummary[] = [
   }
 ];
 
-export async function fetchAssignedStudents(teacherUid?: string, teacherEmail?: string): Promise<StudentSummary[]> {
+export async function fetchAssignedStudents(teacherUid?: string, _teacherEmail?: string): Promise<StudentSummary[]> {
+  const currentUser = auth.currentUser;
+  const serverAuth = getCachedServerAuthContext();
+
+  // Fail closed: deny guests, anonymous, student-only, or unverified sessions
+  if (
+    !currentUser ||
+    currentUser.isAnonymous ||
+    !serverAuth?.authenticated ||
+    serverAuth.uid !== currentUser.uid
+  ) {
+    return [];
+  }
+
+  const isAuthorizedTeacherContext = Boolean(
+    serverAuth.isTeacher ||
+      serverAuth.role === 'TEACHER' ||
+      serverAuth.isSuperAdmin ||
+      serverAuth.role === 'SUPER_ADMIN'
+  );
+  if (!isAuthorizedTeacherContext) {
+    return [];
+  }
+
+  const effectiveTeacherUid = (teacherUid || currentUser.uid || '').trim();
+  if (!effectiveTeacherUid) {
+    return [];
+  }
+
+  // Non-Super-Admin teachers may only query their own assigned students
+  if (!serverAuth.isSuperAdmin && effectiveTeacherUid !== currentUser.uid) {
+    return [];
+  }
+
   try {
-    if (db && auth.currentUser && !isFirestoreQuotaExceeded()) {
+    if (db && !isFirestoreQuotaExceeded()) {
       const usersRef = collection(db, 'users');
-      const snapshot = await getDocs(usersRef);
+      // Strictly scoped query: never execute a broad unfiltered /users collection scan
+      const scopedQuery = query(
+        usersRef,
+        where('assignedTeacherIds', 'array-contains', effectiveTeacherUid)
+      );
+      const snapshot = await getDocs(scopedQuery);
       if (!snapshot.empty) {
         const firestoreStudents: StudentSummary[] = [];
-        snapshot.forEach(docSnap => {
+        snapshot.forEach((docSnap) => {
           const data = docSnap.data();
+          // Enforce institutional isolation when caller belongs to an institution
+          if (
+            serverAuth.institutionId &&
+            !serverAuth.isSuperAdmin &&
+            data.institutionId &&
+            data.institutionId !== serverAuth.institutionId
+          ) {
+            return;
+          }
           if (data.email || data.name || data.firstName) {
             firestoreStudents.push({
               id: docSnap.id,
-              name: data.name || `${data.firstName || ''} ${data.lastName || ''}`.trim() || 'Learner',
-              email: data.email || 'learner@voyager.com',
-              cefrLevel: data.cefrLevel || data.levelEstimate || 'B1',
-              levelEstimate: data.levelEstimate || 'Intermediate',
-              goal: data.goal || 'Travel & Daily Conversation',
-              timePerWeek: data.timePerWeek || '5 hr/wk',
-              education: data.education || 'University',
+              name:
+                data.name ||
+                `${data.firstName || ''} ${data.lastName || ''}`.trim() ||
+                'Estudiante',
+              email: data.email || '',
+              cefrLevel: data.cefrLevel || data.levelEstimate || undefined,
+              levelEstimate: data.levelEstimate || undefined,
+              goal: data.goal || '',
+              timePerWeek: data.timePerWeek || '',
+              education: data.education || '',
               category: data.category || 'Student',
-              interests: data.interests || 'General',
-              scores: data.scores || { pronunciation: 82, grammar: 88, naturalness: 74, confidence: 68 }
+              interests: data.interests || '',
+              institutionId: typeof data.institutionId === 'string' ? data.institutionId : null,
+              assignedTeacherIds: Array.isArray(data.assignedTeacherIds)
+                ? data.assignedTeacherIds
+                : [effectiveTeacherUid],
+              scores: data.scores && typeof data.scores === 'object' ? data.scores : undefined,
             });
           }
         });
-        if (firestoreStudents.length > 0) return firestoreStudents;
+        return firestoreStudents;
       }
     }
   } catch (err) {
     handleFirestoreWriteError(err, 'fetch assigned students');
-    console.warn('Firestore student fetch fallback to demo:', err);
+    console.warn('Scoped assigned students fetch unavailable:', err);
   }
-  return DEFAULT_DEMO_STUDENTS;
+
+  // Honest empty roster — never fabricate demo students in production UI
+  return [];
 }
 
 export async function fetchStudentHomework(studentId: string): Promise<HomeworkItem[]> {
